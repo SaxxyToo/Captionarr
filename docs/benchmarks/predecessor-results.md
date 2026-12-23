@@ -15,11 +15,13 @@ One listener checked 80 clips (4,398 words) against the audio ([record](https://
 | Official dub captions | 1.9% |
 | DubTitlerr 0.9.0 | 2.4% |
 
-On 60 episodes, word error against captions was 5.31% counting all delivered dialogue and 5.09% counting only dialogue during captioned speech. Those are two ways of counting, not a range. Part of that gap is caption mistakes. In 80 places where two versions agreed with each other and not with the caption, the ear sided with them 43 times and with the caption 36 times ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977393941)).
+Across [60 dubbed episodes](https://github.com/SaxxyToo/DubTitlerr/issues/610#issuecomment-7979143152), word error against captions was 5.31% for all delivered dialogue and 5.09% for dialogue during captioned speech. Both figures use the same episodes. A disagreement with the captions can reflect an error on either side.
+
+In 80 places where two versions agreed with each other and not with the caption, the ear sided with them 43 times and with the caption 36 times ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977393941)).
 
 **For C00:** the owner decided on 23 December 2026 to use both. Versions are compared against captions, and the final word target is judged by ear.
 
-**Treat the by-ear figures as weak.** The listener was not confident in this check, and its design explains why:
+**Treat the by-ear figures as weak.** The listener was not confident in this check. Claude Code then looked at how it was built, which is private because it holds subtitle text, and found:
 
 - Half the questions covered about one second of speech, with 1.2 seconds on either side.
 - The answer choices were on screen before the sound played, and the text around the gap came from the captions. Both steer the answer.
