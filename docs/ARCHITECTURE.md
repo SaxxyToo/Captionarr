@@ -41,6 +41,8 @@ Store structured records in SQLite and large immutable assets in an application-
 
 ## Planning and scheduling
 
+See the [episode planning contract](PLANNER.md) for revision identities, recovery precedence and executable examples.
+
 Derive a read-only plan from the requested action, revision evidence and observed destination. Return the reason, work needed, expected cost, viewer-visible result and score eligibility independently. Treat unknown origin as unknown. Fresh scoring needs a successful run on the requested sources even when the bytes happen to match.
 
 Deduplicate requests by item, performance, action and desired revision. Record a monotonic publication generation. A worker finishing late may retain useful evidence but cannot replace a newer result. Limit concurrency by stage, explicit maxima, VRAM, storage, provider capacity and playback. Prefer manual and newly arriving work, consider missing tracks and viewing, then age work to avoid starvation. Support reordering. Default to active processing after activation, honor quiet windows and reduce contention during streaming, especially transcoding. Use conservative limits if telemetry is missing.
