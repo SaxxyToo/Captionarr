@@ -6,6 +6,7 @@ No Captionarr benchmark has been run. A predecessor result or a test with mocks 
 
 - [23 December 2026 · v2](2026-12-23-v2.md) defines the comparison design and the [separate listening study](2026-12-23-v2.md#separate-listening-study).
 - [Synthetic example v2](examples/synthetic-v2.json) · registration `synthetic-002` · SHA-256 `6cbae758233db417e284ddc98eaf276c355265ddd3575cd7f10f2cbfec6a355a`. This pins a preflight exercise only. No measured result or owner approval is implied.
+- [Caption agreement v1](caption-agreement-v1.md) defines the timing and card targets. It adds no registration field.
 - [Archived v1](2026-12-23-v1.md) · [synthetic example v1](examples/synthetic-v1.json) · registration `synthetic-001` · SHA-256 `061178da4041975736df2f5531c20412ad63b39aa82b0d4c3e0d300b5c1e74ec`.
 
 ## Prepare an episode without its hidden captions
@@ -20,6 +21,10 @@ The first command lists the streams, the second makes the copy. Give the system 
 Only the streams you name go in. The translation is written anew from its times, words, line breaks and positions. Notes, comments, effects and header are lost, and style names become `style-1`, `style-2` and so on, so the tested system cannot use a style called "Signs". Add `--speakers` to keep speaker names. The manifest says whether they were kept, so compare only runs made the same way.
 
 **Do not trust a title:** dub captions are sometimes titled just "English". The tool compares the wording and refuses a translation that repeats the reference, wholly or slightly changed. It can still miss a few copied lines among many others, or lines of one or two words with a word added. The withheld `record.json` says how close each translation came. Captions inside the picture stream are refused too, but captions burned into the image are not noticed. Keep both folders private, as they hold real subtitle text.
+
+## Run accounting
+
+[Run accounting v1](run-v1.md) reconciles scheduled requests against reported build evidence. The [mixed synthetic run](examples/run-v1.json) deliberately includes incomplete work and exclusions. It is a test of the report format only.
 
 ## Reviewed comparisons
 

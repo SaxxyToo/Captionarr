@@ -13,8 +13,8 @@
 | M2 · First watchable episode | 6–9 | M1 | Import a sample, select its dub, transcribe, render ASS and verify playback. Repeat with no translated subtitles. |
 | M3 · Speech, names and presentation | 10–15 | M2 | Compare baseline and candidate on unseen audio, fast dialogue, overlapping voices, signs and songs. |
 | M4 · Installation and library | 6–14 | M1 contracts, M2 for live sample | On a fresh install discover a mixed library, approve one sample and find its actual publication from a phone. |
-| M5 · Editing and restoration | 10–17 | M2, M4 shell | Correct three of five occurrences, preview a reflow and compare a regenerated revision. Restore prior output. |
-| M6 · Automation and integrations | 14–21 | M2, M4 contracts | Handle a duplicate download, a library upgrade, a paid-service outage and active streaming without losing work. |
+| M5 · Editing and restoration | 10–17 | M2, M4 shell, M3 for C53, C55 and C56 | Correct three of five occurrences, preview a reflow and compare a regenerated revision. Restore prior output. |
+| M6 · Automation and integrations | 14–21 | M2, M4 contracts, M3 and M5 for C65 | Handle a duplicate download, a library upgrade, a paid-service outage and active streaming without losing work. |
 | M7 · Beta and stable qualification | 22–26 | M3, M4, M5, M6 | Install, operate, upgrade and roll back in isolation. Run the agreed unseen tests and an owner-authorized pilot. |
 
 The first complete playback demonstration is M2. Library work starts against agreed contracts while speech work progresses. Editing and automation converge before release qualification. Dependencies on individual issues take precedence over estimated weeks. If the schedule slips, defer optional experiments before relaxing data safety, caption fidelity or independent review.
@@ -22,6 +22,10 @@ The first complete playback demonstration is M2. Library work starts against agr
 ## Implementation index
 
 Each ID is a stable planning identifier. Search GitHub issues for it once the relevant batch has been opened. The proposed lead coordinates the task and must find an independent reviewer. Check for an active claim first.
+
+The lead is a suggestion. Whoever takes a task says so in its issue.
+
+**No paid calls before their safeguards.** Provider calls stay mocked until consent (C42) and spending limits (C61) are in place, unless the owner approves a named test and budget first. This includes repair in C22 and the comparisons in C32 and C33.
 
 ### M0 · Evidence and boundaries
 
@@ -35,7 +39,10 @@ Each ID is a stable planning identifier. Search GitHub issues for it once the re
 | C03 | Reconcile every requested build and score pair | C00, C01 | Codex |
 | C04 | Capture safe before-and-after evidence from the predecessor | C02, C03 | Hermes |
 | C05 | Specify the planner and revision contracts | C01 | Codex |
-| C06 | Establish independent checks and the first milestone review | C02, C03, C04, C05 | Hermes |
+| C06 | Establish independent checks and the first milestone review | C02, C03, C04, C05, C07 | Hermes |
+| C07 | Build the registered scorer and [caption agreement](benchmarks/caption-agreement-v1.md), proven on known errors | C02, C03 | Claude Code |
+
+C04 compares against the predecessor's frozen `main` at `68154488`, which has the newest layout. Its last release, `v0.9.1`, may serve as the known failure. The synthetic episodes are tones, so C04 shows state handling only and says nothing about caption quality.
 
 ### M1 · Durable episode state
 
@@ -57,7 +64,7 @@ Each ID is a stable planning identifier. Search GitHub issues for it once the re
 
 | ID | Deliverable | Depends on | Suggested lead |
 | --- | --- | --- | --- |
-| C20 | Select English performances and exclude commentary | C13, C16 | Claude Code |
+| C20 | Select English performances, exclude commentary and recognize [existing dub captions](decisions/0006-existing-captions.md) | C13, C16 | Claude Code |
 | C21 | Run a resumable local speech pass | C20 | Claude Code |
 | C22 | Assemble the smallest supported repair context | C21 | Claude Code |
 | C23 | Render a playable ASS file from word evidence | C22 | Claude Code |
@@ -75,9 +82,10 @@ Each ID is a stable planning identifier. Search GitHub issues for it once the re
 | C31 | Select episode terms and show their sources | C30 | Claude Code |
 | C32 | Detect gaps and request a bounded second listen | C26 | Claude Code |
 | C33 | Compare audio treatments and constrained candidates | C32, C31 | Hermes |
-| C34 | Separate overlapping voices and score false dashes | C32 | Claude Code |
-| C35 | Optimize display rhythm and test scene boundaries | C34 | Claude Code |
-| C36 | Resolve collisions among signs, songs and dialogue | C33, C35 | Claude Code |
+| C34 | Separate overlapping voices and score false dashes | C26 | Claude Code |
+| C35 | Optimize display rhythm and test scene boundaries | C26 | Claude Code |
+| C36 | Show signs and lyrics as plain text at the top without covering dialogue | C33, C35 | Claude Code |
+| C37 | Keep useful sign position and basic styling | C36 | Claude Code |
 
 ### M4 · Installation and library
 
