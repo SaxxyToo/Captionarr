@@ -19,6 +19,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check revision and prepare media tools
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -31,4 +32,6 @@ jobs:
           ffmpeg -version | sed -n '1p'
           ffprobe -version | sed -n '1p'
       - name: Verify documentation and run all synthetic tests
+        env:
+          CHECK_CI_BASE: ${{ github.event.pull_request.base.sha }}
         run: python3 -B tools/check_ci.py
