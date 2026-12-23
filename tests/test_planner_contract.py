@@ -31,10 +31,10 @@ class PlannerContract(unittest.TestCase):
         self.assertFalse(result.score_eligible)
         return result
 
-    def test_rename_keeps_verified_output_but_same_name_replacement_does_not(self):
-        renamed = replace(BASE, locator="renamed.mkv")
-        self.assertEqual(plan(renamed), plan(BASE))
-        self.decision(renamed, "skip", "current", "current", "none")
+    def test_a_moved_video_restores_its_saved_output_and_a_new_performance_decodes(self):
+        moved = replace(BASE, locator="moved/renamed.mkv", installed=None)
+        self.decision(moved, "restore", "missing", "nothing", "local")
+        self.assertEqual(plan(replace(BASE, locator="renamed.mkv")), plan(BASE))
         for change in ({"cut": "cut-b"}, {"performance": "dub-b"}):
             with self.subTest(change=change):
                 replacement = replace(BASE, desired=replace(V1, **change))
@@ -76,17 +76,57 @@ class PlannerContract(unittest.TestCase):
             )
 
     def test_reset_rebuild_and_fresh_mean_different_work(self):
-        self.decision(
-            replace(BASE, words_available=False), "decode", "words_missing", "previous", "unknown"
-        )
         self.decision(replace(BASE, intent="rebuild"), "correct", "rebuild", "current", "unknown")
         self.decision(
             replace(BASE, intent="fresh"), "decode", "fresh_requested", "current", "unknown"
         )
+        self.decision(
+            replace(BASE, desired=replace(V1, transcript="words-b")),
+            "decode",
+            "words_missing",
+            "previous",
+            "unknown",
+        )
+
+    def test_lost_word_cache_does_not_decode_a_current_delivery(self):
+        lost = replace(BASE, words_available=False)
+        result = self.decision(lost, "skip", "current", "current", "none")
+        self.assertEqual(result.notes, ("words_cache_missing",))
+        self.decision(
+            replace(lost, installed=None), "restore", "missing", "nothing", "local"
+        )
+        self.decision(
+            replace(lost, desired=replace(V1, correction="text-b")),
+            "decode",
+            "words_missing",
+            "previous",
+            "unknown",
+        )
+        self.decision(
+            replace(lost, intent="rebuild"), "decode", "words_missing", "current", "unknown"
+        )
+
+    def test_recognition_change_keeps_stored_words_and_reports_the_newer_identity(self):
+        dx = replace(V1, recognition="recognition-b")
+        changed = replace(BASE, desired=dx)
+        result = self.decision(changed, "skip", "current", "current", "none")
+        self.assertEqual(result.notes, ("recognition_update_available",))
+        self.decision(
+            replace(changed, intent="rebuild"), "correct", "rebuild", "current", "unknown"
+        )
+        later = replace(BASE, desired=replace(dx, correction="text-b"))
+        result = self.decision(later, "correct", "text_changed", "previous", "unknown")
+        self.assertEqual(result.notes, ("recognition_update_available",))
+        result = self.decision(
+            replace(changed, intent="fresh"), "decode", "fresh_requested", "current", "unknown"
+        )
+        self.assertEqual(result.notes, ())
+        both = replace(BASE, words_available=False, desired=dx)
+        result = self.decision(both, "skip", "current", "current", "none")
+        self.assertEqual(result.notes, ("recognition_update_available", "words_cache_missing"))
 
     def test_first_invalid_dependency_wins(self):
         for field, work, reason, cost in (
-            ("recognition", "decode", "recognition_changed", "unknown"),
             ("transcript", "decode", "words_missing", "unknown"),
             ("correction", "correct", "text_changed", "unknown"),
             ("render", "render", "layout_changed", "local"),
@@ -112,7 +152,11 @@ class PlannerContract(unittest.TestCase):
                 "unknown",
             )
             self.decision(
-                replace(req, words_available=False), "decode", "words_missing", "nothing", "unknown"
+                replace(req, words_available=False),
+                "render",
+                "render_unavailable",
+                "nothing",
+                "local",
             )
         self.decision(
             replace(BASE, installed=None, words_available=False),
@@ -143,16 +187,47 @@ class PlannerContract(unittest.TestCase):
     def test_c01_cases_agree_with_the_contract(self):
         matrix = generate.load()
         cases = {case["id"]: case for case in matrix["cases"]}
+        unseen = replace(
+            BASE,
+            desired=None,
+            published=None,
+            installed=None,
+            generation=0,
+            saved_render=None,
+        )
         snapshots = {
             "delivered": BASE,
             "sidecar-absent": replace(BASE, installed=None),
             "sidecar-edited": replace(BASE, installed="outside"),
             "write-interrupted": replace(BASE, pending=True),
             "changed-cut": replace(BASE, desired=replace(V1, cut="recut")),
+            "video-cut-off": replace(unseen, source_state="incomplete_video"),
+            "no-english-audio": replace(unseen, source_state="no_english_audio"),
+            "no-audio": replace(unseen, source_state="no_audio"),
         }
         for name, snapshot in snapshots.items():
             with self.subTest(case=name):
                 self.assertEqual(plan(snapshot).visible, cases[name]["expect"]["viewer_has"])
+
+    def test_c01_unusable_sources_are_distinguished(self):
+        cases = {case["id"]: case for case in generate.load()["cases"]}
+        unseen = replace(
+            BASE,
+            desired=None,
+            published=None,
+            installed=None,
+            generation=0,
+            saved_render=None,
+        )
+        for case, work in (
+            ("video-cut-off", "wait"),
+            ("no-english-audio", "hold"),
+            ("no-audio", "hold"),
+        ):
+            with self.subTest(case=case):
+                state = cases[case]["expect"]["reason"].replace("-", "_")
+                req = replace(unseen, source_state=state)
+                self.decision(req, work, state, "nothing", "none")
 
     def test_planning_uses_only_frozen_values(self):
         cases = [
@@ -193,6 +268,10 @@ class PlannerContract(unittest.TestCase):
     def test_unknown_request_and_incomplete_identity(self):
         with self.assertRaises(ValueError):
             plan(replace(BASE, intent="overwrite"))
+        with self.assertRaises(ValueError):
+            plan(replace(BASE, generation=-1))
+        with self.assertRaises(ValueError):
+            plan(replace(BASE, source_state="almost"))
         with self.assertRaises(ValueError):
             replace(V1, performance="")
         with self.assertRaises(ValueError):
