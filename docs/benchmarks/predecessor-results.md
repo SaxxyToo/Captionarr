@@ -19,6 +19,16 @@ On 60 episodes, word error against captions was 5.31% counting all delivered dia
 
 **For C00:** the owner decided on 23 December 2026 to use both. Versions are compared against captions, and the final word target is judged by ear.
 
+**Treat the by-ear figures as weak.** The listener was not confident in this check, and its design explains why:
+
+- Half the questions covered about one second of speech, with 1.2 seconds on either side.
+- The answer choices were on screen before the sound played, and the text around the gap came from the captions. Both steer the answer.
+- The marked spot assumed evenly spaced words, so it could be off.
+- No planted mistakes showed whether errors would be noticed. Of 54 checks where every version agreed, 53 were answered "correct".
+- All clips came from shows already used for tuning.
+
+It supports one careful conclusion: a caption score mixes our mistakes with the captions' own. It does not show how large either share is, and it does not show that DubTitlerr reached 3%.
+
 ## Where DubTitlerr ended
 
 | Measure | Result | Population |
