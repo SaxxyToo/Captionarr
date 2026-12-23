@@ -17,7 +17,7 @@ One listener checked 80 clips (4,398 words) against the audio ([record](https://
 
 Scored against captions on 60 episodes, the same version has 5.1% to 5.3% word error. Part of that gap is caption mistakes. In 80 places where two versions agreed with each other and not with the caption, the ear sided with them 43 times and with the caption 36 times ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977393941)).
 
-**For C00:** say whether the word targets in [Quality](../QUALITY.md) are measured by ear or against captions. A caption score of 2% may be out of reach even for perfect subtitles.
+**For C00:** the owner decided on 23 December 2026 to use both. Versions are compared against captions, and the final word target is judged by ear.
 
 ## Where DubTitlerr ended
 
