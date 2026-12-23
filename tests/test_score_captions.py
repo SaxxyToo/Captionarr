@@ -1,0 +1,351 @@
+"""C07 proves the scorer on errors counted by hand. Every line is made up."""
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.fixtures.episodes import generate
+from tools import package_inputs
+from tools.score_captions import InvalidInput, align, pool, read_cards, read_words, score
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "tools/score_captions.py"
+PAGE = ROOT / "docs/benchmarks/caption-agreement-v1.md"
+
+
+def ass(*events):
+    """``(start, end, text)`` or ``(start, end, text, speaker)`` in seconds."""
+    return generate.ass([(e[0], e[1], e[3] if len(e) > 3 else "", e[2]) for e in events]).encode()
+
+
+REFERENCE = ass(
+    (1, 3, "Hold the lantern, Orrin."),
+    (4, 6, "We lost the road."),
+    (7, 9, "Look. There it is!"),
+)
+
+
+class Words(unittest.TestCase):
+    def counts(self, candidate, reference=REFERENCE, **kw):
+        return score(candidate, reference, **kw)
+
+    def test_known_errors_give_exactly_those_counts(self):
+        candidate = ass(
+            (1, 3, "Hold on the lantern, Oren."),  # an extra word and a name spelled wrong
+            (4, 6, "We lost a road."),  # a wrong word
+            (7, 9, "Look. There is!"),  # a missing word
+        )
+        got = self.counts(candidate, names={"Orrin": []})
+        want = {"reference": 12, "candidate": 12, "matched": 9, "wrong": 2, "missing": 1, "extra": 1}
+        self.assertEqual(got["words"], want)
+        self.assertEqual(got["names"], {"total": 1, "exact": 0, "missing": 0, "outside_list": 0})
+        self.assertEqual(pool([got])["wer"], round(100 * 4 / 12, 2))
+
+    def test_a_perfect_copy(self):
+        got = pool([self.counts(REFERENCE, names={"Orrin": []})])
+        self.assertEqual((got["wer"], got["names"]["exact_share"], got["same_case"]), (0, 100, 100))
+        self.assertEqual((got["commas"]["f1"], got["sentence_ends"]["f1"], got["cue_breaks"]["f1"]), (100, 100, 100))
+
+    def test_invented_words_in_silence_are_extra(self):
+        silent = b"Dialogue: 0,0:00:30.00,0:00:31.00,Default,,0,0,0,,Thank you.\n"
+        got = self.counts(REFERENCE + silent)
+        self.assertEqual((got["words"]["extra"], got["words"]["matched"]), (2, 12))
+
+    def test_an_empty_reference_is_unknown_and_an_empty_candidate_is_all_missing(self):
+        got = pool([self.counts(REFERENCE, reference=ass())])
+        self.assertIsNone(got["wer"])
+        self.assertEqual(got["words"]["extra"], 12)
+        for value in (got["commas"]["f1"], got["same_case"], got["caption_agreement"]["all"]["starts"]):
+            self.assertIsNone(value)
+        self.assertEqual(pool([self.counts(ass())])["wer"], 100)
+
+    def test_equal_costs_prefer_match_then_substitution_then_deletion(self):
+        self.assertEqual(align(["a", "b"], ["b"]), [(0, None), (1, 0)])
+        self.assertEqual(align(["x", "a"], ["y"]), [(0, None), (1, 0)])
+        self.assertEqual(align(["a"], ["a", "a"]), [(None, 0), (0, 1)])
+        self.assertEqual(align([], ["a"]), [(None, 0)])
+        # a-b against b-c costs 2 either way. Two substitutions come before a deletion and an insertion.
+        self.assertEqual(align(["a", "b"], ["b", "c"]), [(0, 0), (1, 1)])
+
+    def test_a_wrong_pair_wins_over_a_missing_and_an_extra_word_at_equal_cost(self):
+        got = self.counts(ass((1, 2, "There is now.")), reference=ass((1, 2, "There it is.")))["words"]
+        self.assertEqual((got["wrong"], got["missing"], got["extra"]), (2, 0, 0))
+
+    def test_word_rule(self):
+        cards, _ = read_cards(ass((1, 2, "Don’t ‘go’\\Ntwenty-one 3.5 Ａnaïve")))
+        self.assertEqual([w.text for w in read_words(cards)], ["don't", "go", "twenty", "one", "3", "5", "anaïve"])
+
+
+class Names(unittest.TestCase):
+    def test_spelling_case_aliases_and_missing_occurrences(self):
+        reference = ass((1, 5, "So Orrin's lamp, the Red Gate and Orrin. Then Orrin and Vale."))
+        names = {"Orrin": ["Orin"], "Red Gate": []}
+        candidate = ass((1, 5, "So Orin's lamp, the Red gate and orrin. Then and Vale."))
+        got = score(candidate, reference, names=names)["names"]
+        # Alias right, "Red gate" wrong case, "orrin" wrong case, the last one missing. Vale is not listed.
+        self.assertEqual(got, {"total": 4, "exact": 1, "missing": 1, "outside_list": 1})
+
+    def test_lists_that_contradict_themselves_are_refused(self):
+        for names in ({"A": ["C"], "B": ["C"]}, {"A": "B"}, {"-": []}, ["A"]):
+            with self.subTest(names=names), self.assertRaisesRegex(InvalidInput, "invalid_names"):
+                score(REFERENCE, REFERENCE, names=names)
+
+
+class Marks(unittest.TestCase):
+    def test_marks_count_by_kind_at_matched_words(self):
+        reference = ass((1, 5, "Well, go now. Really? Stop! Wait... It is 3.5 miles."))
+        candidate = ass((1, 5, "Well go, now. really! Stop! Wait. It is 3.5 miles."))
+        got = score(candidate, reference)
+        self.assertEqual(got["commas"], [0, 1, 1])
+        # Right after now, Stop and miles. "?" became "!" and "..." became ".", each one wrong and one missed.
+        self.assertEqual(got["sentence_ends"], [3, 2, 2])
+        self.assertEqual((got["same_case"], got["words"]["matched"]), (10, 11))
+
+
+class Turns(unittest.TestCase):
+    reference = ass((1, 3, "- Why?\\N- Quiet."), (4, 5, "We lost it.", "a"), (6, 7, "Look there.", "b"))
+
+    def test_separated_changes_and_false_dashes(self):
+        # Both changes joined in one line, and a dash inside one voice.
+        candidate = ass((1, 3, "Why? Quiet."), (4, 7, "- We lost\\N- it. Look there."))
+        got = score(candidate, self.reference)["turns"]
+        want = {"changes": 2, "both_sides": 2, "separated": 0, "missing_side": 0}
+        self.assertEqual(got, want | {"dashes": 1, "dashes_judged": 1, "dashes_false": 1})
+        # The same voices apart, one by a dash and one by its own card.
+        got = score(self.reference, self.reference)["turns"]
+        want |= {"separated": 2, "dashes": 1, "dashes_judged": 1, "dashes_false": 0}
+        self.assertEqual(got, want)
+
+    def test_a_missing_voice_is_not_a_joined_one(self):
+        got = score(ass((1, 3, "Why?"), (4, 5, "We lost it."), (6, 7, "Look there.")), self.reference)["turns"]
+        self.assertEqual((got["changes"], got["both_sides"], got["separated"], got["missing_side"]), (2, 1, 1, 1))
+
+    def test_a_dash_between_cards_without_names_is_not_judged(self):
+        reference = ass((1, 2, "Why?"), (3, 4, "Quiet."))
+        got = score(ass((1, 4, "- Why?\\N- Quiet.")), reference)["turns"]
+        self.assertEqual((got["changes"], got["dashes"], got["dashes_judged"]), (0, 1, 0))
+
+
+class SpeechTiming(unittest.TestCase):
+    speech = [[1000, 1500, "Hold it."], [4000, 4800, "We lost it."], [9000, 9500, "Run!"]]
+
+    def test_errors_against_annotated_speech(self):
+        candidate = ass((1.1, 1.9, "Hold it."), (3.9, 4.4, "We lost"), (4.4, 5.0, "it."))
+        got = score(candidate, candidate, speech=self.speech)
+        timing = got["speech_timing"]
+        # "it" starts and "lost" ends inside an interval, where nobody wrote down a time.
+        self.assertEqual((timing["start_ms"], timing["end_ms"]), ([100, -100], [400, 200]))
+        self.assertEqual((timing["intervals"], timing["intervals_unmatched"]), (3, 1))
+        scores = pool([got])
+        want = {"measured": 2, "median_ms": 100, "p95_ms": 100, "signed_median_ms": 0}
+        self.assertEqual(scores["speech_start"], want)
+        self.assertEqual(scores["speech_unmatched"], 1)
+
+    def test_without_annotations_timing_stays_unknown(self):
+        got = pool([score(REFERENCE, REFERENCE)])
+        self.assertIsNone(got["speech_start"])
+        with self.assertRaisesRegex(InvalidInput, "invalid_speech"):
+            score(REFERENCE, REFERENCE, speech=[[5, 1, "Hold"]])
+
+    def test_cue_breaks_only_count_in_the_annotated_part(self):
+        reference = ass((1, 2, "One two."), (3, 4, "Three."), (5, 6, "Four."))
+        candidate = ass((1, 2, "One two. Three."), (5, 6, "Four."))
+        self.assertEqual(score(candidate, reference)["cue_breaks"], [1, 0, 1])
+        self.assertEqual(score(candidate, reference, speech=[[3000, 5500, "Three four"]])["cue_breaks"], [1, 0, 0])
+
+
+class Agreement(unittest.TestCase):
+    def test_the_example_on_the_page_gives_its_numbers(self):
+        table = PAGE.read_text(encoding="utf-8").split("## Counted by hand")[1].split("- **Starts")[0]
+        sides = ([], [])
+        for row in table.splitlines():
+            for cell, side in zip(row.strip("|").split("|"), sides):
+                found = re.match(r"\s*([\d.]+)–([\d.]+) (.*?)\s*$", cell)
+                if found:
+                    side.append((float(found[1]), float(found[2]), found[3]))
+        captions, candidate = sides
+        self.assertEqual((len(captions), len(candidate)), (4, 6))
+        got = score(ass(*candidate), ass(*captions))["agreement"]
+        self.assertEqual((got["starts_near"], got["starts"], got["ends_near"], got["ends"]), (3, 4, 3, 4))
+        self.assertEqual((got["breaks"], got["offset_ms"]), ([3, 2, 0], 0))
+        self.assertEqual(got["candidate"], {"cards": 6, "one_word": 2, "under_1s": 5})
+        rates = pool([score(ass(*candidate), ass(*captions))])["caption_agreement"]
+        self.assertEqual((rates["breaks_f1"], rates["candidate"]["one_word"]), (75.0, 33.33))
+
+    def test_limits_are_inclusive_where_the_page_says_so(self):
+        reference = ass((1, 2, "One."), (3, 4, "Two."), (5, 6, "Three."))
+        got = score(ass((1.25, 2, "One."), (3.26, 4.25, "Two."), (5, 6.26, "Three.")), reference)["agreement"]
+        self.assertEqual((got["starts_near"], got["ends_near"]), (2, 2))
+        # 0.75, 0.99 and 1.26 seconds. A full second is not under a second.
+        self.assertEqual(got["candidate"]["under_1s"], 2)
+        self.assertEqual(got["captions"]["under_1s"], 0)
+
+    def test_a_known_shift_is_reported_and_taken_out(self):
+        base = [(3 * n, 3 * n + 2, f"Word{n} here.") for n in range(1, 61)]
+        moved = lambda by: ass(*((a + by, b + by, t) for a, b, t in base))
+        got = score(moved(0.4), ass(*base))["agreement"]
+        self.assertEqual((got["offset_ms"], got["starts_near"], got["starts"]), (0, 0, 60))
+        got = score(moved(2), ass(*base))["agreement"]
+        self.assertEqual((got["offset_ms"], got["starts_near"], got["ends_near"], got["drift_ms"]), (2000, 60, 60, 0))
+
+    def test_a_drifting_episode_counts_and_is_also_left_out(self):
+        base = [(3 * n, 3 * n + 2, f"Word{n} here.") for n in range(1, 61)]
+        later = [(a + (0.45 if a > 90 else 0), b, t) for a, b, t in base]
+        drifting, steady = score(ass(*later), ass(*base)), score(ass(*base), ass(*base))
+        self.assertEqual((drifting["agreement"]["drift_ms"], drifting["agreement"]["starts_near"]), (450, 30))
+        got = pool([drifting, steady])["caption_agreement"]
+        self.assertEqual((got["all"]["episodes"], got["all"]["starts"]), (2, 75.0))
+        self.assertEqual((got["without_drifting"]["episodes"], got["without_drifting"]["starts"]), (1, 100.0))
+        few = score(ass(*later[25:]), ass(*base[25:]))["agreement"]
+        self.assertIsNone(few["drift_ms"])
+
+    def test_one_moved_break(self):
+        reference = ass((1, 2, "One two three."), (3, 4, "Four five six."))
+        got = score(ass((1, 2, "One two."), (3, 4, "Three four five six.")), reference)
+        self.assertEqual((got["agreement"]["breaks"], got["cue_breaks"]), ([0, 1, 1], [0, 1, 1]))
+
+    def test_extra_cards_before_and_after_all_matched_words_count(self):
+        reference = ass((3, 4, "One two."))
+        got = score(ass((1, 2, "Uh."), (3, 4, "One two."), (5, 6, "Oh.")), reference)
+        self.assertEqual(got["agreement"]["breaks"], [0, 2, 0])
+
+    def test_what_is_not_dialogue(self):
+        captions = ass(
+            (1, 2, "[sighs] ANNA: Hi."),
+            (2, 3, "GUARD 2: Halt."),
+            (3, 4, "- MR. SMITH: Me?\\N- (quietly) You."),
+            (4, 5, "[door\\Nslams]"),
+            (5, 6, "♪ La la la ♪"),
+            (6, 7, "Listen: go."),
+        )
+        cards, left_out = read_cards(captions)
+        self.assertEqual([w.text for w in read_words(cards)], ["hi", "halt", "me", "you", "listen", "go"])
+        self.assertEqual((len(cards), left_out), (4, 2))
+        got = score(captions, captions)
+        self.assertEqual(got["agreement"]["captions"]["one_word"], 2)
+        self.assertEqual(got["turns"]["dashes"], 1)
+
+    def test_twenty_one_is_one_word_on_a_card(self):
+        got = score(ass((1, 2, "Twenty-one.")), ass((1, 2, "Twenty-one.")))
+        self.assertEqual((got["agreement"]["candidate"]["one_word"], got["words"]["reference"]), (1, 2))
+
+
+class Layout(unittest.TestCase):
+    def test_limits(self):
+        cards = ass(
+            (1, 9, "Eight seconds."),
+            (8.5, 9.5, "x" * 43),
+            (9.5, 10, "One\\Ntwo\\Nthree"),
+            (10.08, 10.91, "Twenty frames."),
+        )
+        got = score(cards, cards, fps=24000 / 1001)["layout"]
+        want = {"cards": 4, "over_two_lines": 1, "over_42_characters": 1, "over_seven_seconds": 1, "overlapping": 1}
+        self.assertEqual({k: got[k] for k in want}, want)
+        # Only the third card is too short, and only the gap of zero is too small.
+        self.assertEqual((got["under_20_frames"], got["gaps_under_two_frames"], got["over_20_per_second"]), (1, 1, 2))
+        self.assertIsNone(score(cards, cards)["layout"]["under_20_frames"])
+
+
+class Styles(unittest.TestCase):
+    def test_signs_are_never_guessed(self):
+        both = ass((1, 2, "Hello."), (3, 4, "EXIT")).replace(b"0:00:04.00,Default", b"0:00:04.00,Signs")
+        with self.assertRaisesRegex(InvalidInput, "dialogue_styles_not_named"):
+            score(both, both)
+        got = score(both, both, styles=["Default"], reference_styles=["Default"])
+        self.assertEqual((got["words"]["reference"], got["left_out"]), (1, {"reference": 1, "candidate": 1}))
+        with self.assertRaisesRegex(InvalidInput, "unknown_style"):
+            score(both, both, styles=["Dialog"], reference_styles=["Default"])
+
+
+class CommandLine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name)
+        matrix = generate.load()
+        matrix["cases"] = [c for c in matrix["cases"] if c["id"] in ("delivered", "surround")]
+        built = generate.build(cls.root / "made", matrix)
+        cls.folders = {}
+        for name, files in built.items():
+            streams = generate.streams(files["video"])
+            at = lambda **want: next(n for n, s in enumerate(streams) if all(s[k] == v for k, v in want.items()))
+            place = [cls.root / f"{name}-{part}" for part in ("input", "withheld")]
+            package_inputs.package(
+                files["video"],
+                [at(kind="audio", language="eng")],
+                at(kind="subtitle", title="Full Subtitles"),
+                at(kind="subtitle", title="English Dub"),
+                *place,
+            )
+            cls.folders[name] = place
+        cls.finished = built["delivered"]["sidecar"]
+
+    def run_tool(self, *args):
+        done = subprocess.run(
+            [sys.executable, "-B", str(TOOL), *map(str, args)], capture_output=True, text=True, timeout=60, check=False
+        )
+        self.assertNotIn("Traceback", done.stderr)
+        for leak in ("lantern", "Orrin", "Zyphquorl", "planted-voice", str(self.root)):
+            self.assertNotIn(leak, done.stdout + done.stderr)
+        return done
+
+    def score(self, name="delivered", candidate=None, withheld=None, *more):
+        own = self.folders[name]
+        return self.run_tool(
+            "score", candidate or self.finished, "--input", own[0], "--withheld", withheld or own[1], *more
+        )
+
+    def refused(self, done, code):
+        self.assertEqual((done.returncode, done.stdout), (2, ""))
+        self.assertEqual(json.loads(done.stderr), {"error": code})
+
+    def test_a_delivered_episode(self):
+        names = self.root / "names.json"
+        names.write_text('{"Orrin": []}', encoding="utf-8")
+        done = self.score("delivered", None, None, "--names", names)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        report = json.loads(done.stdout)
+        # The captions hold one word that nobody says.
+        want = {"reference": 17, "candidate": 16, "matched": 16, "wrong": 0, "missing": 1, "extra": 0}
+        self.assertEqual(report["counts"]["words"], want)
+        self.assertEqual((report["condition"], report["scores"]["names"]["exact_share"]), ("translated", 100.0))
+
+    def test_another_or_a_changed_reference_gives_no_score(self):
+        other = self.folders["surround"][1]
+        self.refused(self.score(withheld=other), "reference_mismatch")
+        copy = self.root / "changed"
+        copy.mkdir()
+        for path in self.folders["delivered"][1].iterdir():
+            (copy / path.name).write_bytes(path.read_bytes())
+        with (copy / "reference.ass").open("ab") as f:
+            f.write(b"\n")
+        self.refused(self.score(withheld=copy), "reference_mismatch")
+
+    def test_unreadable_candidates_give_a_neutral_code(self):
+        bad = self.root / "bad.ass"
+        for data, code in (
+            (b"[Events]\nDialogue: 0,lantern,0:00:02.00,Default,,0,0,0,,Orrin\n", "invalid_time"),
+            (b"[Events]\nDialogue: Orrin\n", "invalid_event"),
+            (b"1\n00:00:01,000 --> 00:00:02,000\nOrrin\n", "not_ass"),
+            (b"\xff\xfe\x00", "not_utf8"),
+        ):
+            with self.subTest(code=code):
+                bad.write_bytes(data)
+                self.refused(self.score(candidate=bad), code)
+        self.refused(self.score(candidate=self.root / "missing.ass"), "unreadable_input")
+
+    def test_pooling_adds_counts_and_refuses_a_repeated_episode(self):
+        paths = []
+        for name in self.folders:
+            paths.append(self.root / f"{name}.json")
+            paths[-1].write_text(self.score(name).stdout, encoding="utf-8")
+        done = self.run_tool("pool", *paths)
+        report = json.loads(done.stdout)
+        self.assertEqual((report["episodes"], report["words"]["reference"], report["wer"]), (2, 34, 5.88))
+        self.refused(self.run_tool("pool", paths[0], paths[0]), "episode_repeated")
+        self.refused(self.run_tool("pool", self.folders["delivered"][0] / "manifest.json"), "not_a_score")

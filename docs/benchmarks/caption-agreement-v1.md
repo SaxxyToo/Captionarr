@@ -1,13 +1,13 @@
 # Caption agreement v1 · 23 December 2026
 
-How the five timing and card targets in [Quality](../QUALITY.md) are counted. They compare finished subtitles with hidden official dub captions. This is the separate score that [protocol v2](2026-12-23-v2.md#scorer-contract) asks for and does not define. It never replaces the acoustic timing there, and the two are reported under different names. C07 builds both.
+How the five timing and card targets in [Quality](../QUALITY.md) are counted. The [scorer](README.md#score-a-finished-subtitle) does it. They compare finished subtitles with hidden official dub captions. This is the separate score that [protocol v2](2026-12-23-v2.md#scorer-contract) asks for and does not define. It never replaces the acoustic timing there, and the two are reported under different names. C07 builds both.
 
 Every limit is fixed on this page, so it needs no registration field. A study with one of these as its primary measure still needs a new protocol version.
 
 ## Shared rules
 
 - **Population.** Shows not used for tuning. Count every dialogue card of an eligible episode, pooled over all episodes, and also report each show.
-- **Dialogue.** On both sides, leave out signs, songs, sound descriptions and speaker labels. A sound description is anything in square or round brackets, such as `[door slams]` or `(sighs)`. A speaker label is up to 31 characters at the start of a line, in capitals, followed by a colon and a space, such as `ANNA: `. A card with no word left is not a card.
+- **Dialogue.** On both sides, leave out signs, songs, sound descriptions and speaker labels. A sound description is anything in square or round brackets, such as `[door slams]` or `(sighs)`. A speaker label is up to 31 characters at the start of a line or behind its dash, in capitals, followed by a colon and a space, such as `ANNA: `. A line with a music note is a song. A card with no word left is not a card.
 - **Words** follow protocol v2. Fillers count. Align both files by its rules. A matched word is one that aligns as equal.
 - **Times.** Seconds as written in the file. Round every difference to milliseconds before comparing it with a limit.
 - **Offset.** Take candidate start minus caption start for every compared start, and the median of these for the episode. If it is more than 0.5 s either way, **add it to every caption time** before counting starts and ends, and report it. The other three measures do not use it.
@@ -49,7 +49,7 @@ Every limit is fixed on this page, so it needs no registration field. A study wi
 
 ## The predecessor by these rules
 
-Its stored results were recounted with a private script for the 60 dubbed episodes it was tuned on. C07 repeats this with the real scorer.
+Its stored results were recounted with a private script for the 60 dubbed episodes it was tuned on. The scorer of C07 agrees within 0.1 points when it gets the same exact times.
 
 | Measure | Reported before | By this page | Captions |
 | --- | ---: | ---: | ---: |
@@ -58,5 +58,7 @@ Its stored results were recounted with a private script for the 60 dubbed episod
 | Card breaks, F1 | 86.5 | 85.3 | |
 | One-word cards | 6.4% | 6.4% | 7.1% |
 | Cards under 1 s | 4.4% | 4.4% | 3.6% |
+
+**ASS files hold hundredths of a second.** Written as ASS, the same subtitles score 77.7% for starts, 60.5% for ends and 4.2% under 1 s (captions 3.4%), because a few differences just over a limit are rounded onto it. Compare only scores that come from the same file format.
 
 The old break score skipped breaks beside a word that did not match, which flattered it. The old timing took its offset from the recognized words instead of the card starts.
