@@ -21,7 +21,7 @@ The first column is a set of quality milestones. Before candidate testing, the o
 
 **Timing and card breaks have targets** (approved by the owner, 23 December 2026). The goal is that a viewer cannot tell these subtitles from professional ones. The last five rows compare with hidden official dub captions, on shows not used for tuning, and are counted by [caption agreement v1](benchmarks/caption-agreement-v1.md). Presentation compliance is a safety check and says nothing about likeness.
 
-They are a judgment, a clear step above the [predecessor](benchmarks/predecessor-results.md), which reached 74.8%, 58.9%, 86.5, 6.4% and 4.4% on shows it was tuned on. The captions themselves had 6.6% one-word cards and 3.7% under a second. How closely two professional versions agree is unknown. If that is measured, bring it to the owner before changing a target.
+They are a judgment, a clear step above the [predecessor](benchmarks/caption-agreement-v1.md#the-predecessor-by-these-rules), which reached 77.1%, 59.8%, 85.3, 6.4% and 4.4% by the same rules on shows it was tuned on. The captions themselves had 7.1% one-word cards and 3.6% under a second. How closely two professional versions agree is unknown. If that is measured, bring it to the owner before changing a target.
 
 **Words are measured in two ways** (owner decision, 23 December 2026). The word targets above are judged by ear, by checking a private set of clips against the audio. Versions are compared by scoring them against hidden reference captions. That is automatic, but it counts the captions' own mistakes against us. Name the method beside every number and never compare one with the other.
 

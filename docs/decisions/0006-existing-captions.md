@@ -8,15 +8,18 @@ Accepted by the owner · 23 December 2026 · Details below the rule are engineer
 
 ## How a track is judged
 
-1. Take the English text tracks of the video and the subtitle files beside it. Files that Captionarr published are known from its own records and never count. A subtitle made by another tool does not count as official.
+1. Take the English text tracks inside the video and the subtitle files beside it. Two kinds never count: a file that Captionarr's own records say it published, and a track whose title is the mark a subtitle generator writes. The marks are a short list in the code. It starts with Captionarr's own and `Dubtitles`, which the predecessor writes. A title can rule a track out this way, but never prove that it is official.
 2. Recognize speech locally in a few short windows spread over the selected performance. Compare each track with it in those windows, by words in order and by time.
 3. Decide per track:
 
 | Result | Action |
 | --- | --- |
-| The words match and the track covers the speech in the windows | Skip, reason `official_captions` |
-| Neither clearly matching nor clearly different, or a matching file of unknown origin | Ask once, and wait with that episode |
+| A track **inside the video** matches the words and covers the speech in the windows | Skip, reason `official_captions` |
+| A file **beside the video** matches | Ask once, and wait with that episode. Anybody can have put it there |
+| Neither clearly matching nor clearly different | Ask once, and wait with that episode |
 | Clearly different, or signs and songs only | Process |
+
+A track that came with the video is taken as official. That is an assumption: a generator without a known mark would be believed, and the shown reason lets the user correct it.
 
 The limits between these results are fixed in C20, on development tracks, before any other show is tried. Picture-based tracks cannot be compared, so they are doubtful.
 
@@ -30,15 +33,16 @@ The limits between these results are fixed in C20, on development tracks, before
 
 ## Quality tests
 
-No exception is needed. The input made by C02 holds no caption track, so there is nothing to find. There is no switch that could be left on.
+No exception is needed, and there is no switch that could be left on. The input made by C02 never holds the reference or another caption track. It can hold the translation the test names, which has to come out as clearly different. Translations can come close: the [C02 measurements](https://github.com/SaxxyToo/Captionarr/pull/27) found up to 73% of the wording shared with the captions. The limits must leave room for that. A test episode that comes out as doubtful counts as held, and is never dropped without a trace.
 
 ## Acceptance
 
 C20 judges the tracks, C43 shows the reason and keeps the choice. Fixtures supply the recognized words, because the synthetic episodes are tones.
 
 - [ ] Dub captions titled "English" are skipped. A translation titled "English Dub" is processed.
-- [ ] A signs-only track, captions of another dub and Captionarr's own file do not cause a skip.
+- [ ] A signs-only track, captions of another dub, Captionarr's own file and an embedded track titled `Dubtitles` do not cause a skip.
+- [ ] The same matching captions are skipped inside the video and asked about beside it.
 - [ ] A doubtful track asks once and starts no work. Turning a show on processes a later episode without asking again.
-- [ ] The same episode packaged by C02 is processed.
+- [ ] The same episode packaged by C02 is processed, also with a translation that shares 73% of its wording with the captions.
 
 **Tradeoff and reversal.** Mistakes in official captions stay unless the user turns Captionarr on. The owner can replace this record. Removing the rule only makes more episodes eligible.
