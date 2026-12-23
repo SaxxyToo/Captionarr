@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "about": "Made-up episodes. Every word is a tone with its own pitch. No real media, names or dialogue.",
+  "duration": 20.0,
+  "frame_rate": "24000/1001",
+  "sample_rate": 48000,
+  "scripts": {
+    "dub-1": [
+      [1.0, 1.3, "s1", "Hold"], [1.36, 1.7, "s1", "the"], [1.76, 2.2, "s1", "lantern,"], [2.26, 2.8, "s1", "Orrin."],
+      [2.88, 3.1, "s2", "Why?"], [3.18, 3.5, "s1", "Quiet."],
+      [5.0, 5.25, "s2", "We"], [5.31, 5.6, "s2", "lost"], [5.66, 5.9, "s2", "the"], [5.96, 6.5, "s2", "road."],
+      [12.0, 12.4, "s1", "Look."], [13.0, 13.2, "s1", "There"], [13.26, 13.5, "s1", "it"], [13.56, 14.0, "s1", "is!"],
+      [18.0, 18.3, "s2", "Run,"], [18.36, 18.9, "s2", "Orrin!"]
+    ],
+    "dub-1-recut": [
+      [0.5, 0.9, "s2", "Wait"], [0.96, 1.4, "s2", "here."],
+      [3.0, 3.3, "s1", "Hold"], [3.36, 3.7, "s1", "the"], [3.76, 4.2, "s1", "lantern,"], [4.26, 4.8, "s1", "Orrin."],
+      [4.88, 5.1, "s2", "Why?"], [5.18, 5.5, "s1", "Quiet."],
+      [15.0, 15.3, "s2", "Run,"], [15.36, 15.9, "s2", "Orrin!"]
+    ],
+    "original-1": [
+      [1.1, 1.9, "s1", "ja-one"], [2.0, 2.7, "s1", "ja-two"], [5.1, 6.4, "s2", "ja-three"],
+      [12.1, 13.9, "s1", "ja-four"], [18.1, 18.8, "s2", "ja-five"]
+    ]
+  },
+  "subtitles": {
+    "translation-1": {
+      "language": "eng", "title": "Full Subtitles", "role": "translation",
+      "events": [
+        [1.0, 3.5, "s1", "Keep that lamp up, Orrin."], [5.0, 6.5, "s2", "The path is gone."],
+        [12.0, 14.0, "s1", "Over there!"], [18.0, 19.0, "s2", "Get away, Orrin!"]
+      ]
+    },
+    "reference-1": {
+      "language": "eng", "title": "English Dub", "role": "reference",
+      "events": [
+        [1.0, 2.8, "planted-voice", "Hold the lantern, Orrin."], [2.88, 3.5, "planted-voice", "- Why?\\N- Quiet."],
+        [5.0, 6.5, "planted-voice", "We lost the road."], [12.0, 14.0, "planted-voice", "Look. There it is!"],
+        [18.0, 18.9, "planted-voice", "Run, Orrin!"], [19.0, 19.5, "planted-voice", "Zyphquorl"]
+      ]
+    }
+  },
+  "planted_in_reference_only": ["Zyphquorl", "planted-voice"],
+  "sources": {
+    "stereo": {
+      "picture": "gray",
+      "audio": [
+        {"id": "a-ja", "language": "jpn", "channels": 2, "script": "original-1", "performance": "original"},
+        {"id": "a-en", "language": "eng", "channels": 2, "script": "dub-1", "performance": "dub"}
+      ],
+      "subtitles": ["translation-1", "reference-1"]
+    },
+    "surround": {
+      "picture": "gray",
+      "audio": [
+        {"id": "a-ja", "language": "jpn", "channels": 2, "script": "original-1", "performance": "original"},
+        {"id": "a-en", "language": "eng", "channels": 6, "script": "dub-1", "performance": "dub"}
+      ],
+      "subtitles": ["translation-1", "reference-1"]
+    },
+    "recut": {
+      "picture": "darkblue",
+      "audio": [
+        {"id": "a-ja", "language": "jpn", "channels": 2, "script": "original-1", "performance": "original"},
+        {"id": "a-en", "language": "eng", "channels": 2, "script": "dub-1-recut", "performance": "dub-recut"}
+      ],
+      "subtitles": ["translation-1"]
+    },
+    "no-translation": {
+      "picture": "gray",
+      "audio": [{"id": "a-en", "language": "eng", "channels": 2, "script": "dub-1", "performance": "dub"}],
+      "subtitles": []
+    },
+    "no-english-audio": {
+      "picture": "gray",
+      "audio": [{"id": "a-ja", "language": "jpn", "channels": 2, "script": "original-1", "performance": "original"}],
+      "subtitles": ["translation-1"]
+    },
+    "no-audio": {"picture": "gray", "audio": [], "subtitles": ["translation-1"]}
+  },
+  "cases": [
+    {"id": "stereo", "file": "episode.mkv", "source": "stereo",
+     "expect": {"eligible": true, "viewer_has": "nothing", "reason": "new"}},
+    {"id": "surround", "file": "episode.mkv", "source": "surround",
+     "expect": {"eligible": true, "viewer_has": "nothing", "reason": "new"}},
+    {"id": "uppercase-extension", "file": "EPISODE.MKV", "source": "stereo",
+     "expect": {"eligible": true, "viewer_has": "nothing", "reason": "new"}},
+    {"id": "hardlink", "file": "episode.mkv", "source": "stereo", "hardlink": "seeding/episode.mkv",
+     "expect": {"eligible": true, "viewer_has": "nothing", "reason": "new"}},
+    {"id": "silent-interval", "file": "episode.mkv", "source": "stereo", "silence": [6.5, 12.0],
+     "expect": {"eligible": true, "viewer_has": "nothing", "reason": "new"}},
+    {"id": "no-translation", "file": "episode.mkv", "source": "no-translation",
+     "expect": {"eligible": true, "viewer_has": "nothing", "reason": "new"}},
+    {"id": "no-english-audio", "file": "episode.mkv", "source": "no-english-audio",
+     "expect": {"eligible": false, "viewer_has": "nothing", "reason": "no-english-audio"}},
+    {"id": "no-audio", "file": "episode.mkv", "source": "no-audio",
+     "expect": {"eligible": false, "viewer_has": "nothing", "reason": "no-audio"}},
+    {"id": "video-cut-off", "file": "episode.mkv", "source": "stereo", "keep_bytes": 0.5,
+     "expect": {"eligible": false, "viewer_has": "nothing", "reason": "incomplete-video"}},
+    {"id": "delivered", "file": "episode.mkv", "source": "stereo", "delivered_from": "stereo", "sidecar": "as-delivered",
+     "expect": {"eligible": true, "viewer_has": "current", "reason": "current"}},
+    {"id": "sidecar-absent", "file": "episode.mkv", "source": "stereo", "delivered_from": "stereo", "sidecar": "absent",
+     "expect": {"eligible": true, "viewer_has": "nothing", "reason": "delivery-missing"}},
+    {"id": "sidecar-edited", "file": "episode.mkv", "source": "stereo", "delivered_from": "stereo", "sidecar": "edited",
+     "expect": {"eligible": true, "viewer_has": "unknown", "reason": "changed-outside"}},
+    {"id": "write-interrupted", "file": "episode.mkv", "source": "stereo", "delivered_from": "stereo",
+     "sidecar": "as-delivered", "partial_write": true,
+     "expect": {"eligible": true, "viewer_has": "previous", "reason": "delivery-unfinished"}},
+    {"id": "changed-cut", "file": "episode.mkv", "source": "recut", "delivered_from": "stereo", "sidecar": "as-delivered",
+     "expect": {"eligible": true, "viewer_has": "incompatible", "reason": "different-performance"}}
+  ]
+}
