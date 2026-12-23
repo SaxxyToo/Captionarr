@@ -69,7 +69,7 @@ def probe(video):
         "-v",
         "error",
         "-show_entries",
-        f"{keys}:format=duration:format_tags",
+        f"{keys}:format=duration,start_time,format_name:format_tags",
         "-show_chapters",
         "-of",
         "json",
@@ -240,8 +240,8 @@ def verify(folder, expected, reference, translation, size=(384, 288)):
                 raise Refused("the translation in the copy is not what was compared")
             text = [x.strip() for x in raw_ass(copy, s["index"]).splitlines() if x.strip()]
             written = [x for x in plain(size, translation) if x]
-            # FFmpeg may number the layers itself, so a line is compared from its start time on.
-            if [x.partition(",")[2] or x for x in text] != [x.partition(",")[2] or x for x in written]:
+            # FFmpeg may number the layers of the dialogue itself. Everything else has to be the same.
+            if [re.sub(r"^Dialogue: \d+,", "Dialogue: 0,", x) for x in text] != written:
                 raise Refused("the translation in the copy holds more than its lines")
             seen += [x.speaker for x in translation]
     seen = " ".join(seen).casefold()
@@ -264,8 +264,12 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
     pictures = [s for s in info["streams"] if s["codec_type"] == "video" and not s["disposition"]["attached_pic"]]
     if len(pictures) != 1:
         raise Refused("the episode needs exactly one picture stream")
-    claimed = float(info["format"].get("duration") or 0)
-    if picture_seconds(video, pictures[0]["index"]) < claimed - MISSING_SECONDS:
+    start, claimed = (float(info["format"].get(k) or 0) for k in ("start_time", "duration"))
+    if "matroska" in info["format"]["format_name"]:
+        claimed -= start  # Matroska counts from zero, other files from their own start
+    if claimed <= 0:
+        raise Refused("the episode does not say how long it is, so half a copy would not be noticed")
+    if picture_seconds(video, pictures[0]["index"]) - start < claimed - MISSING_SECONDS:
         raise Refused("the episode is shorter than it claims, so it is not a whole copy")
     if has_picture_captions(video, pictures[0]["index"]):
         raise Refused("captions are hidden inside the picture itself")
@@ -371,8 +375,8 @@ def main():
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2
-    except OSError as e:
-        print(f"refused: {type(e).__name__}", file=sys.stderr)
+    except (OSError, ValueError, KeyError) as e:  # their own messages can hold paths or subtitle text
+        print(f"refused: the episode could not be read as expected ({type(e).__name__})", file=sys.stderr)
         return 2
     print(json.dumps(manifest, indent=2))
     return 0

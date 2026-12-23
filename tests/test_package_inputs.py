@@ -326,6 +326,7 @@ class HiddenReference(unittest.TestCase):
         clean = "\n".join([*tool.plain((384, 288), given), ""])
         for name, text in {
             "header": clean.replace("[Script Info]", f"[Script Info]\n; {mark}"),
+            "style name": clean.replace("Style: style-1,", f"Style: {mark},"),
             "effect": clean.replace(",0,0,0,,Keep", f",0,0,0,{mark},Keep"),
             "braces": clean.replace("Keep", "{" + mark + "}Keep"),
         }.items():
@@ -454,6 +455,50 @@ class HiddenReference(unittest.TestCase):
 
     def test_half_an_episode_is_refused(self):
         self.refused("shorter than it claims", self.built["video-cut-off"]["video"])
+
+    def test_a_video_that_does_not_say_how_long_it_is_is_refused(self):
+        real = tool.probe
+
+        def without_length(video):
+            info = real(video)
+            info["format"].pop("duration")
+            return info
+
+        with mock.patch.object(tool, "probe", without_length):
+            self.refused("how long it is", self.built["stereo"]["video"])
+
+    def test_half_an_episode_that_starts_late_is_refused(self):
+        for ending in ("mkv", "mp4"):
+            with self.subTest(ending):
+                video = self.root / f"late.{ending}"
+                maps = ("-map", "0:v", "-map", "0:a", "-map", "0:s", "-c:s", "ass" if ending == "mkv" else "mov_text")
+                picture = ("-c:v", "copy" if ending == "mkv" else "mpeg4")
+                command = ["ffmpeg", "-v", "error", "-i", str(self.built["stereo"]["video"]), *maps, "-c:a", "copy"]
+                late = ["-output_ts_offset", "30", "-movflags", "+faststart", str(video)]
+                subprocess.run([*command, *picture, *late], check=True)
+                info = tool.probe(video)["format"]
+                self.assertGreater(float(info["start_time"]), 25, "it must start late, or this proves nothing")
+                data = video.read_bytes()
+                video.write_bytes(data[: len(data) * 6 // 10])
+                self.refused("shorter than it claims", video)
+
+    def test_damaged_subtitles_are_refused_without_their_text(self):
+        argv = ["x", str(self.built["stereo"]["video"]), "--audio", "2", "--reference", "4"]
+        argv += ["--input", str(self.given), "--withheld", str(self.hidden)]
+        for name, text in (("line", "Dialogue: 0,secret"), ("letters", None)):
+            with self.subTest(name):
+                broken = mock.Mock(return_value=text)
+                if text is None:
+                    broken.side_effect = UnicodeDecodeError("utf-8", b"secret\xff", 6, 7, "invalid")
+                errors = io.StringIO()
+                with (
+                    mock.patch.object(tool, "raw_ass", broken),
+                    mock.patch.object(sys, "argv", argv),
+                    contextlib.redirect_stderr(errors),
+                ):
+                    self.assertEqual(tool.main(), 2)
+                self.assertNotIn("secret", errors.getvalue())
+                self.assertFalse(self.given.exists() or self.hidden.exists())
 
     def test_wrong_streams_are_refused(self):
         source = self.built["stereo"]["video"]
