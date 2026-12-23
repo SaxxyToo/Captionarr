@@ -169,10 +169,34 @@ class CheckCommand(unittest.TestCase):
         self.check(False, "missing test module: tests/test_old.py", base=base)
         event = self.root.parent / "event.json"
         event.write_text(
-            '{"pull_request": {"title": "Drop old", "body": "Removes tests/test_old.py."}}',
+            '{"pull_request": {"title": "Drop old", "body": "Removes test: tests/test_old.py"}}',
             encoding="utf-8",
         )
         self.check(True, "1 run", base=base, env_extra={"GITHUB_EVENT_PATH": str(event)})
+
+    def test_a_command_line_does_not_cover_a_removed_module(self):
+        self.suite()
+        self.put(
+            "tests/test_old.py",
+            "import unittest\nclass Old(unittest.TestCase):\n    def test_a(self): pass\n",
+        )
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "base")
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "tests/test_old.py").unlink()
+        event = self.root.parent / "event.json"
+        event.write_text(
+            '{"pull_request": {"title": "Drop old", "body": '
+            '"Ran python3 -B -m unittest tests.test_old\\nRemoves tests/test_old.py"}}',
+            encoding="utf-8",
+        )
+        self.check(
+            False,
+            "missing test module: tests/test_old.py",
+            base=base,
+            env_extra={"GITHUB_EVENT_PATH": str(event)},
+        )
 
     def test_unreadable_base_revision_fails(self):
         self.suite()
@@ -218,6 +242,15 @@ class CheckCommand(unittest.TestCase):
             "    def test_x(self): pass\n",
         )
         self.check(False, "tests/checks.py")
+
+    def test_an_async_test_class_outside_discovery_is_reported(self):
+        self.suite()
+        self.put(
+            "tests/async_checks.py",
+            "import unittest\nclass Later(unittest.IsolatedAsyncioTestCase):\n"
+            "    async def test_x(self): pass\n",
+        )
+        self.check(False, "tests/async_checks.py")
 
     def test_an_option_like_base_is_refused(self):
         self.suite()

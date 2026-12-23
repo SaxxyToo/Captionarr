@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 TOOL_EXEMPTIONS = {"__init__", "check_ci"}
+REMOVAL_LINE = re.compile(r"^\s*Removes?\s+test:\s+`?(tests/[\w./-]+\.py)`?\.?\s*$", re.I)
 
 
 def prose(path):
@@ -141,20 +142,23 @@ def pull_request_text():
     return "\n".join(str(pull.get(key) or "") for key in ("title", "body"))
 
 
+def declared_removals(text):
+    """Full test paths the pull request text asks to remove, one per line."""
+    found = set()
+    for line in text.splitlines():
+        match = REMOVAL_LINE.match(line)
+        if match:
+            found.add(match[1])
+    return found
+
+
 def removed_test_modules(base):
-    """Modules that existed on the base revision and are gone without being named."""
+    """Modules that existed on the base revision and are gone without a removal line."""
     old = base_test_modules(base)
     if old is None:
         return None
-    text = pull_request_text()
-    gone = []
-    for path in sorted(old - present_test_modules()):
-        names = (path, path.removesuffix(".py"), Path(path).stem)
-        if not any(
-            re.search(rf"(?<![\w/]){re.escape(name)}(?!\w)", text) for name in names
-        ):
-            gone.append(path)
-    return gone
+    declared = declared_removals(pull_request_text())
+    return sorted((old - present_test_modules()) - declared)
 
 
 def missing_suite():
@@ -187,7 +191,7 @@ def stray_test_classes():
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef) and any(
                 (base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", ""))
-                == "TestCase"
+                .endswith("TestCase")
                 for base in node.bases
             ):
                 stray.append(path.relative_to(ROOT).as_posix())
