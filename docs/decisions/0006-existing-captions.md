@@ -41,6 +41,7 @@ C20 judges the tracks, C43 shows the reason and keeps the choice. Fixtures suppl
 
 - [ ] Dub captions titled "English" are skipped. A translation titled "English Dub" is processed.
 - [ ] A signs-only track, captions of another dub, Captionarr's own file and an embedded track titled `Dubtitles` do not cause a skip.
+- [ ] An episode with both a `Dubtitles` track and matching official captions is skipped. Each track is judged alone.
 - [ ] The same matching captions are skipped inside the video and asked about beside it.
 - [ ] A doubtful track asks once and starts no work. Turning a show on processes a later episode without asking again.
 - [ ] The same episode packaged by C02 is processed, also with a translation that shares 73% of its wording with the captions.

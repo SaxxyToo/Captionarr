@@ -23,7 +23,7 @@ The first complete playback demonstration is M2. Library work starts against agr
 
 Each ID is a stable planning identifier. Search GitHub issues for it once the relevant batch has been opened. The proposed lead coordinates the task and must find an independent reviewer. Check for an active claim first.
 
-Claude Code currently leads the tasks suggested for Hermes, as the owner asked. Codex or Hermes reviews them.
+The lead is a suggestion. Whoever takes a task says so in its issue.
 
 **No paid calls before their safeguards.** Provider calls stay mocked until consent (C42) and spending limits (C61) are in place, unless the owner approves a named test and budget first. This includes repair in C22 and the comparisons in C32 and C33.
 

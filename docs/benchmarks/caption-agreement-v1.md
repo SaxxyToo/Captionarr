@@ -7,7 +7,7 @@ Every limit is fixed on this page, so it needs no registration field. A study wi
 ## Shared rules
 
 - **Population.** Shows not used for tuning. Count every dialogue card of an eligible episode, pooled over all episodes, and also report each show.
-- **Dialogue.** On both sides, leave out signs, songs, sound descriptions such as `[door slams]` and speaker labels such as `ANNA:`. A card with no word left is not a card.
+- **Dialogue.** On both sides, leave out signs, songs, sound descriptions and speaker labels. A sound description is anything in square or round brackets, such as `[door slams]` or `(sighs)`. A speaker label is up to 31 characters at the start of a line, in capitals, followed by a colon and a space, such as `ANNA: `. A card with no word left is not a card.
 - **Words** follow protocol v2. Fillers count. Align both files by its rules. A matched word is one that aligns as equal.
 - **Times.** Seconds as written in the file. Round every difference to milliseconds before comparing it with a limit.
 - **Offset.** Take candidate start minus caption start for every compared start, and the median of these for the episode. If it is more than 0.5 s either way, **add it to every caption time** before counting starts and ends, and report it. The other three measures do not use it.
@@ -21,10 +21,10 @@ Every limit is fixed on this page, so it needs no registration field. A study wi
 | Starts within 0.25 s | Absolute difference of 0.250 s or less | Matched words that begin a card in **both** files |
 | Ends within 0.25 s | The same, for card ends | Matched words that end a card in **both** files |
 | Card breaks, F1 | Breaks in the same gap in both files | 100 × 2TP / (2TP + FP + FN) over every break in both files |
-| One-word cards | Cards with exactly one word. Split at spaces and line breaks, and ignore a piece without a letter or digit, such as a dash | All dialogue cards |
+| One-word cards | Cards with exactly one word. Split at spaces and line breaks, and ignore a piece without a letter or digit, such as a dash. "Twenty-one" is one word here, although protocol v2 splits it | All dialogue cards |
 | Cards under 1 s | Cards shown for less than 1.000 s | All dialogue cards |
 
-**Breaks.** A break is the start of any card but the first of the episode. Its place is the gap between the last matched word before it and the first matched word after it. Breaks in the same gap pair up one to one. What is left over in the candidate is a false positive, and in the captions a false negative. So a break beside an added, missing or wrong word still counts, and a break one matched word away is wrong.
+**Breaks.** A break is the start of any card but the first of the episode. Its place is the gap between the last matched word before it and the first matched word after it. Breaks in the same gap pair up one to one. What is left over in the candidate is a false positive, and in the captions a false negative. Before the first matched word the gap begins at the start of the file, and after the last it ends at the end of the file, so extra cards there count too. A break beside an added, missing or wrong word still counts, and a break one matched word away is wrong.
 
 **Timing** counts only cards that begin or end at the same matched word, because a different split is not a timing error. Always report how many card starts and ends were left out, so good timing on few cards cannot hide.
 
@@ -42,7 +42,7 @@ Every limit is fixed on this page, so it needs no registration field. A study wi
 | | 6.70–7.30 uh, now. |
 
 - **Starts:** +0.10, +0.30, +0.10 and +0.10, so 3 of 4. The median is 0.10, so nothing moves. "There" begins a card on one side only, and "uh" is not matched.
-- **Ends:** 0.00, +0.30, +0.10 and +0.10, so 3 of 4.
+- **Ends:** 0.00, +0.30, +0.10 and +0.10, so 3 of 4. "Look" and "close" end a card on one side only.
 - **Breaks:** before "Run", "Look" and "Stay" are right. Before "There", and between "close" and "now", are extra. TP = 3, FP = 2, FN = 0, so F1 is 75.0.
 - **One-word cards:** "Run!" and "- Look." are 2 of 6, 33.3%. "uh, now." has two words.
 - **Under 1 s:** 0.60, 0.50, 0.90, 0.50 and 0.60, so 5 of 6, 83.3%.
