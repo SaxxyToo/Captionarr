@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = ROOT / "docs/benchmarks/examples/synthetic-v1.json"
+EXAMPLE = ROOT / "docs/benchmarks/examples/synthetic-v2.json"
 CHECK = ROOT / "tools/check_protocol.py"
 
 
@@ -134,9 +134,15 @@ class RegistrationTest(unittest.TestCase):
     def test_replay_is_classified_separately(self):
         self.spec["shared"]["mode"] = "replay"
         self.spec["evaluation_split"] = "validation"
+        self.rows.append(
+            dict(
+                self.rows[2], id="v2", show="s8", franchise="f7", source="clip-h", reference="ref-h"
+            )
+        )
+        self.splits["validation"].append("v2")
         output = json.loads(self.run_check().stdout)
         self.assertEqual(output["mode"], "replay")
-        self.assertEqual(output["headline"], ["v1"])
+        self.assertEqual(output["headline"], ["v1", "v2"])
 
     def test_committed_example_matches_the_register(self):
         register = (ROOT / "docs/benchmarks/README.md").read_text(encoding="utf-8")
@@ -151,3 +157,88 @@ class RegistrationTest(unittest.TestCase):
     def test_inconsistent_franchise_for_one_show(self):
         self.rows[5]["franchise"] = "different-franchise"
         self.rejected("inconsistent franchise")
+
+    def test_only_the_frozen_v1_example_can_be_replayed(self):
+        raw = EXAMPLE.with_name("synthetic-v1.json").read_text(encoding="utf-8")
+        result = self.run_check(raw=raw)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["archived"])
+        self.rejected("archived", raw=raw.replace('"synthetic"', '"proposal"'))
+
+    def test_one_referenced_franchise_is_insufficient(self):
+        self.rows[4]["franchise"] = self.rows[3]["franchise"]
+        self.rejected("two headline franchises")
+
+    def test_unscored_observations_cannot_supply_the_second_franchise(self):
+        self.rows[4]["reference"] = None
+        self.rejected("two headline franchises")
+
+    def test_reference_cannot_be_shared_by_unrelated_performances(self):
+        self.rows[4]["reference"] = self.rows[3]["reference"]
+        self.rejected("reference reused")
+
+    def test_declared_factor_is_the_only_change(self):
+        for factor in self.spec["baseline"]:
+            with self.subTest(factor=factor):
+                self.spec["experiment"]["factor"] = factor
+                self.spec["candidate"] = dict(self.spec["baseline"], **{factor: "alternative"})
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["experiment"], self.spec["experiment"])
+
+    def test_confounding_change(self):
+        self.spec["candidate"]["settings"] = "alternative"
+        self.rejected("factor")
+
+    def test_undeclared_or_missing_change(self):
+        self.spec["experiment"]["factor"] = "glossary"
+        self.rejected("factor")
+        self.spec["candidate"] = self.spec["baseline"].copy()
+        self.rejected("factor")
+
+    def test_unknown_design_choices(self):
+        for key, old in self.spec["experiment"].items():
+            with self.subTest(key=key):
+                self.spec["experiment"][key] = []
+                self.rejected(key)
+                self.spec["experiment"][key] = old
+
+    def test_unchanged_timing_uses_only_word_and_name_limits(self):
+        self.spec["experiment"]["timing"] = "unchanged"
+        self.rejected("limits")
+        for key in list(self.spec["limits"]):
+            if "p95" in key or "boundary" in key:
+                del self.spec["limits"][key]
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["experiment"]["timing"], "unchanged")
+        del self.spec["limits"]["max_show_names_loss_pp"]
+        self.rejected("limits")
+
+    def test_equivalence_replaces_gain_with_a_positive_margin(self):
+        self.spec["experiment"]["objective"] = "equivalence"
+        self.spec["hypothesis"] = "Reduce runtime by 10% while preserving word quality."
+        limits = self.spec["limits"]
+        self.rejected("limits")
+        limits["wer_equivalence_margin_pp"] = 0.3
+        self.rejected("limits")
+        del limits["min_wer_gain_pp"]
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        limits["wer_equivalence_margin_pp"] = 0
+        self.rejected("positive")
+
+    def test_zero_gain_is_not_superiority(self):
+        self.spec["limits"]["min_wer_gain_pp"] = 0
+        self.rejected("positive")
+
+    def test_out_of_range_limits(self):
+        for key, old in self.spec["limits"].items():
+            with self.subTest(key=key):
+                self.spec["limits"][key] = 7001 if key.endswith("_ms") else 1000
+                self.rejected(key)
+                self.spec["limits"][key] = old
+
+    def test_second_dub_of_one_source_cannot_create_a_second_show(self):
+        self.rows[4]["source"] = self.rows[3]["source"]
+        self.rejected("inconsistent show or season for source")

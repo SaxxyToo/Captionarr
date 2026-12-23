@@ -1,0 +1,42 @@
+{
+  "protocol": "captionarr-2026-12-23-v2",
+  "registration": "synthetic-002",
+  "purpose": "synthetic",
+  "hypothesis": "The candidate recovers omitted words without materially degrading any show.",
+  "scorer": "word-cues-v1",
+  "primary": "wer",
+  "evaluation_split": "unseen",
+  "experiment": {"factor": "revision", "objective": "superiority", "timing": "required"},
+  "limits": {
+    "min_wer_gain_pp": 0.25,
+    "max_show_wer_increase_pp": 0.5,
+    "max_show_names_loss_pp": 1,
+    "max_show_p95_onset_increase_ms": 40,
+    "max_show_p95_offset_increase_ms": 40,
+    "max_show_boundary_f1_loss_pp": 1
+  },
+  "baseline": {
+    "revision": "fixture-a", "model": "mock-1", "settings": "profile-01",
+    "glossary": "lex-01", "preprocessing": "none"
+  },
+  "candidate": {
+    "revision": "fixture-b", "model": "mock-1", "settings": "profile-01",
+    "glossary": "lex-01", "preprocessing": "none"
+  },
+  "shared": {"hardware": "mock-cpu", "aliases": "names-01", "mode": "fresh"},
+  "cohort": [
+    {"id":"d1","franchise":"f1","show":"s1","season":"01","source":"clip-a","dub":"v1","condition":"translated","reference":"ref-a"},
+    {"id":"d2","franchise":"f1","show":"s2","season":"02","source":"clip-b","dub":"v1","condition":"translated","reference":"ref-b"},
+    {"id":"v1","franchise":"f2","show":"s3","season":"01","source":"clip-c","dub":"v2","condition":"translated","reference":"ref-c"},
+    {"id":"u1","franchise":"f3","show":"s4","season":"01","source":"clip-d","dub":"v3","condition":"translated","reference":"ref-d"},
+    {"id":"u2","franchise":"f4","show":"s5","season":"01","source":"clip-e","dub":"v4","condition":"translated","reference":"ref-e"},
+    {"id":"u3","franchise":"f3","show":"s4","season":"01","source":"clip-d","dub":"v3","condition":"audio_only","reference":"ref-d"},
+    {"id":"u4","franchise":"f5","show":"s6","season":"01","source":"clip-f","dub":"v5","condition":"original","reference":"ref-f"},
+    {"id":"u5","franchise":"f6","show":"s7","season":"01","source":"clip-g","dub":"v6","condition":"translated","reference":null}
+  ],
+  "splits": {
+    "development": ["d1", "d2"],
+    "validation": ["v1"],
+    "unseen": ["u1", "u2", "u3", "u4", "u5"]
+  }
+}

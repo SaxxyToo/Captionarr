@@ -3,18 +3,20 @@
 import argparse
 import hashlib
 import json
-import math
 import re
 import sys
 from pathlib import Path
 
-PROTOCOL = "captionarr-2026-12-23-v1"
+PROTOCOL = "captionarr-2026-12-23-v2"
+ARCHIVED_EXAMPLE = "061178da4041975736df2f5531c20412ad63b39aa82b0d4c3e0d300b5c1e74ec"
+FACTORS = ("revision", "model", "settings", "glossary", "preprocessing")
 SCORER = "word-cues-v1"
 SPLITS = ("development", "validation", "unseen")
-LIMITS = (
-    "min_wer_gain_pp",
+WORD_LIMITS = (
     "max_show_wer_increase_pp",
     "max_show_names_loss_pp",
+)
+TIMING_LIMITS = (
     "max_show_p95_onset_increase_ms",
     "max_show_p95_offset_increase_ms",
     "max_show_boundary_f1_loss_pp",
@@ -51,6 +53,7 @@ def validate_plan(spec):
             "scorer",
             "primary",
             "evaluation_split",
+            "experiment",
             "limits",
             "baseline",
             "candidate",
@@ -72,24 +75,37 @@ def validate_plan(spec):
     if spec["evaluation_split"] not in ("validation", "unseen"):
         raise ValueError("invalid evaluation split")
 
-    fields(spec["limits"], LIMITS, "limits")
+    experiment = spec["experiment"]
+    fields(experiment, ("factor", "objective", "timing"), "experiment")
+    if experiment["objective"] not in ("superiority", "equivalence"):
+        raise ValueError("invalid objective")
+    if experiment["timing"] not in ("required", "unchanged"):
+        raise ValueError("invalid timing scope")
+    if experiment["factor"] not in FACTORS:
+        raise ValueError("invalid factor")
+
+    threshold = (
+        "min_wer_gain_pp"
+        if experiment["objective"] == "superiority"
+        else "wer_equivalence_margin_pp"
+    )
+    timing = TIMING_LIMITS if experiment["timing"] == "required" else ()
+    fields(spec["limits"], (threshold, *WORD_LIMITS, *timing), "limits")
     for name, value in spec["limits"].items():
-        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        maximum = 7000 if name.endswith("_ms") else 100
+        if type(value) not in (int, float) or not 0 <= value <= maximum:
             raise ValueError(f"invalid limit {name}")
-    if spec["limits"]["min_wer_gain_pp"] == 0:
-        raise ValueError("min_wer_gain_pp must be positive")
+    if spec["limits"][threshold] == 0:
+        raise ValueError(f"{threshold} must be positive")
 
     for name in ("baseline", "candidate", "shared"):
-        keys = (
-            ("hardware", "glossary", "aliases", "preprocessing", "mode")
-            if name == "shared"
-            else ("revision", "model", "settings")
-        )
+        keys = ("hardware", "aliases", "mode") if name == "shared" else FACTORS
         fields(spec[name], keys, name)
         for key in keys:
             identifier(spec[name][key], key)
-    if spec["baseline"] == spec["candidate"]:
-        raise ValueError("identical comparison profiles")
+    changed = [k for k in FACTORS if spec["baseline"][k] != spec["candidate"][k]]
+    if changed != [experiment["factor"]]:
+        raise ValueError("only the declared factor must change")
     if spec["shared"]["mode"] not in ("fresh", "replay"):
         raise ValueError("invalid comparison mode")
 
@@ -116,6 +132,9 @@ def populations(spec):
     groups = {}
     shows = {}
     performances = {}
+    sources = {}
+    references = {}
+    headline_franchises = set()
     if not isinstance(spec["cohort"], list) or not spec["cohort"]:
         raise ValueError("invalid cohort")
     for row in spec["cohort"]:
@@ -140,8 +159,14 @@ def populations(spec):
                 raise ValueError(f"{key} crosses splits")
         if shows.setdefault(row["show"], row["franchise"]) != row["franchise"]:
             raise ValueError("inconsistent franchise for show")
+        identity = row["show"], row["season"]
+        if sources.setdefault(row["source"], identity) != identity:
+            raise ValueError("inconsistent show or season for source")
         # A paired audio-only replay must retain the translated run's answer key.
         performance = row["source"], row["dub"]
+        ref = row["reference"]
+        if ref is not None and references.setdefault(ref, performance) != performance:
+            raise ValueError("reference reused for another performance")
         context = row["show"], row["season"], row["reference"], row["condition"] == "original"
         if performances.setdefault(performance, context) != context:
             raise ValueError("inconsistent performance metadata")
@@ -151,12 +176,19 @@ def populations(spec):
         seen.add(observation)
         if split == spec["evaluation_split"]:
             pool = "headline" if row["condition"] == "translated" else row["condition"]
-            pools["unreferenced" if row["reference"] is None else pool].append(row["id"])
+            if pool == "headline" and ref is not None:
+                headline_franchises.add(row["franchise"])
+            pools["unreferenced" if ref is None else pool].append(row["id"])
     if membership:
         raise ValueError("unknown member in split")
     if not pools["headline"]:
         raise ValueError("no referenced headline population")
-    return {key: sorted(ids) for key, ids in pools.items()}
+    if len(headline_franchises) < 2:
+        raise ValueError("need at least two headline franchises")
+    return {
+        "headline_franchises": len(headline_franchises),
+        **{key: sorted(ids) for key, ids in pools.items()},
+    }
 
 
 def check(raw, expected=None):
@@ -164,10 +196,17 @@ def check(raw, expected=None):
     if expected is not None and digest != expected:
         raise ValueError("digest mismatch")
     spec = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
-    validate_plan(spec)
+    # Only the exact, previously published synthetic example predates the design fields.
+    archived = digest == ARCHIVED_EXAMPLE
+    if not archived:
+        if isinstance(spec, dict) and spec.get("protocol") == "captionarr-2026-12-23-v1":
+            raise ValueError("v1 is archived")
+        validate_plan(spec)
     pools = populations(spec)
     return {
         "sha256": digest,
+        "archived": archived,
+        "experiment": spec.get("experiment"),
         **{
             key: spec[key]
             for key in (

@@ -4,8 +4,9 @@ No Captionarr benchmark has been run. A predecessor result or a test with mocks 
 
 ## Registered protocols
 
-- [23 December 2026 · v1](2026-12-23-v1.md) defines paired word error comparisons, split isolation, eligibility and the proposed scorer contract.
-- [Synthetic example](examples/synthetic-v1.json) · registration `synthetic-001` · SHA-256 `061178da4041975736df2f5531c20412ad63b39aa82b0d4c3e0d300b5c1e74ec`. This pins a preflight exercise only. No measured result or owner approval is implied.
+- [23 December 2026 · v2](2026-12-23-v2.md) defines the comparison design and the [separate listening study](2026-12-23-v2.md#separate-listening-study).
+- [Synthetic example v2](examples/synthetic-v2.json) · registration `synthetic-002` · SHA-256 `6cbae758233db417e284ddc98eaf276c355265ddd3575cd7f10f2cbfec6a355a`. This pins a preflight exercise only. No measured result or owner approval is implied.
+- [Archived v1](2026-12-23-v1.md) · [synthetic example v1](examples/synthetic-v1.json) · registration `synthetic-001` · SHA-256 `061178da4041975736df2f5531c20412ad63b39aa82b0d4c3e0d300b5c1e74ec`.
 
 ## Reviewed comparisons
 
