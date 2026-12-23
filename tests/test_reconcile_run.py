@@ -185,21 +185,32 @@ class RunReport(unittest.TestCase):
         self.assertEqual(report["totals"]["fresh"], 0)
         self.assertEqual(report["totals"]["replay"], 1)
 
-    def test_complete_referenced_pairs_stay_in_their_own_pools(self):
+    def deliver_all(self):
+        self.run = json.loads((EXAMPLES / "run-v1.json").read_bytes())
+        self.results = self.run["results"]
         spec = json.loads(self.registration)
         rows = {row["id"]: row for row in spec["cohort"]}
         for result in self.results:
             key, arm = result["id"], result["arm"]
+            tag = f"{key}-{arm}"
             receipt = f"mock-01/{arm}/{key}"
             delivery = copy.deepcopy(self.left if arm == "baseline" else self.right)
             delivery.update({k: rows[key][k] for k in ("source", "dub", "condition")})
+            output = hashlib.sha256(("output-" + tag).encode()).hexdigest()
             delivery.update(
                 decoded_for=receipt,
                 published_for=receipt,
-                transcript=f"t-{key}-{arm}",
+                transcript=f"t-{tag}",
                 input_sha256=hashlib.sha256(key.encode()).hexdigest(),
+                words_sha256=hashlib.sha256(("words-" + key).encode()).hexdigest(),
+                published_sha256=output,
+                installed_sha256=output,
             )
             result.update(outcome="delivered", delivery=delivery)
+        return rows
+
+    def test_complete_referenced_pairs_stay_in_their_own_pools(self):
+        self.deliver_all()
         report = self.report(status=0)
         self.assertTrue(report["complete"])
         self.assertEqual(report["by_pool"]["headline"]["fresh"], 2)
@@ -207,6 +218,78 @@ class RunReport(unittest.TestCase):
         self.assertEqual(report["by_pool"]["original"]["fresh"], 1)
         self.assertEqual(report["pairs"]["u5"]["reasons"], ["no_reference"])
         self.assertEqual(report["totals"]["fresh"], 4)
+
+    def test_shared_evidence_between_episodes_is_rejected(self):
+        def cells():
+            return {(r["id"], r["arm"]): r for r in self.results}
+
+        # u2 borrows u1's packaged input on both arms.
+        self.deliver_all()
+        c = cells()
+        u1_input = c["u1", "baseline"]["delivery"]["input_sha256"]
+        for arm in ("baseline", "candidate"):
+            c["u2", arm]["delivery"]["input_sha256"] = u1_input
+        self.rejected("input_reused")
+
+        # u3 (audio only) reuses u1's translated input despite the shared source.
+        self.deliver_all()
+        c = cells()
+        for arm in ("baseline", "candidate"):
+            c["u3", arm]["delivery"]["input_sha256"] = c["u1", "baseline"]["delivery"]["input_sha256"]
+        self.rejected("input_reused")
+
+        # u2 reports u1's words under another source.
+        self.deliver_all()
+        c = cells()
+        c["u2", "baseline"]["delivery"]["words_sha256"] = c["u1", "baseline"]["delivery"][
+            "words_sha256"
+        ]
+        self.rejected("words_reused")
+
+        # u2 reports u1's subtitle bytes under another source.
+        self.deliver_all()
+        c = cells()
+        output = c["u1", "baseline"]["delivery"]["installed_sha256"]
+        for key in ("published_sha256", "installed_sha256"):
+            c["u2", "baseline"]["delivery"][key] = output
+        self.rejected("output_reused")
+
+        # The unreferenced observation cannot reuse another episode's bytes either.
+        self.deliver_all()
+        c = cells()
+        output = c["u1", "baseline"]["delivery"]["installed_sha256"]
+        for key in ("published_sha256", "installed_sha256"):
+            c["u5", "candidate"]["delivery"][key] = output
+        self.rejected("output_reused")
+
+        # A single delivered arm cannot borrow another request's input while its mate is held.
+        self.deliver_all()
+        c = cells()
+        c["u1", "baseline"] = {"id": "u1", "arm": "baseline", "outcome": "held"}
+        c["u1", "candidate"]["delivery"]["input_sha256"] = c["u2", "baseline"]["delivery"][
+            "input_sha256"
+        ]
+        self.rejected("input_reused")
+
+        # An input digest is not evidence of words.
+        self.deliver_all()
+        c = cells()
+        delivery = c["u1", "baseline"]["delivery"]
+        delivery["words_sha256"] = delivery["input_sha256"]
+        self.rejected("digest_reused")
+
+    def test_one_source_may_share_words_and_output_across_conditions(self):
+        self.deliver_all()
+        c = {(r["id"], r["arm"]): r for r in self.results}
+        u1 = c["u1", "baseline"]["delivery"]
+        for arm in ("baseline", "candidate"):
+            delivery = c["u3", arm]["delivery"]
+            delivery["words_sha256"] = u1["words_sha256"]
+            for key in ("published_sha256", "installed_sha256"):
+                delivery[key] = u1[key]
+        report = self.report(status=0)
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["totals"]["eligible"], 4)
 
     def test_same_fresh_transcript_cannot_stand_for_two_decodes(self):
         self.right["transcript"] = self.left["transcript"]

@@ -69,6 +69,9 @@ def index_results(manifest, rows, plan):
     results = {}
     decodes = set()
     transcripts = {}
+    inputs = {}
+    outputs = {}
+    words = {}
     for item in manifest["results"]:
         keys = {"id", "arm", "outcome"}
         require(isinstance(item, dict) and keys <= item.keys(), "invalid_result")
@@ -93,6 +96,27 @@ def index_results(manifest, rows, plan):
             require(
                 transcripts.setdefault(receipt["transcript"], identity) == identity,
                 "transcript_mismatch",
+            )
+            # One packaged input belongs to one source, dub and condition.
+            observation = receipt["source"], receipt["dub"], receipt["condition"]
+            require(
+                inputs.setdefault(receipt["input_sha256"], observation) == observation,
+                "input_reused",
+            )
+            # Bytes or recorded words may match between conditions of one source, never two.
+            require(
+                outputs.setdefault(receipt["installed_sha256"], receipt["source"])
+                == receipt["source"],
+                "output_reused",
+            )
+            require(
+                words.setdefault(receipt["words_sha256"], receipt["source"]) == receipt["source"],
+                "words_reused",
+            )
+            require(
+                receipt["words_sha256"] != receipt["input_sha256"]
+                and receipt["installed_sha256"] != receipt["input_sha256"],
+                "digest_reused",
             )
         results[member, arm] = item
     require(len(results) == len(rows) * len(ARMS), "missing_result")
