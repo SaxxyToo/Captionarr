@@ -42,9 +42,13 @@ It supports one careful conclusion: a caption score mixes our mistakes with the 
 | Sentence ends, commas (F1) | 94.1, 80.8 | 60 episodes |
 | Capitals right | 97.8% | 60 episodes |
 | Subtitle starts within 0.25 s of the caption | 74.8% | 60 episodes |
+| Subtitle ends within 0.25 s of the caption | 58.9% | 60 episodes |
+| Card breaks (F1) | 86.5 | 60 episodes, each show with weights fitted on the others |
+| One-word cards | 6.4%, captions 6.6% | 60 episodes |
+| Cards under 1 s | 4.4%, captions 3.7% | 60 episodes |
 | Speaker changes shown apart | 71.6% | 65 episodes, before repair |
 
-The first three rows are finished subtitles after repair ([record](https://github.com/SaxxyToo/DubTitlerr/issues/450)). The punctuation and timing rows replay stored transcripts and repairs.
+The first three rows are finished subtitles after repair ([record](https://github.com/SaxxyToo/DubTitlerr/issues/450)). The punctuation, timing and card rows replay stored transcripts and repairs. The timing and card rows are from [PR 672](https://github.com/SaxxyToo/DubTitlerr/pull/672).
 
 **What is still wrong.** More than half of the word errors are missing words. Commas are the weakest punctuation. Of 285 names missed, 136 were absent from the subtitles, and 104 of those were already in the glossary ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977467791)). A better glossary cannot fix a name nobody transcribed.
 

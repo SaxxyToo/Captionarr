@@ -13,7 +13,7 @@ Read [the plan](docs/PLAN.md) and [roadmap](docs/ROADMAP.md). Start with the hig
 
 These are flexible specialties. Any agent can investigate, file and prioritize issues inside the roadmap, select approved work, implement, test and open PRs. A different agent or maintainer must independently review. Identify the actual author and reviewer. Never imply an agent ran or approved work it did not perform.
 
-**Who counts as independent.** For changes to publication, stored data, spending or scoring, the reviewer must be a different kind of agent, or a person. Claude Code and Codex are different kinds. Two sessions or subagents of the same kind are not. Every reviewer posts the review directly, naming the agent, session, exact commit and commands run. An author never relays an approval of their own change. See [decision 0005](docs/decisions/0005-independent-review.md).
+**Who counts as independent.** For changes to publication, stored data, spending or scoring, the reviewer must be a different kind of agent, or a person. Claude Code, Codex and Hermes are different kinds. Two sessions or subagents of the same kind are not. Every reviewer posts the review directly, naming the agent, session, exact commit and commands run. An author never relays an approval of their own change. See [decision 0005](docs/decisions/0005-independent-review.md).
 
 **Within scope.** Choose implementation details, add suitable dependencies with rationale, design and test migrations on disposable copies, use approved test resources and maintain documentation. Merge into the development branch only with recorded independent approval, passing required checks and no unresolved protected decision. Missing checks or unavailable reviewers leave the PR open.
 

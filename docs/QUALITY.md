@@ -14,12 +14,12 @@ Aim to match professional timing and readability and exceed professional caption
 | Subtitle starts within 0.25 s of the caption | ≥80% | Not set |
 | Subtitle ends within 0.25 s of the caption | ≥65% | Not set |
 | Card breaks in the right place, F1 | ≥89 | Not set |
-| One-word cards | 5.5–7.5% | Not set |
+| One-word cards, a range | 5.5–7.5% | Not set |
 | Cards on screen under 1 s | ≤4% | Not set |
 
 The first column is a set of quality milestones. Before candidate testing, the owner approves the release thresholds and material regression tolerances. No numeric target alone authorizes a release. Keep failures visible, including material omitted from a score.
 
-**Timing and card breaks have targets** (approved by the owner, 23 December 2026). The goal is that a viewer cannot tell these subtitles from professional ones. The last five rows compare with hidden official dub captions, on shows not used for tuning. Presentation compliance is a safety check and says nothing about likeness.
+**Timing and card breaks have targets** (approved by the owner, 23 December 2026). The goal is that a viewer cannot tell these subtitles from professional ones. The last five rows compare with hidden official dub captions, on shows not used for tuning, and are counted by [caption agreement v1](benchmarks/caption-agreement-v1.md). Presentation compliance is a safety check and says nothing about likeness.
 
 They are a judgment, a clear step above the [predecessor](benchmarks/predecessor-results.md), which reached 74.8%, 58.9%, 86.5, 6.4% and 4.4% on shows it was tuned on. The captions themselves had 6.6% one-word cards and 3.7% under a second. How closely two professional versions agree is unknown. If that is measured, bring it to the owner before changing a target.
 

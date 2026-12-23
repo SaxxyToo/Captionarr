@@ -23,7 +23,7 @@ The first complete playback demonstration is M2. Library work starts against agr
 
 Each ID is a stable planning identifier. Search GitHub issues for it once the relevant batch has been opened. The proposed lead coordinates the task and must find an independent reviewer. Check for an active claim first.
 
-While Hermes is unavailable, Claude Code takes the tasks suggested for Hermes and Codex reviews them. Where Hermes was the proposed reviewer of Claude Code's work, Codex reviews instead.
+Claude Code currently leads the tasks suggested for Hermes, as the owner asked. Codex or Hermes reviews them.
 
 **No paid calls before their safeguards.** Provider calls stay mocked until consent (C42) and spending limits (C61) are in place, unless the owner approves a named test and budget first. This includes repair in C22 and the comparisons in C32 and C33.
 
@@ -40,7 +40,7 @@ While Hermes is unavailable, Claude Code takes the tasks suggested for Hermes an
 | C04 | Capture safe before-and-after evidence from the predecessor | C02, C03 | Hermes |
 | C05 | Specify the planner and revision contracts | C01 | Codex |
 | C06 | Establish independent checks and the first milestone review | C02, C03, C04, C05, C07 | Hermes |
-| C07 | Build the registered scorer and prove it on known errors | C02, C03 | Claude Code |
+| C07 | Build the registered scorer and [caption agreement](benchmarks/caption-agreement-v1.md), proven on known errors | C02, C03 | Claude Code |
 
 C04 compares against the predecessor's frozen `main` at `68154488`, which has the newest layout. Its last release, `v0.9.1`, may serve as the known failure. The synthetic episodes are tones, so C04 shows state handling only and says nothing about caption quality.
 
@@ -64,7 +64,7 @@ C04 compares against the predecessor's frozen `main` at `68154488`, which has th
 
 | ID | Deliverable | Depends on | Suggested lead |
 | --- | --- | --- | --- |
-| C20 | Select English performances and exclude commentary | C13, C16 | Claude Code |
+| C20 | Select English performances, exclude commentary and recognize [existing dub captions](decisions/0006-existing-captions.md) | C13, C16 | Claude Code |
 | C21 | Run a resumable local speech pass | C20 | Claude Code |
 | C22 | Assemble the smallest supported repair context | C21 | Claude Code |
 | C23 | Render a playable ASS file from word evidence | C22 | Claude Code |
