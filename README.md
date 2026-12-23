@@ -26,3 +26,7 @@ Captionarr is a planned self-hosted subtitle manager for anime and English-origi
 ## Origins
 
 Captionarr is an independent successor to [SaxxyToo/DubTitlerr](https://github.com/SaxxyToo/DubTitlerr), which began as a fork of [XenaRathon/DubTitlerr](https://github.com/XenaRathon/DubTitlerr). The earlier [rebuild proposal](https://github.com/SaxxyToo/DubTitlerr/issues/664) explains the motivation. Existing installations stay separate. This project starts with new documentation and a clean install target. Any future port must record its origin, applicable license, attribution and independent tests. Keep real media, dialogue and private deployment data outside this repository.
+
+## License
+
+Captionarr is licensed under the [GNU General Public License v3.0](LICENSE), the license of both projects it comes from. That allows their code to be reused here with its origin and authors recorded.
