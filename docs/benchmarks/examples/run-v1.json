@@ -1,0 +1,141 @@
+{
+  "schema": "captionarr-run-v1",
+  "registration_sha256": "6cbae758233db417e284ddc98eaf276c355265ddd3575cd7f10f2cbfec6a355a",
+  "run": "mock-01",
+  "results": [
+    {
+      "id": "u1",
+      "arm": "baseline",
+      "outcome": "delivered",
+      "delivery": {
+        "published_for": "mock-01/baseline/u1",
+        "mode": "fresh",
+        "hardware": "mock-cpu",
+        "decoded_for": "mock-01/baseline/u1",
+        "profile": {
+          "revision": "fixture-a",
+          "model": "mock-1",
+          "settings": "profile-01",
+          "glossary": "lex-01",
+          "preprocessing": "none"
+        },
+        "source": "clip-d",
+        "dub": "v3",
+        "condition": "translated",
+        "input_sha256": "51c7f97c994fe60473a9f22c0b58459bf2c342fda8040a0b280c394071f74e08",
+        "transcript": "t-u1-baseline",
+        "words_sha256": "c85f824cc5de47b3e00157dab51fe5859ec2cfc1d9f29fcc500b711a56b3a1ea",
+        "published_sha256": "e83729c21be5ee1b9c84659ab4da45d207b703c18cc929b14f0108bd4e994cb7",
+        "installed_sha256": "e83729c21be5ee1b9c84659ab4da45d207b703c18cc929b14f0108bd4e994cb7"
+      }
+    },
+    {
+      "id": "u1",
+      "arm": "candidate",
+      "outcome": "delivered",
+      "delivery": {
+        "published_for": "mock-01/candidate/u1",
+        "mode": "fresh",
+        "hardware": "mock-cpu",
+        "decoded_for": "mock-01/candidate/u1",
+        "profile": {
+          "revision": "fixture-b",
+          "model": "mock-1",
+          "settings": "profile-01",
+          "glossary": "lex-01",
+          "preprocessing": "none"
+        },
+        "source": "clip-d",
+        "dub": "v3",
+        "condition": "translated",
+        "input_sha256": "51c7f97c994fe60473a9f22c0b58459bf2c342fda8040a0b280c394071f74e08",
+        "transcript": "t-u1-candidate",
+        "words_sha256": "c85f824cc5de47b3e00157dab51fe5859ec2cfc1d9f29fcc500b711a56b3a1ea",
+        "published_sha256": "e83729c21be5ee1b9c84659ab4da45d207b703c18cc929b14f0108bd4e994cb7",
+        "installed_sha256": "e83729c21be5ee1b9c84659ab4da45d207b703c18cc929b14f0108bd4e994cb7"
+      }
+    },
+    {
+      "id": "u2",
+      "arm": "baseline",
+      "outcome": "delivered",
+      "delivery": {
+        "published_for": "mock-01/baseline/u2",
+        "mode": "fresh",
+        "hardware": "mock-cpu",
+        "decoded_for": "mock-01/baseline/u2",
+        "profile": {
+          "revision": "fixture-a",
+          "model": "mock-1",
+          "settings": "profile-01",
+          "glossary": "lex-01",
+          "preprocessing": "none"
+        },
+        "source": "clip-e",
+        "dub": "v4",
+        "condition": "translated",
+        "input_sha256": "463484e9757d4c1e547c732687650135e1130edfca0e20807c8ec50bd97ff09e",
+        "transcript": "t-u2-baseline",
+        "words_sha256": "5a43ae6955915487670a9230a26904c4bac4145bc97c43195870977f7d016647",
+        "published_sha256": "f8ad7167539c38c3f792df230bf490fe5f4ded4120d2328ca7c91ea177d6b2ba",
+        "installed_sha256": "f8ad7167539c38c3f792df230bf490fe5f4ded4120d2328ca7c91ea177d6b2ba"
+      }
+    },
+    {
+      "id": "u2",
+      "arm": "candidate",
+      "outcome": "reused"
+    },
+    {
+      "id": "u3",
+      "arm": "baseline",
+      "outcome": "held"
+    },
+    {
+      "id": "u3",
+      "arm": "candidate",
+      "outcome": "failed"
+    },
+    {
+      "id": "u4",
+      "arm": "baseline",
+      "outcome": "skipped"
+    },
+    {
+      "id": "u4",
+      "arm": "candidate",
+      "outcome": "cancelled"
+    },
+    {
+      "id": "u5",
+      "arm": "baseline",
+      "outcome": "pending"
+    },
+    {
+      "id": "u5",
+      "arm": "candidate",
+      "outcome": "delivered",
+      "delivery": {
+        "published_for": "mock-01/candidate/u5",
+        "mode": "fresh",
+        "hardware": "mock-cpu",
+        "decoded_for": "mock-01/candidate/u5",
+        "profile": {
+          "revision": "fixture-b",
+          "model": "mock-1",
+          "settings": "profile-01",
+          "glossary": "lex-01",
+          "preprocessing": "none"
+        },
+        "source": "clip-g",
+        "dub": "v6",
+        "condition": "translated",
+        "input_sha256": "b41af8b01517694fae60841140c35a27fd0fbecc1a08118a37f1f140558dd4b4",
+        "transcript": "t-u5-candidate",
+        "words_sha256": "b4d4edc3aac5f8b8d974212b09bd9e9ca418bc95179fda34468afd36b408bd13",
+        "published_sha256": "342e2f9bb03e35c15bcd7e5807129c091905ca94d5aa82225ab0d9f3bc50b212",
+        "installed_sha256": "342e2f9bb03e35c15bcd7e5807129c091905ca94d5aa82225ab0d9f3bc50b212"
+      }
+    }
+  ]
+}
