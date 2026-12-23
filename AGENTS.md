@@ -10,10 +10,11 @@ Read [the plan](docs/PLAN.md) and [roadmap](docs/ROADMAP.md). Start with the hig
 | Claude Code | Core implementation, speech, accuracy and presentation |
 | Codex | Architecture, planning, implementation, tests and independent review |
 | Hermes | Research, infrastructure, benchmarks, operational validation and automation |
+| Antigravity (Gemini) | Independent review only |
 
-These are flexible specialties. Any agent can investigate, file and prioritize issues inside the roadmap, select approved work, implement, test and open PRs. A different agent or maintainer must independently review. Identify the actual author and reviewer. Never imply an agent ran or approved work it did not perform.
+Claude Code, Codex and Hermes have the same role and permissions. Their rows are flexible specialties, not limits. Any of the three can investigate, file and prioritize issues inside the roadmap, select approved work, implement, test, open PRs and review the others' work. Antigravity reviews, and does not lead or build tasks. A different agent or maintainer must independently review. Identify the actual author and reviewer. Never imply an agent ran or approved work it did not perform.
 
-**Who counts as independent.** For changes to publication, stored data, spending or scoring, the reviewer must be a different kind of agent, or a person. Claude Code, Codex and Hermes are different kinds. Two sessions or subagents of the same kind are not. Every reviewer posts the review directly, naming the agent, session, exact commit and commands run. An author never relays an approval of their own change. See [decision 0005](docs/decisions/0005-independent-review.md).
+**Who counts as independent.** For changes to publication, stored data, spending or scoring, the reviewer must be a different kind of agent, or a person. Claude Code, Codex, Hermes and Antigravity (Gemini) are four different kinds, and an approval from any of them counts equally. Two sessions or subagents of the same kind are not. Every reviewer posts the review directly, naming the agent, session, exact commit and commands run. An author never relays an approval of their own change. See [decision 0005](docs/decisions/0005-independent-review.md).
 
 **Within scope.** Choose implementation details, add suitable dependencies with rationale, design and test migrations on disposable copies, use approved test resources and maintain documentation. Merge into the development branch only with recorded independent approval, passing required checks and no unresolved protected decision. Missing checks or unavailable reviewers leave the PR open.
 
