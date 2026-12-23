@@ -84,7 +84,8 @@ C04 compares against the predecessor's frozen `main` at `68154488`, which has th
 | C33 | Compare audio treatments and constrained candidates | C32, C31 | Hermes |
 | C34 | Separate overlapping voices and score false dashes | C26 | Claude Code |
 | C35 | Optimize display rhythm and test scene boundaries | C26 | Claude Code |
-| C36 | Resolve collisions among signs, songs and dialogue | C33, C35 | Claude Code |
+| C36 | Show signs and lyrics as plain text at the top without covering dialogue | C33, C35 | Claude Code |
+| C37 | Keep useful sign position and basic styling | C36 | Claude Code |
 
 ### M4 · Installation and library
 

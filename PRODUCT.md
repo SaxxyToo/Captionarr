@@ -19,7 +19,7 @@ Present each speaker separately where possible. If they share a cue, use anonymo
 
 Keep speech timestamps intact. Derive display starts, ends and line breaks together after repair. Consider phrasing, pauses, word times, reading load, visual balance and available space. Trial scene detection against playback evidence. Optimize timing and grouping before tolerating a fast cue. Preserve words.
 
-Retain useful sign placement and basic styling. Strip complex effects. Reuse lyrics matching the performance, try transcription for unmatched English singing and keep translated Japanese lyrics. Resolve collisions by moving secondary text, with dialogue taking priority. Preview styling losses in SRT. Keep future SDH separate.
+Show translated signs as plain text at the top of the screen first. Keep useful sign placement and basic styling in a later step, once plain signs work. Strip complex effects. Reuse lyrics matching the performance, try transcription for unmatched English singing and keep translated Japanese lyrics. Resolve collisions by moving secondary text, with dialogue taking priority. Preview styling losses in SRT. Keep future SDH separate.
 
 ## Glossary behavior
 
