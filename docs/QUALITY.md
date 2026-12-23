@@ -4,7 +4,7 @@ Aim to match professional timing and readability and exceed professional caption
 
 | Primary measure | First milestone | Long-term research |
 | --- | ---: | ---: |
-| Word error rate, lower is better | ≤3% | ≤2% |
+| Word error rate by ear, lower is better | ≤3% | ≤2% |
 | Exact names | ≥98% | ≥99% |
 | Sentence-ending punctuation F1 | ≥95% | ≥97% |
 | Comma F1 | ≥90% | Maintain or improve |
@@ -13,6 +13,8 @@ Aim to match professional timing and readability and exceed professional caption
 | Presentation compliance | 100% | 100% |
 
 The first column is a set of quality milestones. Before candidate testing, the owner approves the release thresholds and material regression tolerances. No numeric target alone authorizes a release. Keep failures visible, including material omitted from a score.
+
+**Words are measured in two ways** (owner decision, 23 December 2026). The word targets above are judged by ear, by checking a private set of clips against the audio. Versions are compared by scoring them against hidden reference captions. That is automatic, but it counts the captions' own mistakes against us. Name the method beside every number and never compare one with the other.
 
 ## Evaluation protocol
 
@@ -24,7 +26,7 @@ The first column is a set of quality milestones. Before candidate testing, the o
 
 ## Metric definitions
 
-Word error is substitutions plus deletions plus insertions divided by reference words after shared case and punctuation normalization. Count every displayed dialogue word, including invented words in silence. Report deletions and insertions separately, then verify suspected missing speech and hallucinations by ear. An insertion alone does not prove invention. Measure exact reference-name occurrences using a fixed, disclosed alias list. Report unknown terms separately.
+Word error is substitutions plus deletions plus insertions divided by reference words after shared case and punctuation normalization. Count every displayed dialogue word, including invented words in silence. The reference is the audio for the targets and the hidden captions for comparing versions. Report deletions and insertions separately, then verify suspected missing speech and hallucinations by ear. An insertion alone does not prove invention. Measure exact reference-name occurrences using a fixed, disclosed alias list. Report unknown terms separately.
 
 Measure sentence and comma placement on aligned words with precision, recall and F1. For speaker separation, count reference changes where both sides have recognized speech. Report the denominator, false dashes among proposed dashes and missing sides separately. Use the earlier 10% false-dash bound as a diagnostic starting point pending release calibration.
 
