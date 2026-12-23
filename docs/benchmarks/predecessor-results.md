@@ -24,6 +24,7 @@ On 60 episodes, word error against captions was 5.31% counting all delivered dia
 - Half the questions covered about one second of speech, with 1.2 seconds on either side.
 - The answer choices were on screen before the sound played, and the text around the gap came from the captions. Both steer the answer.
 - The marked spot assumed evenly spaced words, so it could be off.
+- Questions overlapped. 104 of 232 played sound that another question also played, and 29 showed another question's choice in the text around the gap.
 - No planted mistakes showed whether errors would be noticed. Of 54 checks where every version agreed, 53 were answered "correct".
 - All clips came from shows already used for tuning.
 
