@@ -40,9 +40,10 @@ TEXT_CODECS = ("ass", "ssa", "subrip", "webvtt", "mov_text", "text")
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 PLACE = re.compile(r"\\an[1-9](?![0-9])|\\pos\(-?[0-9.]+,-?[0-9.]+\)")
 DRAWING = re.compile(r"\\p[1-9]")
-# How captions are marked inside a picture stream, the same in MPEG-2, H.264, H.265 and AV1. DVDs use the second.
+# How captions are marked inside a picture stream: in H.264, H.265 and AV1, in MPEG-2, and on DVDs. The whole start of
+# each is needed. Its last 4 or 5 bytes alone turn up by chance in a large clean file.
 READ = 1 << 20
-PICTURE_CAPTIONS = (b"GA94\x03", b"CC\x01\xf8")
+PICTURE_CAPTIONS = (b"\xb5\x00\x31GA94\x03", b"\x00\x00\x01\xb2GA94\x03", b"\x00\x00\x01\xb2CC\x01\xf8")
 
 
 class Refused(ValueError):
@@ -98,7 +99,7 @@ def has_picture_captions(video, index):
         kept, found = b"", False
         while part := process.stdout.read(READ):
             found = found or any(mark in kept + part for mark in PICTURE_CAPTIONS)
-            kept = (kept + part)[-8:]
+            kept = (kept + part)[-16:]
     if process.returncode:
         raise Refused("ffmpeg could not read or write a file")
     return found
@@ -170,12 +171,12 @@ def words(texts):
     return WORD.findall(" ".join(t.replace("\\N", " ") for t in texts).casefold().replace("\u2019", "'"))
 
 
-def repeats(track, reference):
-    """True when the track is, or holds, the reference captions, whole or slightly changed."""
+def likeness(track, reference):
+    """How much of the reference captions a track repeats, as shares from 0 to 1. The limits are named after them."""
     mine, theirs = ([w for w in (words([x.text]) for x in part) if w] for part in (track, reference))
     a, b = ([w for line in part for w in line] for part in (mine, theirs))
     if not a or not b:
-        return False
+        return {"identical": 0.0, "shared": 0.0, "same": 0.0, "near": 0.0, "own": 0.0}
     blocks = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
     shared = sum(x.size for x in blocks if x.size >= RUN)
     aligned = {x.b + k for x in blocks for k in range(x.size)}
@@ -188,13 +189,19 @@ def repeats(track, reference):
             counted += 1
             near += sum(n in aligned for n in range(at, at + len(line))) >= NEAR_WORDS * len(line)
         at += len(line)
-    return (
-        a == b
-        or max(shared / len(a), shared / len(b)) >= SHARED_LIMIT
-        or (longer and len(longer & own) / len(longer) >= SAME_LIMIT)
-        or (counted and near / counted >= NEAR_LIMIT)
-        or sum(tuple(w) in known for w in mine) / len(mine) >= OWN_LIMIT
-    )
+    return {
+        "identical": float(a == b),
+        "shared": max(shared / len(a), shared / len(b)),
+        "same": len(longer & own) / max(1, len(longer)),
+        "near": near / max(1, counted),
+        "own": sum(tuple(w) in known for w in mine) / len(mine),
+    }
+
+
+def repeats(found):
+    """True when the track is, or holds, the reference captions, whole or slightly changed."""
+    limits = {"identical": 1.0, "shared": SHARED_LIMIT, "same": SAME_LIMIT, "near": NEAR_LIMIT, "own": OWN_LIMIT}
+    return any(found[name] >= limit for name, limit in limits.items())
 
 
 def pick(info, index, kind, label):
@@ -274,7 +281,8 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
     given = lines(video, translation) if translation is not None else []
     if translation is not None and not given:
         raise Refused("the translation holds no words")
-    if repeats(given, hidden):
+    found = likeness(given, hidden)
+    if repeats(found):
         raise Refused("the translation repeats the reference, so it may be the captions under another title")
     if not speakers:
         given = [replace(x, speaker="") for x in given]
@@ -322,6 +330,7 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
             "input_sha256": digest(copy),
             "reference_sha256": digest(made[1] / "reference.ass"),
             "reference_stream": reference,
+            "translation_repeats": {name: round(share, 3) for name, share in found.items()},
         }
         (made[1] / "record.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         if digest(video) != before:

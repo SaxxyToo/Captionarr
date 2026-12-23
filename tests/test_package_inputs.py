@@ -33,8 +33,8 @@ def odd_parity(byte):
     return byte | (0 if byte.bit_count() % 2 else 0x80)
 
 
-def with_picture_captions(source, folder, text, second, codec="mpeg2video"):
-    """The episode with real CEA-608 captions inside its picture, from ``second`` on."""
+def with_picture_captions(source, folder, text, second, codec="mpeg2video", instead=None):
+    """The episode with real CEA-608 captions inside its picture, from ``second`` on, or with other user data."""
     plain, marked, target = (folder / n for n in ("plain.m2v", "marked.m2v", "captioned.mkv"))
     encode = [
         "-map",
@@ -66,7 +66,7 @@ def with_picture_captions(source, folder, text, second, codec="mpeg2video"):
             if n >= 0:
                 pair = codes[n] if n < len(codes) else (0, 0)
                 user = b"\0\0\1\xb2GA94\x03" + bytes([0x41, 0xFF, 0xFC, *map(odd_parity, pair), 0xFF])
-                out += data[at : found.start()] + user
+                out += data[at : found.start()] + (instead or user)
                 at = found.start()
     marked.write_bytes(bytes(out) + data[at:])
     streams = ["-map", "0:v", "-map", "1:a", "-map", "1:s", "-c", "copy"] + (
@@ -341,6 +341,33 @@ class HiddenReference(unittest.TestCase):
         video = with_picture_captions(self.built["stereo"]["video"], self.root, "HIDDENWORDS", 0)
         with mock.patch.object(tool, "READ", 3):
             self.assertTrue(tool.has_picture_captions(video, PICTURE))
+
+    def test_dvd_captions_are_refused_and_their_mark_by_chance_is_not(self):
+        source, start = self.built["stereo"]["video"], b"\0\0\1\xb2"
+        for name, data, expected in (
+            ("dvd", start + b"CC\x01\xf8\x9e", True),
+            ("chance", start + b"xCC\x01\xf8xGA94\x03", False),
+        ):
+            with self.subTest(name):
+                folder = self.root / name
+                folder.mkdir()
+                video = with_picture_captions(source, folder, "", 0, instead=data)
+                self.assertIn(b"CC\x01\xf8", video.read_bytes(), "the bytes must be there, or this proves nothing")
+                self.assertEqual(tool.has_picture_captions(video, PICTURE), expected)
+
+    def test_the_record_says_how_close_the_translation_came(self):
+        self.package(self.built["stereo"]["video"])
+        found = json.loads((self.hidden / "record.json").read_text())["translation_repeats"]
+        self.assertEqual(set(found), {"identical", "shared", "same", "near", "own"})
+        self.assertTrue(all(0 <= share < tool.SAME_LIMIT for share in found.values()), found)
+        self.assertNotIn("translation_repeats", (self.given / "manifest.json").read_text())
+
+    def test_another_package_called_tools_does_not_get_in_the_way(self):
+        other = self.root / "site" / "tools"
+        other.mkdir(parents=True)
+        (other / "__init__.py").write_text("", encoding="utf-8")
+        code = f"import sys; sys.path.append({str(other.parent)!r}); from tools import package_inputs"
+        subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT, check=True)
 
     # --- what must still work
 
