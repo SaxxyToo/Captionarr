@@ -50,4 +50,4 @@ A hold keeps the last verified compatible output available. For a changed cut, p
 
 Require the agreed 1.0 scope, approved thresholds, unseen-program results, real installations, fault injection, a verified isolated restore, blind playback, inspection of the first-run and editor flows and owner approval. For an authorized pilot, start with the legacy safeguard of fewer than 2% held and no show worse on words or names. Resolve all requested episodes, disclose unscoreable items and stop on integrity failure. Release evaluation and permission to operate any real library are separate decisions.
 
-[Benchmark register](benchmarks/README.md) · [Milestones](ROADMAP.md)
+[Dated comparison protocol](benchmarks/2026-12-23-v2.md) · [Benchmark register](benchmarks/README.md) · [Milestones](ROADMAP.md)
