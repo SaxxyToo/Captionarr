@@ -8,6 +8,10 @@ No Captionarr benchmark has been run. A predecessor result or a test with mocks 
 - [Synthetic example v2](examples/synthetic-v2.json) · registration `synthetic-002` · SHA-256 `6cbae758233db417e284ddc98eaf276c355265ddd3575cd7f10f2cbfec6a355a`. This pins a preflight exercise only. No measured result or owner approval is implied.
 - [Archived v1](2026-12-23-v1.md) · [synthetic example v1](examples/synthetic-v1.json) · registration `synthetic-001` · SHA-256 `061178da4041975736df2f5531c20412ad63b39aa82b0d4c3e0d300b5c1e74ec`.
 
+## Run accounting
+
+[Run accounting v1](run-v1.md) reconciles scheduled requests against reported build evidence. The [mixed synthetic run](examples/run-v1.json) deliberately includes incomplete work and exclusions. It is a test of the report format only.
+
 ## Reviewed comparisons
 
 Append one dated row for each reviewed comparison.
