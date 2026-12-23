@@ -14,6 +14,8 @@ Aim to match professional timing and readability and exceed professional caption
 
 The first column is a set of quality milestones. Before candidate testing, the owner approves the release thresholds and material regression tolerances. No numeric target alone authorizes a release. Keep failures visible, including material omitted from a score.
 
+**Timing and card breaks need targets too** (owner decision, 23 December 2026). The goal is that a viewer cannot tell these subtitles from professional ones. The owner still has to approve the numbers, before M2. Presentation compliance is a safety check and says nothing about likeness.
+
 **Words are measured in two ways** (owner decision, 23 December 2026). The word targets above are judged by ear, by checking a private set of clips against the audio. Versions are compared by scoring them against hidden reference captions. That is automatic, but it counts the captions' own mistakes against us. Name the method beside every number and never compare one with the other.
 
 ## Evaluation protocol

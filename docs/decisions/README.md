@@ -6,5 +6,6 @@ Accepted direction from the December 2026 owner interview. The choices below gui
 2. [Versioned speech, edits and delivery](0002-revisions.md)
 3. [Single coordinator and optional providers](0003-processing.md)
 4. [Evidence and privacy](0004-evidence.md)
+5. [Who may review whom](0005-independent-review.md)
 
 To supersede a record, add a dated proposal with status, context, considered options, measurements, risks, tradeoffs, reversal plan, approver and link to the prior record. Preserve the history. Changes to strategy or protected decisions go to the owner.
