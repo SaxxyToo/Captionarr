@@ -178,3 +178,48 @@ class CheckCommand(unittest.TestCase):
         self.suite()
         self.git("init", "-q")
         self.check(False, "cannot read base revision", base="0" * 40)
+
+    def test_a_prefix_mention_does_not_cover_a_removed_module(self):
+        self.suite()
+        self.put(
+            "tests/test_protocol.py",
+            "import unittest\nclass P(unittest.TestCase):\n    def test_a(self): pass\n",
+        )
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "base")
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "tests/test_protocol.py").unlink()
+        event = self.root.parent / "event.json"
+        event.write_text(
+            '{"pull_request": {"title": "Update test_protocol_extra", "body": ""}}',
+            encoding="utf-8",
+        )
+        self.check(
+            False,
+            "missing test module: tests/test_protocol.py",
+            base=base,
+            env_extra={"GITHUB_EVENT_PATH": str(event)},
+        )
+
+    def test_a_docstring_example_is_not_a_stray_test_class(self):
+        self.suite()
+        self.put(
+            "tests/helpers.py",
+            '"""Example:\n\nclass Demo(unittest.TestCase):\n"""\n',
+        )
+        self.check(True, "1 run")
+
+    def test_a_multiline_test_class_outside_discovery_is_reported(self):
+        self.suite()
+        self.put(
+            "tests/checks.py",
+            "import unittest\nclass Hidden(\n    unittest.TestCase\n):\n"
+            "    def test_x(self): pass\n",
+        )
+        self.check(False, "tests/checks.py")
+
+    def test_an_option_like_base_is_refused(self):
+        self.suite()
+        self.git("init", "-q")
+        self.check(False, "cannot read base revision", base="--all")

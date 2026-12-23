@@ -1,6 +1,7 @@
 """Check local Markdown links and run the complete synthetic unittest suite offline."""
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -15,7 +16,6 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 TOOL_EXEMPTIONS = {"__init__", "check_ci"}
-TEST_CLASS = re.compile(r"^[ \t]*class[ \t]+\w+\([^)\n]*\bTestCase\b[^)\n]*\)", re.M)
 
 
 def prose(path):
@@ -105,6 +105,8 @@ def present_test_modules():
 
 def base_test_modules(base):
     """Test modules on the base revision, or None when the revision cannot be read."""
+    if not base or base.startswith("-"):
+        return None
     try:
         result = subprocess.run(
             ["git", "-C", str(ROOT), "ls-tree", "-r", "--name-only", base, "--", "tests"],
@@ -148,7 +150,9 @@ def removed_test_modules(base):
     gone = []
     for path in sorted(old - present_test_modules()):
         names = (path, path.removesuffix(".py"), Path(path).stem)
-        if not any(name in text for name in names):
+        if not any(
+            re.search(rf"(?<![\w/]){re.escape(name)}(?!\w)", text) for name in names
+        ):
             gone.append(path)
     return gone
 
@@ -177,11 +181,17 @@ def stray_test_classes():
         if path.name == "__init__.py" or path.name.startswith("test"):
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
             continue
-        if TEST_CLASS.search(text):
-            stray.append(path.relative_to(ROOT).as_posix())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and any(
+                (base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", ""))
+                == "TestCase"
+                for base in node.bases
+            ):
+                stray.append(path.relative_to(ROOT).as_posix())
+                break
     return stray
 
 
