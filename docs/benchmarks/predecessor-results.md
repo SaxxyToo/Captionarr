@@ -15,7 +15,7 @@ One listener checked 80 clips (4,398 words) against the audio ([record](https://
 | Official dub captions | 1.9% |
 | DubTitlerr 0.9.0 | 2.4% |
 
-Scored against captions on 60 episodes, the same version has 5.1% to 5.3% word error. Part of that gap is caption mistakes. In 80 places where two versions agreed with each other and not with the caption, the ear sided with them 43 times and with the caption 36 times ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977393941)).
+On 60 episodes, word error against captions was 5.31% counting all delivered dialogue and 5.09% counting only dialogue during captioned speech. Those are two ways of counting, not a range. Part of that gap is caption mistakes. In 80 places where two versions agreed with each other and not with the caption, the ear sided with them 43 times and with the caption 36 times ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977393941)).
 
 **For C00:** the owner decided on 23 December 2026 to use both. Versions are compared against captions, and the final word target is judged by ear.
 
