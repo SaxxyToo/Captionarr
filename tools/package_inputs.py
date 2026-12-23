@@ -6,6 +6,9 @@ The numbers are stream indexes as ``ffprobe`` shows them. Only the streams named
 go into the copy. Everything else is left out without looking at it: other subtitles, attachments, chapters, titles of
 the file, and files beside it. Leave ``--translation`` away to test what a viewer without translated subtitles gets.
 
+The translation is written anew: times, words, line breaks, position, and which lines share a style. Notes, comments,
+style names, effects and the file's header have no way through. Speaker names pass only with ``--speakers``.
+
 ``--input`` gets ``episode.mkv`` and ``manifest.json``. That folder is all the system under test may see.
 ``--withheld`` gets the reference for the scorer, and a record that ties the two folders together.
 
@@ -21,16 +24,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-FORMAT = "captionarr-input-v1"
+FORMAT = "captionarr-input-v2"
+# Measured on 217 subtitle tracks of real episodes: 79 copies of the dub captions and 138 others.
 RUN = 4  # words in a row that count as shared wording
-# Of the wording, how much may also be in the reference. Real translations reached 0.73, copies of the captions 1.0.
-SHARED_LIMIT = 0.8
-LINES_LIMIT = 0.5  # of the reference's lines, found word for word. Real translations stayed under this
+SHARED_LIMIT = 0.8  # of the wording. Translations reached 0.73, copies 1.0
+SAME_LIMIT = 0.35  # of the caption lines, word for word. Translations reached 0.29, copies start at 0.98
+NEAR_LIMIT = 0.9  # of the caption lines, with NEAR_WORDS of each in order. Translations reached 0.82, copies 1.0
+NEAR_WORDS = 0.6
+OWN_LIMIT = 0.6  # of the translation's own lines. Only a few very short tracks go over it, and are refused
 MISSING_SECONDS = 1.0
 TEXT_CODECS = ("ass", "ssa", "subrip", "webvtt", "mov_text", "text")
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
+PLACE = re.compile(r"\\an[1-9](?![0-9])|\\pos\(-?[0-9.]+,-?[0-9.]+\)")
+DRAWING = re.compile(r"\\p[1-9]")
+# How captions are marked inside a picture stream, the same in MPEG-2, H.264, H.265 and AV1. DVDs use the second.
+READ = 1 << 20
+PICTURE_CAPTIONS = (b"GA94\x03", b"CC\x01\xf8")
 
 
 class Refused(ValueError):
@@ -50,7 +62,7 @@ def digest(path):
 
 
 def probe(video):
-    keys = "stream=index,codec_type,codec_name,channels,closed_captions:stream_tags:stream_disposition=attached_pic"
+    keys = "stream=index,codec_type,codec_name,channels:stream_tags:stream_disposition=attached_pic"
     out = run(
         "ffprobe",
         "-v",
@@ -79,32 +91,110 @@ def picture_seconds(video, index):
     return max(ends, default=0.0)
 
 
+def has_picture_captions(video, index):
+    """Look for captions in the data of the picture itself. FFmpeg's own answer depends on its version."""
+    command = ["ffmpeg", "-v", "error", "-nostdin", "-i", video, "-map", f"0:{index}", "-c", "copy", "-f", "data", "-"]
+    with subprocess.Popen([str(a) for a in command], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        kept, found = b"", False
+        while part := process.stdout.read(READ):
+            found = found or any(mark in kept + part for mark in PICTURE_CAPTIONS)
+            kept = (kept + part)[-8:]
+    if process.returncode:
+        raise Refused("ffmpeg could not read or write a file")
+    return found
+
+
+@dataclass(frozen=True)
+class Line:
+    start: str
+    end: str
+    style: int  # its number in this track, in order of appearance
+    speaker: str
+    place: str
+    text: str  # what a viewer reads
+
+
+def raw_ass(video, index):
+    pick = ("-map", f"0:{index}", "-f", "ass", "-")
+    return run("ffmpeg", "-v", "error", "-nostdin", "-copyts", "-i", video, *pick).decode("utf-8")
+
+
 def lines(video, index):
-    """[(start, end, speaker, text)] of a text subtitle stream."""
-    text = run(
-        "ffmpeg", "-v", "error", "-nostdin", "-copyts", "-i", video, "-map", f"0:{index}", "-f", "ass", "-"
-    ).decode("utf-8")
-    fields = [x[len("Dialogue:") :].split(",", 9) for x in text.splitlines() if x.startswith("Dialogue:")]
-    plain = lambda t: re.sub(r"\{[^}]*\}|\\[Nnh]", " ", t)
-    return [(f[1].strip(), f[2].strip(), f[4].strip(), plain(f[9]).strip()) for f in fields]
+    """What a text subtitle stream shows, and nothing it carries besides."""
+    out, styles = [], {}
+    for entry in raw_ass(video, index).splitlines():
+        if not entry.startswith("Dialogue:"):
+            continue
+        _, start, end, style, speaker, *_, text = entry[len("Dialogue:") :].split(",", 9)
+        tags = "".join(re.findall(r"\{[^}]*\}", text))
+        if DRAWING.search(tags):
+            continue
+        shown = re.sub(r"\\[nh]", " ", re.sub(r"\{[^}]*\}", "", text))
+        shown = "\\N".join(" ".join(part.split()) for part in re.sub(r"[{}]", " ", shown).split("\\N")).strip()
+        if WORD.search(shown):
+            number = styles.setdefault(style, len(styles) + 1)
+            out.append(Line(start.strip(), end.strip(), number, speaker.strip(), "".join(PLACE.findall(tags)), shown))
+    return out
+
+
+def screen(video, index):
+    """The size positions are counted in, as two numbers."""
+    found = dict(re.findall(r"^PlayRes([XY]):\s*(\d{1,5})\s*$", raw_ass(video, index), re.MULTILINE))
+    return int(found.get("X", 384)), int(found.get("Y", 288))
+
+
+def header(size, styles):
+    """The only header a translation gets. Nothing in it comes from the episode but the two numbers."""
+    return [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        f"PlayResX: {size[0]}",
+        f"PlayResY: {size[1]}",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize",
+        *(f"Style: style-{n},Arial,20" for n in range(1, styles + 1)),
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+
+
+def plain(size, track):
+    """The whole subtitle file that is given, line by line."""
+    top = header(size, max((x.style for x in track), default=0))
+    place = lambda x: "{" + x.place + "}" if x.place else ""
+    body = [f"Dialogue: 0,{x.start},{x.end},style-{x.style},{x.speaker},0,0,0,,{place(x)}{x.text}" for x in track]
+    return [*top, *body]
 
 
 def words(texts):
-    return WORD.findall(" ".join(texts).casefold().replace("’", "'"))
+    return WORD.findall(" ".join(t.replace("\\N", " ") for t in texts).casefold().replace("\u2019", "'"))
 
 
-def shared(a, b):
-    """The larger share of either wording that is found in the other, in order and in runs of ``RUN`` words."""
+def repeats(track, reference):
+    """True when the track is, or holds, the reference captions, whole or slightly changed."""
+    mine, theirs = ([w for w in (words([x.text]) for x in part) if w] for part in (track, reference))
+    a, b = ([w for line in part for w in line] for part in (mine, theirs))
+    if not a or not b:
+        return False
     blocks = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
-    same = sum(x.size for x in blocks if x.size >= RUN)
-    return max(same / len(a), same / len(b)) if a and b else 0.0
+    shared = sum(x.size for x in blocks if x.size >= RUN)
+    aligned = {x.b + k for x in blocks for k in range(x.size)}
 
-
-def copied_lines(track, reference):
-    """The share of the reference's lines that the track has word for word. Finds captions mixed into other lines."""
-    whole = lambda part: {tuple(w) for w in (words([text]) for *_, text in part) if len(w) >= 3}
-    mine = whole(reference)
-    return len(mine & whole(track)) / len(mine) if mine else 0.0
+    known, own = {tuple(w) for w in theirs}, {tuple(w) for w in mine}
+    longer = {w for w in known if len(w) >= 3}
+    at = near = counted = 0
+    for line in theirs:
+        if len(line) >= 3:
+            counted += 1
+            near += sum(n in aligned for n in range(at, at + len(line))) >= NEAR_WORDS * len(line)
+        at += len(line)
+    return (
+        a == b
+        or max(shared / len(a), shared / len(b)) >= SHARED_LIMIT
+        or (longer and len(longer & own) / len(longer) >= SAME_LIMIT)
+        or (counted and near / counted >= NEAR_LIMIT)
+        or sum(tuple(w) in known for w in mine) / len(mine) >= OWN_LIMIT
+    )
 
 
 def pick(info, index, kind, label):
@@ -114,40 +204,45 @@ def pick(info, index, kind, label):
     return found
 
 
-def own_terms(reference, allowed):
-    """Words and speaker names that only the reference has."""
-    known = set(words(t for part in allowed for *_, who, t in part)) | {
-        who.casefold() for part in allowed for *_, who, _ in part
-    }
-    mine = set(words(t for *_, t in reference)) | {who.casefold() for *_, who, _ in reference if who}
-    return {t for t in mine - known if len(t) > 3}
+def own_terms(reference, translation):
+    """Words and speaker names that the reference has and no viewer of the translation could read."""
+    shown = set(words(x.text for x in translation))
+    mine = set(words(x.text for x in reference)) | {x.speaker.casefold() for x in reference if x.speaker}
+    return {t for t in mine - shown if len(t) > 3}
 
 
-def verify(folder, expected, reference, allowed):
+def verify(folder, expected, reference, translation, size=(384, 288)):
     """Look at the finished copy as the system under test would, and refuse it if anything of the reference is there."""
     if sorted(p.name for p in folder.iterdir()) != ["episode.mkv", "manifest.json"]:
         raise Refused("the copy holds unexpected files")
-    info = probe(folder / "episode.mkv")
+    copy = folder / "episode.mkv"
+    info = probe(copy)
     if [s["codec_type"] for s in info["streams"]] != [e["kind"] for e in expected]:
         raise Refused("the copy holds unexpected streams")
     if info.get("chapters"):
         raise Refused("the copy holds chapters")
     for s, e in zip(info["streams"], expected, strict=True):
-        if e["sha256"] and stream_digest(folder / "episode.mkv", s["index"]) != e["sha256"]:
+        if e["sha256"] and stream_digest(copy, s["index"]) != e["sha256"]:
             raise Refused(f"the {e['kind']} in the copy is not what the episode has")
-    subtitles = [lines(folder / "episode.mkv", s["index"]) for s in info["streams"] if s["codec_type"] == "subtitle"]
-    if subtitles != allowed:
-        raise Refused("the translation in the copy is not what the episode has")
-    # The subtitles are proven above to be the allowed ones. What is left is what the file says about itself.
     # FFmpeg signs its files and writes down lengths.
     tags = [t for part in (info["format"], *info["streams"]) for t in part.get("tags", {}).items()]
-    tags = [value for name, value in tags if name.upper() != "DURATION" and value != "Lavf"]
-    seen = " ".join(tags).casefold()
-    if any(re.search(rf"(?<!\w){re.escape(t)}(?!\w)", seen) for t in own_terms(reference, allowed)):
+    seen = [value for name, value in tags if name.upper() != "DURATION" and value != "Lavf"]
+    for s in info["streams"]:
+        if s["codec_type"] == "subtitle":
+            if lines(copy, s["index"]) != translation:
+                raise Refused("the translation in the copy is not what was compared")
+            text = [x.strip() for x in raw_ass(copy, s["index"]).splitlines() if x.strip()]
+            written = [x for x in plain(size, translation) if x]
+            # FFmpeg may number the layers itself, so a line is compared from its start time on.
+            if [x.partition(",")[2] or x for x in text] != [x.partition(",")[2] or x for x in written]:
+                raise Refused("the translation in the copy holds more than its lines")
+            seen += [x.speaker for x in translation]
+    seen = " ".join(seen).casefold()
+    if any(re.search(rf"(?<!\w){re.escape(t)}(?!\w)", seen) for t in own_terms(reference, translation)):
         raise Refused("a word or name that only the reference has is in the copy")
 
 
-def package(video, audio, translation, reference, input_dir, withheld_dir):
+def package(video, audio, translation, reference, input_dir, withheld_dir, speakers=False):
     video, places = Path(video).resolve(), [Path(input_dir).resolve(), Path(withheld_dir).resolve()]
     if any(p.exists() for p in places):
         raise Refused("both folders must be new")
@@ -162,11 +257,11 @@ def package(video, audio, translation, reference, input_dir, withheld_dir):
     pictures = [s for s in info["streams"] if s["codec_type"] == "video" and not s["disposition"]["attached_pic"]]
     if len(pictures) != 1:
         raise Refused("the episode needs exactly one picture stream")
-    if pictures[0].get("closed_captions"):
-        raise Refused("captions are hidden inside the picture itself")
     claimed = float(info["format"].get("duration") or 0)
     if picture_seconds(video, pictures[0]["index"]) < claimed - MISSING_SECONDS:
         raise Refused("the episode is shorter than it claims, so it is not a whole copy")
+    if has_picture_captions(video, pictures[0]["index"]):
+        raise Refused("captions are hidden inside the picture itself")
     kept = [pictures[0], *(pick(info, i, "audio", "audio") for i in audio)]
     if translation is not None:
         kept.append(pick(info, translation, "subtitle", "translation"))
@@ -174,13 +269,16 @@ def package(video, audio, translation, reference, input_dir, withheld_dir):
         if s["codec_type"] == "subtitle" and s["codec_name"] not in TEXT_CODECS:
             raise Refused("subtitles made of pictures cannot be compared")
     hidden = lines(video, reference)
-    if not words(t for *_, t in hidden):
+    if not hidden:
         raise Refused("the reference holds no words")
-    allowed = [lines(video, translation)] if translation is not None else []
-    for part in allowed:
-        same = shared(words(t for *_, t in part), words(t for *_, t in hidden))
-        if same >= SHARED_LIMIT or copied_lines(part, hidden) >= LINES_LIMIT:
-            raise Refused("the translation repeats the reference, so it may be the captions under another title")
+    given = lines(video, translation) if translation is not None else []
+    if translation is not None and not given:
+        raise Refused("the translation holds no words")
+    if repeats(given, hidden):
+        raise Refused("the translation repeats the reference, so it may be the captions under another title")
+    if not speakers:
+        given = [replace(x, speaker="") for x in given]
+    size = screen(video, translation) if translation is not None else (384, 288)
 
     before = digest(video)
     expected = [
@@ -192,12 +290,11 @@ def package(video, audio, translation, reference, input_dir, withheld_dir):
         }
         for s in kept
     ]
-    maps = [x for s in kept for x in ("-map", f"0:{s['index']}")]
+    copied = [s for s in kept if s["codec_type"] != "subtitle"]
+    maps = [x for s in copied for x in ("-map", f"0:{s['index']}")]
     tags = [
         x for n, e in enumerate(expected) if e["language"] for x in (f"-metadata:s:{n}", f"language={e['language']}")
     ]
-    # Matroska takes every codec but the subtitle format of MP4 files.
-    subtitle = "srt" if kept[-1]["codec_name"] in ("mov_text", "text") else "copy"
     clean = ["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-fflags", "+bitexact"]
     places[0].parent.mkdir(parents=True, exist_ok=True)
     places[1].parent.mkdir(parents=True, exist_ok=True)
@@ -205,12 +302,17 @@ def package(video, audio, translation, reference, input_dir, withheld_dir):
     ours = list(made)
     try:
         copy = made[0] / "episode.mkv"
-        codecs = ("-c", "copy", "-c:s", subtitle)
-        run("ffmpeg", "-v", "error", "-nostdin", "-copyts", "-i", video, *maps, *codecs, *clean, *tags, copy)
+        second = []
+        with tempfile.TemporaryDirectory() as work:
+            if translation is not None:
+                (Path(work) / "translation.ass").write_text("\n".join([*plain(size, given), ""]), encoding="utf-8")
+                second, maps = ["-i", Path(work) / "translation.ass"], [*maps, "-map", "1:0"]
+            first = ("ffmpeg", "-v", "error", "-nostdin", "-copyts", "-i", video)
+            run(*first, *second, *maps, "-c", "copy", *clean, *tags, copy)
         condition = "translated" if translation is not None else "audio_only"
-        manifest = {"format": FORMAT, "condition": condition, "streams": expected}
+        manifest = {"format": FORMAT, "condition": condition, "speakers": speakers, "streams": expected}
         (made[0] / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        verify(made[0], expected, hidden, allowed)
+        verify(made[0], expected, hidden, given, size)
         answer = ("-map", f"0:{reference}", "-f", "ass", made[1] / "reference.ass")
         run("ffmpeg", "-v", "error", "-nostdin", "-copyts", "-i", video, *answer)
         record = {
@@ -251,11 +353,12 @@ def main():
     parser.add_argument("--audio", type=int, nargs="+", required=True)
     parser.add_argument("--translation", type=int)
     parser.add_argument("--reference", type=int, required=True)
+    parser.add_argument("--speakers", action="store_true", help="let the translation keep its speaker names")
     parser.add_argument("--input", required=True)
     parser.add_argument("--withheld", required=True)
     a = parser.parse_args()
     try:
-        manifest = package(a.episode, a.audio, a.translation, a.reference, a.input, a.withheld)
+        manifest = package(a.episode, a.audio, a.translation, a.reference, a.input, a.withheld, a.speakers)
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2

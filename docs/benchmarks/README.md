@@ -17,7 +17,9 @@ python3 tools/package_inputs.py EPISODE --audio 2 --translation 3 --reference 4 
 
 The first command lists the streams, the second makes the copy. Give the system under test the `--input` folder only. Leave `--translation` away for the audio-only condition. The scorer opens the other folder after the run, with `reference_for` in [the tool](../../tools/package_inputs.py), which refuses a reference of another episode.
 
-Only the streams you name are copied. **Do not trust a title:** dub captions are sometimes titled just "English". The tool compares the wording and refuses a translation that repeats the reference. Keep both folders private, as they hold real subtitle text.
+Only the streams you name go in. The translation is written anew from its times, words, line breaks and positions. Notes, comments, effects and header are lost, and style names become `style-1`, `style-2` and so on, so the tested system cannot use a style called "Signs". Add `--speakers` to keep speaker names. The manifest says whether they were kept, so compare only runs made the same way.
+
+**Do not trust a title:** dub captions are sometimes titled just "English". The tool compares the wording and refuses a translation that repeats the reference, wholly or slightly changed. A few copied lines among many others can still pass. Captions inside the picture stream are refused too, but captions burned into the image are not noticed. Keep both folders private, as they hold real subtitle text.
 
 ## Reviewed comparisons
 

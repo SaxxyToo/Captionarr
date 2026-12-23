@@ -8,6 +8,8 @@ import contextlib
 import io
 import json
 import pathlib
+import random
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +27,58 @@ PICTURE, JAPANESE, ENGLISH, TRANSLATION, REFERENCE = range(5)
 def remux(source, target, *before, after=()):
     base = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(source), *map(str, before)]
     subprocess.run([*base, "-c", "copy", *map(str, after), str(target)], check=True)
+
+
+def odd_parity(byte):
+    return byte | (0 if byte.bit_count() % 2 else 0x80)
+
+
+def with_picture_captions(source, folder, text, second, codec="mpeg2video"):
+    """The episode with real CEA-608 captions inside its picture, from ``second`` on."""
+    plain, marked, target = (folder / n for n in ("plain.m2v", "marked.m2v", "captioned.mkv"))
+    encode = [
+        "-map",
+        "0:v",
+        "-vf",
+        "scale=320:240",
+        "-c:v",
+        "mpeg2video",
+        "-r",
+        "24000/1001",
+        "-bf",
+        "0",
+        "-g",
+        "12",
+        "-f",
+        "mpeg2video",
+    ]
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), *encode, str(plain)], check=True)
+    codes = [(0x14, 0x20), (0x14, 0x2E), (0x14, 0x70)]  # load, clear, bottom row
+    codes += [(ord(a), ord(b)) for a, b in zip(text[::2], (text + " ")[1::2], strict=False)] + [(0x14, 0x2F)]
+    data, out, frame, at, fresh = plain.read_bytes(), bytearray(), -1, 0, False
+    for found in re.finditer(rb"\x00\x00\x01(.)", data, re.DOTALL):
+        kind = found[1][0]
+        if kind == 0:
+            frame, fresh = frame + 1, True
+        elif fresh and 1 <= kind <= 0xAF:
+            fresh = False
+            n = frame - int(second * 24)
+            if n >= 0:
+                pair = codes[n] if n < len(codes) else (0, 0)
+                user = b"\0\0\1\xb2GA94\x03" + bytes([0x41, 0xFF, 0xFC, *map(odd_parity, pair), 0xFF])
+                out += data[at : found.start()] + user
+                at = found.start()
+    marked.write_bytes(bytes(out) + data[at:])
+    streams = ["-map", "0:v", "-map", "1:a", "-map", "1:s", "-c", "copy"] + (
+        ["-c:v", codec] if codec != "mpeg2video" else []
+    )
+    inputs = ["-fflags", "+genpts", "-r", "24000/1001", "-i", str(marked), "-i", str(source)]
+    subprocess.run(["ffmpeg", "-v", "error", *inputs, *streams, str(target)], check=True)
+    return target
+
+
+def encoders():
+    return subprocess.run(["ffmpeg", "-v", "error", "-encoders"], capture_output=True, text=True, check=False).stdout
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg is not installed")
@@ -45,8 +99,21 @@ class HiddenReference(unittest.TestCase):
         self.root = pathlib.Path(tempfile.mkdtemp(dir=self.shared))
         self.given, self.hidden = self.root / "run" / "input", self.root / "answers" / "withheld"
 
-    def package(self, video, translation=TRANSLATION, reference=REFERENCE, audio=(ENGLISH,)):
-        return tool.package(video, list(audio), translation, reference, self.given, self.hidden)
+    def package(self, video, translation=TRANSLATION, reference=REFERENCE, audio=(ENGLISH,), speakers=False):
+        return tool.package(video, list(audio), translation, reference, self.given, self.hidden, speakers)
+
+    def with_subtitles(self, *tracks):
+        """The stereo episode with these subtitle files added as streams 5, 6 and so on."""
+        video, inputs, maps = self.root / "episode.mkv", [], ["-map", 0]
+        for n, (ending, text) in enumerate(tracks, 1):
+            path = self.root / f"added-{n}.{ending}"
+            path.write_text(text, encoding="utf-8")
+            inputs, maps = [*inputs, "-i", path], [*maps, "-map", f"{n}:0"]
+        remux(self.built["stereo"]["video"], video, *inputs, *maps)
+        return video
+
+    def translated(self):
+        return [list(e) for e in self.matrix["subtitles"]["translation-1"]["events"]]
 
     def refused(self, reason, *args, **kwargs):
         with self.assertRaisesRegex(tool.Refused, reason):
@@ -117,7 +184,6 @@ class HiddenReference(unittest.TestCase):
         (self.root / "cut.ass").write_text(generate.ass(cut), encoding="utf-8")
         video = self.root / "episode.mkv"
         remux(self.built["stereo"]["video"], video, "-i", self.root / "cut.ass", "-map", 0, "-map", "1:0")
-        self.assertLess(tool.copied_lines(tool.lines(video, 5), tool.lines(video, REFERENCE)), tool.LINES_LIMIT)
         self.refused("repeats the reference", video, translation=5)
 
     def test_titles_chapters_attachments_and_files_beside_it_stay_behind(self):
@@ -152,16 +218,88 @@ class HiddenReference(unittest.TestCase):
         self.package(video)
         self.assert_clean()
 
-    def test_captions_inside_the_picture_are_refused(self):
-        real = tool.probe
+    def test_real_captions_inside_the_picture_are_refused_wherever_they_start(self):
+        source = self.built["stereo"]["video"]
+        self.assertFalse(tool.has_picture_captions(source, PICTURE))
+        for codec in ("mpeg2video", "libx264"):
+            if codec not in encoders():
+                continue
+            for second in (0, 12):
+                with self.subTest(codec=codec, second=second):
+                    folder = self.root / f"{codec}-{second}"
+                    folder.mkdir()
+                    video = with_picture_captions(source, folder, "HIDDENWORDS", second, codec)
+                    read = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"movie={video}[out+subcc]", "-map", "0:s"]
+                    shown = subprocess.run(
+                        [*read, "-f", "srt", "-"], capture_output=True, text=True, check=False
+                    ).stdout
+                    self.assertIn("HIDDENWORDS", shown, "a viewer must be able to read them, or this proves nothing")
+                    self.refused("inside the picture", video)
 
-        def with_captions(video):
-            info = real(video)
-            info["streams"][0]["closed_captions"] = 1
-            return info
+    def test_what_a_translation_carries_besides_its_lines_stays_behind(self):
+        mark = f"{self.planted[0]} {self.planted[1]}"
+        plain, events = generate.ass(self.translated()), self.translated()
+        events[0][3] += "{" + mark + "}"
+        srt = f'1\n00:00:01,000 --> 00:00:03,500\nKeep that <font face="{mark}">lamp</font> up, Orrin.\n'
+        tracks = {
+            "note in braces": ("ass", generate.ass(events)),
+            "comment line": ("ass", plain + f"Comment: 0,0:00:01.00,0:00:02.00,Default,{mark},0,0,0,,{mark}\n"),
+            "effect column": ("ass", plain.replace(",0,0,0,,Keep", f",0,0,0,{mark},Keep")),
+            "style name": ("ass", plain.replace("Style: Default,", f"Style: {mark},Arial,20\nStyle: Default,")),
+            "file header": ("ass", plain.replace("[Script Info]\n", f"[Script Info]\n; {mark}\nTitle: {mark}\n")),
+            "speaker name": ("ass", generate.ass([[a, b, self.planted[1], t] for a, b, _, t in self.translated()])),
+            "tag in SRT": ("srt", srt),
+        }
+        for name, track in tracks.items():
+            with self.subTest(name):
+                self.setUp()
+                self.assertIn(self.planted[1], track[1])
+                self.package(self.with_subtitles(track), translation=5)
+                self.assert_clean()
 
-        with mock.patch.object(tool, "probe", with_captions):
-            self.refused("inside the picture", self.built["stereo"]["video"])
+    def test_speaker_names_pass_only_when_asked_for_and_not_from_the_reference(self):
+        source = self.built["stereo"]["video"]
+        self.assertFalse(self.package(source)["speakers"])
+        self.assertEqual({x.speaker for x in tool.lines(self.given / "episode.mkv", 2)}, {""})
+        self.setUp()
+        self.assertTrue(self.package(source, speakers=True)["speakers"])
+        self.assertEqual([x.speaker for x in tool.lines(self.given / "episode.mkv", 2)], ["s1", "s2", "s1", "s2"])
+        self.setUp()
+        named = generate.ass([[a, b, self.planted[1], t] for a, b, _, t in self.translated()])
+        self.refused("only the reference has", self.with_subtitles(("ass", named)), translation=5, speakers=True)
+
+    def test_a_duplicate_is_refused_however_short(self):
+        track = lambda said: ("ass", generate.ass([[n + 1.0, n + 1.9, "", t] for n, t in enumerate(said)]))
+        long = [f"line number {n} of the captions" for n in range(9)]
+        for name, given, captions in (
+            ("one word", [self.planted[0]], [self.planted[0]]),
+            ("two lines", ["Yes.", "No."], ["Yes.", "No."]),
+            ("other line breaks", ["Yes. No."], ["Yes.", "No."]),
+            ("a few short lines of many", ["Yes.", "No."], [*long[:4], "Yes.", *long[4:], "No."]),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.refused("repeats", self.with_subtitles(track(given), track(captions)), translation=5, reference=6)
+
+    def test_partly_or_slightly_changed_captions_are_refused(self):
+        rnd = random.Random(1)
+        parts = [a + b for a in ("ba", "ke", "lo", "mi", "nu", "ra", "se", "ti") for b in ("dor", "fen", "gal", "hin")]
+        invent = lambda: [[rnd.choice(parts) for _ in range(6)] for _ in range(100)]
+        track = lambda said: (
+            "ass",
+            generate.ass([[n * 0.19, n * 0.19 + 0.15, "", " ".join(w)] for n, w in enumerate(said)]),
+        )
+        captions, others = invent(), invent()
+        changed = [["zz" if (n * 6 + k) % 4 == 3 else w for k, w in enumerate(line)] for n, line in enumerate(captions)]
+        for name, said in {
+            "40 of 100 lines": captions[:40] + others[40:],
+            "every fourth word changed": changed,
+        }.items():
+            with self.subTest(name):
+                self.setUp()
+                self.refused("repeats", self.with_subtitles(track(said), track(captions)), translation=5, reference=6)
+        self.setUp()
+        self.package(self.with_subtitles(track(others), track(captions)), translation=5, reference=6)
 
     def test_a_leak_through_a_title_is_noticed_in_the_finished_copy(self):
         """The last check must work on its own, whatever the step before it did."""
@@ -172,7 +310,37 @@ class HiddenReference(unittest.TestCase):
         source = self.built["stereo"]["video"]
         expected = json.loads((self.given / "manifest.json").read_text())["streams"]
         with self.assertRaisesRegex(tool.Refused, "only the reference has"):
-            tool.verify(self.given, expected, tool.lines(source, REFERENCE), [tool.lines(source, TRANSLATION)])
+            tool.verify(
+                self.given,
+                expected,
+                tool.lines(source, REFERENCE),
+                [tool.replace(x, speaker="") for x in tool.lines(source, TRANSLATION)],
+            )
+
+    def test_a_leak_inside_the_finished_subtitle_is_noticed(self):
+        source = self.built["stereo"]["video"]
+        self.package(source)
+        video, mark = self.given / "episode.mkv", self.planted[0]
+        given, hidden = tool.lines(video, 2), tool.lines(source, REFERENCE)
+        expected = json.loads((self.given / "manifest.json").read_text())["streams"]
+        clean = "\n".join([*tool.plain((384, 288), given), ""])
+        for name, text in {
+            "header": clean.replace("[Script Info]", f"[Script Info]\n; {mark}"),
+            "effect": clean.replace(",0,0,0,,Keep", f",0,0,0,{mark},Keep"),
+            "braces": clean.replace("Keep", "{" + mark + "}Keep"),
+        }.items():
+            with self.subTest(name):
+                (self.root / "leaky.ass").write_text(text, encoding="utf-8")
+                maps = ("-map", "0:v", "-map", "0:a", "-map", "1:0", "-metadata:s:s", "language=eng")
+                remux(video, self.root / "leaky.mkv", "-i", self.root / "leaky.ass", *maps)
+                shutil.move(self.root / "leaky.mkv", video)
+                with self.assertRaisesRegex(tool.Refused, "more than its lines"):
+                    tool.verify(self.given, expected, hidden, given)
+
+    def test_a_caption_mark_split_over_two_reads_is_found(self):
+        video = with_picture_captions(self.built["stereo"]["video"], self.root, "HIDDENWORDS", 0)
+        with mock.patch.object(tool, "READ", 3):
+            self.assertTrue(tool.has_picture_captions(video, PICTURE))
 
     # --- what must still work
 
@@ -207,18 +375,43 @@ class HiddenReference(unittest.TestCase):
         self.package(source)
         copy = self.given / "episode.mkv"
         self.assertEqual(generate.heard_words(copy, 0), generate.heard_words(source, 1))
-        self.assertEqual(tool.lines(copy, 2), tool.lines(source, TRANSLATION))
+        self.assertEqual(self.shown(copy, 2), self.shown(source, TRANSLATION))
+
+    def shown(self, video, index):
+        return [(x.start, x.end, x.text) for x in tool.lines(video, index)]
+
+    def test_line_breaks_positions_and_styles_stay_recognisable(self):
+        head = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n"
+        head += "Style: Main,Arial,20\nStyle: Signs,Arial,20\n\n[Events]\n"
+        head += "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        line = "Dialogue: 0,0:00:0{0}.00,0:00:0{0}.90,{1},,0,0,0,,{2}\n"
+        body = line.format(1, "Main", r"{\i1}Keep it\Nup{\i0}") + line.format(
+            2, "Signs", r"{\an8\pos(640,80.5)\fnSome Font}Harbour"
+        )
+        body += line.format(3, "Signs", r"{\p1}m 0 0 l 10 0 10 10{\p0}")
+        self.package(self.with_subtitles(("ass", head + body)), translation=5)
+        copy = self.given / "episode.mkv"
+        got = [(x.style, x.place, x.text) for x in tool.lines(copy, 2)]
+        self.assertEqual(got, [(1, "", r"Keep it\Nup"), (2, r"\an8\pos(640,80.5)", "Harbour")])
+        self.assertEqual(tool.screen(copy, 2), (1280, 720))
 
     def test_an_episode_that_does_not_start_at_zero_keeps_its_times(self):
         video = self.root / "episode.mkv"
         remux(self.built["stereo"]["video"], video, "-map", 0, "-output_ts_offset", "2.5")
         self.package(video)
-        self.assertEqual(tool.lines(self.given / "episode.mkv", 2), tool.lines(video, TRANSLATION))
-        self.assertEqual(tool.lines(video, TRANSLATION)[0][0], "0:00:03.50")
+        self.assertEqual(self.shown(self.given / "episode.mkv", 2), self.shown(video, TRANSLATION))
+        self.assertEqual(self.shown(video, TRANSLATION)[0][0], "0:00:03.50")
         self.assertIn("0:00:03.50", tool.reference_for(self.given, self.hidden).read_text(encoding="utf-8"))
 
     def test_an_ordinary_word_in_the_reference_is_no_leak(self):
-        events = [[1.0, 3.0, "s1", "Which language, duration, video and episode index was that? Lavf matroska."]]
+        events = [
+            [
+                1.0,
+                3.0,
+                "s1",
+                "Which language, style, dialogue, duration, video and episode index was that? Lavf matroska.",
+            ]
+        ]
         (self.root / "plain.ass").write_text(generate.ass(events), encoding="utf-8")
         video = self.root / "episode.mkv"
         remux(self.built["stereo"]["video"], video, "-i", self.root / "plain.ass", "-map", 0, "-map", "1:0")
