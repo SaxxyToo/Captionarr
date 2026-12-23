@@ -15,9 +15,22 @@ One listener checked 80 clips (4,398 words) against the audio ([record](https://
 | Official dub captions | 1.9% |
 | DubTitlerr 0.9.0 | 2.4% |
 
-Scored against captions on 60 episodes, the same version has 5.1% to 5.3% word error. Part of that gap is caption mistakes. In 80 places where two versions agreed with each other and not with the caption, the ear sided with them 43 times and with the caption 36 times ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977393941)).
+Across [60 dubbed episodes](https://github.com/SaxxyToo/DubTitlerr/issues/610#issuecomment-7979143152), word error against captions was 5.31% for all delivered dialogue and 5.09% for dialogue during captioned speech. Both figures use the same episodes. A disagreement with the captions can reflect an error on either side.
+
+In 80 places where two versions agreed with each other and not with the caption, the ear sided with them 43 times and with the caption 36 times ([record](https://github.com/SaxxyToo/DubTitlerr/issues/605#issuecomment-7977393941)).
 
 **For C00:** the owner decided on 23 December 2026 to use both. Versions are compared against captions, and the final word target is judged by ear.
+
+**Treat the by-ear figures as weak.** The listener was not confident in this check. Claude Code then looked at how it was built, which is private because it holds subtitle text, and found:
+
+- Half the questions covered about one second of speech, with 1.2 seconds on either side.
+- The answer choices were on screen before the sound played, and the text around the gap came from the captions. Both steer the answer.
+- The marked spot assumed evenly spaced words, so it could be off.
+- Questions overlapped. 104 of 232 played sound that another question also played, and 29 showed another question's choice in the text around the gap.
+- No planted mistakes showed whether errors would be noticed. Of 54 checks where every version agreed, 53 were answered "correct".
+- All clips came from shows already used for tuning.
+
+It supports one careful conclusion: a caption score mixes our mistakes with the captions' own. It does not show how large either share is, and it does not show that DubTitlerr reached 3%.
 
 ## Where DubTitlerr ended
 
