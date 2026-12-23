@@ -1,0 +1,112 @@
+"""Exercise the CI command against a disposable checkout with no network setup."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+CHECK = Path(__file__).resolve().parents[1] / "tools/check_ci.py"
+
+
+class CheckCommand(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "checkout"
+        self.put("tools/check_ci.py", CHECK.read_text(encoding="utf-8"))
+        self.put(
+            "README.md",
+            "[Local](docs/guide%20one.md#first-steps)\n[Remote](https://example.invalid)",
+        )
+        self.put("docs/guide one.md", "# First steps\n")
+
+    def put(self, relative, data):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data, encoding="utf-8")
+
+    def check(self, success, message, *, path=None):
+        env = os.environ.copy()
+        if path is not None:
+            env["PATH"] = path
+        result = subprocess.run(
+            [sys.executable, "-B", str(self.root / "tools/check_ci.py")],
+            cwd=self.root.parent,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0 if success else 1, output)
+        self.assertIn(message, output)
+
+    def suite(self, body="self.assertTrue(True)"):
+        self.put("tests/__init__.py", "")
+        self.put(
+            "tests/test_demo.py",
+            f"import unittest\nclass Example(unittest.TestCase):\n    def test_one(self):\n        {body}\n",
+        )
+
+    def test_docs_only_reports_what_ran(self):
+        self.check(True, "documentation only", path="")
+
+    def test_links_anchors_and_repair(self):
+        self.put("docs/guide one.md", "# Renamed\n")
+        self.check(False, "missing anchor")
+        self.put("docs/guide one.md", "# First steps\n[Bad](missing.md)\n")
+        self.check(False, "missing target")
+        self.put("docs/guide one.md", "# First steps\n```md\n[Example](missing.md)\n```\n")
+        self.check(True, "1 internal link")
+
+    def test_duplicate_headings_inline_examples_and_fragments(self):
+        self.put(
+            "docs/guide one.md",
+            "# First steps\n# First steps\n[Second](#first-steps-1)\n`[Fake](missing)`",
+        )
+        self.check(True, "2 internal link")
+
+    def test_outside_link_cannot_inspect_host_files(self):
+        self.put("README.md", "[Outside](../outside.md)")
+        (self.root.parent / "outside.md").write_text("# Outside", encoding="utf-8")
+        self.check(False, "outside checkout")
+
+    def test_failed_assertion_and_repair(self):
+        self.suite("self.fail('deliberate failure')")
+        self.check(False, "deliberate failure")
+        self.suite()
+        self.check(True, "1 run, 0 skipped")
+
+    def test_skips_fail_even_with_a_passing_test(self):
+        self.suite("self.skipTest('deliberate skip')")
+        self.put(
+            "tests/test_other.py",
+            "import unittest\nclass Other(unittest.TestCase):\n    def test_ok(self): pass\n",
+        )
+        self.check(False, "2 run, 1 skipped")
+
+    def test_zero_discovery_and_missing_modules(self):
+        self.put("tests/__init__.py", "")
+        self.check(False, "no tests discovered")
+        self.suite()
+        self.put("tests/test_empty.py", "")
+        self.check(False, "tests/test_empty.py")
+
+    def test_deleted_suite_is_not_docs_only(self):
+        self.put("tools/check_protocol.py", "")
+        self.check(False, "missing test suite")
+        self.suite()
+        self.check(False, "tests/test_protocol.py")
+
+    def test_missing_media_tool_stops_fixtures(self):
+        self.suite()
+        self.put("tests/test_episode_fixtures.py", "raise AssertionError('must not import')\n")
+        self.check(False, "ffmpeg", path="")
+        binary = self.root.parent / "bin"
+        binary.mkdir()
+        (binary / "ffmpeg").touch()
+        (binary / "ffmpeg").chmod(0o755)
+        self.check(False, "ffprobe", path=str(binary))

@@ -2,9 +2,23 @@
 
 ## Working agreement
 
-The owner controls main and stable releases. The proposed integration branch is `next`. Until initialized, prepare documentation and issues and leave code work pending. Develop in short isolated branches from the integration tip. Claim an unblocked task on its issue, check recent activity and open PRs first, and agree on interfaces before parallel changes. Use one focused PR per outcome. Reference issue IDs across repositories with full links.
+The owner controls main and stable releases. The integration branch is `next`. Develop in short isolated branches from the integration tip. Claim an unblocked task on its issue, check recent activity and open PRs first, and agree on interfaces before parallel changes. Use one focused PR per outcome. Reference issue IDs across repositories with full links.
 
 Every substantial ticket should have an outcome, starting context, dependencies, approach, exclusions, acceptance tests, documentation and migration effects, risk, lead and independent reviewer. Use a short reproduction and expected result for small fixes. Keep issue state on GitHub and architectural decisions in [ADRs](decisions/README.md). Use milestone summaries for scope and schedule changes.
+
+## Run the pull request checks
+
+Use Python 3.11 or newer with FFmpeg and FFprobe on the path. From the repository root run the following command.
+
+```sh
+python3 -B tools/check_ci.py
+```
+
+The [local check](../tools/check_ci.py) needs no downloads. It checks relative inline Markdown links and heading fragments in root documents, `.github`, `docs`, `tests` and `tools`. Use ATX headings (lines starting with a hash) and encode spaces in link destinations. The check ignores fenced examples and external URLs. It does not validate remote pages or implement every Markdown extension.
+
+After links pass, the command discovers `test*.py` under the `tests` package and reports each test and the skip count. A failure, import error, skip, empty discovery or undiscovered test module blocks the check. The episode suite also requires both media tools. A documentation-only checkout without a test directory or a known implementation reports that distinction explicitly. The current repository has a suite.
+
+The [GitHub workflow](../.github/workflows/synthetic.yml) runs the same command for pull requests into `next` and pushes to `next`. The runner checks out the event revision and installs FFmpeg if missing before starting the local check. For a pull request, record the tested merge SHA and the reviewed head SHA separately. Review the logs for failures and skips. Recheck after changes. A local run alone cannot satisfy hosted checks or substitute for independent review.
 
 ## Evidence before merge
 
@@ -18,7 +32,7 @@ Every substantial ticket should have an outcome, starting context, dependencies,
 | Integration | Fixture contract, denied access, timeout, duplicate event and redacted diagnostic |
 | Packaging | Clean CPU and NVIDIA installations, supported offline path and safe upgrade |
 
-Use scoped Conventional Commits and a GitHub noreply identity. Include actual commands, results, failures and skipped checks. This documentation phase defines the evidence. The first engineering PRs must establish runnable checks. Never report a check as passed solely because it is planned.
+Use scoped Conventional Commits and a GitHub noreply identity. Include actual commands, results, failures and skipped checks. Never report a check as passed solely because it is planned.
 
 Require fresh independent review of the final change and passing required CI before an integration merge. A second check by the author is insufficient. Request focused scrutiny for publication, migrations, credential handling, billing and model policy. Hold any protected change for the owner. CI failure, missing evidence or a disputed critical risk blocks merge.
 
