@@ -1,0 +1,51 @@
+# How Captionarr earns a release
+
+Aim to match professional timing and readability and exceed professional captions in fidelity to the actual English performance. The following are targets. Captionarr has no measured baseline yet.
+
+| Primary measure | First milestone | Long-term research |
+| --- | ---: | ---: |
+| Word error rate, lower is better | ≤3% | ≤2% |
+| Exact names | ≥98% | ≥99% |
+| Sentence-ending punctuation F1 | ≥95% | ≥97% |
+| Comma F1 | ≥90% | Maintain or improve |
+| Capitalization on aligned words | ≥98% | Maintain or improve |
+| Eligible speaker changes shown separately | ≥95% | ≥98% |
+| Presentation compliance | 100% | 100% |
+
+The first column is a set of quality milestones. Before candidate testing, the owner approves the release thresholds and material regression tolerances. No numeric target alone authorizes a release. Keep failures visible, including material omitted from a score.
+
+## Evaluation protocol
+
+1. Register input population, scoring version, reference provenance, normalization, thresholds, hardware, preprocessing, model versions, glossary snapshots and hypothesis. Split development, validation and unseen shows by franchise where practical. Include genres, studios, eras, speech densities, stereo and surround, material with and without translations, originals, multiple dubs and unusual cuts.
+2. Isolate the answer track before probing for names, voices, timings or any other derived inputs. The headline run sees English dub audio and an English translation of the Japanese audio. Score other conditions separately. Keep reference-free production estimates out of gold results.
+3. Count every requested item once as delivered, reused, held, failed, skipped, cancelled or pending. Report eligible pairs and exclusions separately. Compare like for like, including a fresh decode versus text replay. A reset, old stamp or unchanged bytes alone cannot establish a build. Compare historic and new evidence independently.
+4. Publish aggregate and per-show paired changes, sample sizes, uncertainty and exclusions. Require meaningful improvement in the declared objective. Investigate individual regressions, reject material harm and repeat uncertain comparisons. Do not remove outliers after viewing the results. Report disputed reference errors separately and audit by ear on a private set.
+5. Evaluate new timing and layout against speech boundaries, professional references and randomized blind playback. Include fast jokes, interruptions, overlapping speakers, scene cuts, silent signs and competing lyrics. Hide version labels until the preference and reason are recorded. A formatting score cannot substitute for listening.
+
+## Metric definitions
+
+Word error is substitutions plus deletions plus insertions divided by reference words after shared case and punctuation normalization. Count every displayed dialogue word, including invented words in silence. Report deletions and insertions separately, then verify suspected missing speech and hallucinations by ear. An insertion alone does not prove invention. Measure exact reference-name occurrences using a fixed, disclosed alias list. Report unknown terms separately.
+
+Measure sentence and comma placement on aligned words with precision, recall and F1. For speaker separation, count reference changes where both sides have recognized speech. Report the denominator, false dashes among proposed dashes and missing sides separately. Use the earlier 10% false-dash bound as a diagnostic starting point pending release calibration.
+
+Record median and tail onset and offset errors, drift over runtime, segmentation agreement, one-word cards, reading-speed distribution, collisions, overlaps and cue validity. Start with the inherited checks of at most two lines, 42 characters per line, 20 frames to seven seconds and two-frame gaps at the source frame rate. Track cues above 20 characters per second. Record unavoidable exceptions and preserve the actual words. Establish timing and segmentation thresholds in the first benchmark protocol before selecting winners.
+
+Measure corrections, review time, holds, runtime by stage, storage growth, peak resources, retries, provider calls and cost. Without a reference, report explained estimates of speech confidence, completeness, glossary consistency, timing and readability. Allow unknown. Avoid an unsupported accuracy percentage.
+
+## Publication decisions
+
+| Case | Required response |
+| --- | --- |
+| Complete compatible output with minor doubt | Publish and expose the specific optional review |
+| Significant omissions, repetitions, hallucinations or drift | Attempt bounded evidence-based recovery. Hold persistent failures. |
+| Bad format, wrong dub, incomplete processing or conflicting edits | Block publication and show corrective action. An editor can repair and resubmit. |
+| Missing owned export | Restore verified compatible bytes when available. Otherwise explain the minimum rebuild. |
+| Outside modification or uncertain delivery | Preserve observed bytes and pending evidence. Compare before reconciliation. |
+
+A hold keeps the last verified compatible output available. For a changed cut, preserve old bytes separately and make the incompatibility visible. Never treat them as a valid new delivery. An override can dismiss only a noncritical warning.
+
+## Release evidence
+
+Require the agreed 1.0 scope, approved thresholds, unseen-program results, real installations, fault injection, a verified isolated restore, blind playback, inspection of the first-run and editor flows and owner approval. For an authorized pilot, start with the legacy safeguard of fewer than 2% held and no show worse on words or names. Resolve all requested episodes, disclose unscoreable items and stop on integrity failure. Release evaluation and permission to operate any real library are separate decisions.
+
+[Benchmark register](benchmarks/README.md) · [Milestones](ROADMAP.md)

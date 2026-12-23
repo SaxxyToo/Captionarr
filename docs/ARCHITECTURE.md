@@ -1,0 +1,67 @@
+# Architecture and implementation contracts
+
+One self-contained application manages a local library. Start with a CPU image and an NVIDIA image. A remote speech server is optional. An offline installation with provisioned models and glossary data must work without contacting a service. Keep the coordinator and SQLite state on local persistent storage. A media share can hold videos and published outputs.
+
+## Candidate stack
+
+Evaluate Python, FastAPI, Pydantic, SQLite, Alembic, Svelte 5, TypeScript, FFmpeg, MKVToolNix, modular speech providers and server-sent events or WebSockets. Favor the simplest option meeting the tests. Record significant framework decisions, dependency costs and alternatives. No mandatory external database, broker or paid provider. Build a new visual system. Port individual components only with evidence.
+
+## Ownership and sequence
+
+```mermaid
+flowchart TD
+  A["Scan or webhook"] --> B{"Eligible and identified?"}
+  B -->|Unclear| C["Explain or ask"]
+  B -->|Yes| D{"Compare source and revisions"}
+  D -->|Current| E["Verify installed export"]
+  D -->|New audio| F["Transcribe and recover"]
+  D -->|Reuse words| G["Apply edits and render"]
+  F --> G
+  E -->|Missing and restorable| H["Stage verified bytes"]
+  E -->|External edit| C
+  G --> I{"Validation passed?"}
+  I -->|No| C
+  I -->|Yes| H
+  H --> J["Publish and verify"]
+  J --> K["Refresh player and report"]
+```
+
+| Record | Stable meaning and invalidation |
+| --- | --- |
+| Library item | Work, episode and external IDs. A path is a locator. A rename may keep identity. |
+| Source | Cut, performance, selected stream, offset, duration and fingerprints. A track index alone is insufficient. Incompatible audio invalidates recognition. |
+| Transcript | Immutable word IDs scoped to one transcript, speech times, confidence, chunk boundaries, effective prompt, selected model, preprocessing and source identity. Keep raw evidence private. |
+| Glossary snapshot | Revisions, source priority, selected entries and local overrides. A display-only spelling correction can replay text. A changed recognition hint requires a separate decoding decision. |
+| Edit | Transcript ID, anchored word range, neighbor evidence, intent, scope, author, revision and predecessor. Block ambiguous transfers and retain a reviewable candidate. |
+| Render | Input revisions, renderer version, cue-to-word map, display times, layout decisions, format and bytes or verified artifact reference. A layout change reuses speech. |
+| Publication | Destination ownership, prior and intended digest, verified installed digest, generation, recovery marker and player visibility. Missing or altered files invalidate delivery status. |
+| Job and cost | Requested action, stage, attempt, checkpoint, input revision, cancel state, reservation, settlement and evidence. A held budget cannot invalidate completed work. |
+
+Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
+
+## Planning and scheduling
+
+Derive a read-only plan from the requested action, revision evidence and observed destination. Return the reason, work needed, expected cost, viewer-visible result and score eligibility independently. Treat unknown origin as unknown. Fresh scoring needs a successful run on the requested sources even when the bytes happen to match.
+
+Deduplicate requests by item, performance, action and desired revision. Record a monotonic publication generation. A worker finishing late may retain useful evidence but cannot replace a newer result. Limit concurrency by stage, explicit maxima, VRAM, storage, provider capacity and playback. Prefer manual and newly arriving work, consider missing tracks and viewing, then age work to avoid starvation. Support reordering. Default to active processing after activation, honor quiet windows and reduce contention during streaming, especially transcoding. Use conservative limits if telemetry is missing.
+
+Checkpoint transcription chunks and repair batches. Pause at a safe boundary. Cancellation must fence old workers and protect an in-flight delivery. Resume only compatible checkpoints. Use estimates and reservations per episode, day and month across providers. Hold unpriced paid work when a cap cannot be honored. Reconcile unknown charges before retry. Continue independent jobs. A fallback must satisfy consent, approved provider order, budget and quality requirements.
+
+## Speech and text
+
+Choose a measured model for the hardware with an advanced override. Record the actual prompt dispatched. Start with one primary pass. Combine detected speech, confidence, gaps, abrupt endings, disagreement and translation cues. Retry only supported spans with bounded additional work. Compare channel selection, normalization and isolation to untreated audio before admission. Models can evaluate candidates, flag conflicts, repair supported wording and request another listen. Never grant a language model authority to invent dialogue.
+
+Render after repair. Persist speech time separately from screen time. Generate distinct output identities per performance, language and format. Preserve earlier bytes for comparison. The publisher owns writes. Neither the editor nor a worker can publish through a separate path.
+
+## Commit, interruption and restore
+
+1. Check the active generation, destination ownership, observed prior digest, free space, validation and explicit approval when editing. Hold on conflicts. A missing verified export may be restored only when compatible and ownership is known.
+2. Stage and verify bytes on the destination filesystem. Record a recoverable intent with previous and desired digests. Protect linked media. Embed only into a new, explicitly selected file.
+3. Recheck the generation under the publication lock. Replace atomically, verify installed bytes and persist the outcome. Refresh players separately. Keep pending evidence until reconciliation succeeds.
+4. On restart compare observed bytes with both digests. Finalize confirmed new bytes, resume safely from the prior state, or preserve unexpected content and ask. Never infer success from file existence. Never erase pending recovery during reset.
+
+## Installation and retention
+
+Model management covers fit, download, verification, pins, local import and removal. Docker Compose and Unraid get tested paths, with guides for TrueNAS, Synology and generic Docker. The host replaces containers. Announce updates, outline compatibility and obsolete stages, snapshot before migration, verify and explain rollback. Regeneration is selective, with opt-in automation for validated low-risk changes.
+
+Keep original words, personal edits, important revisions, current and rollback exports and unresolved evidence. Expire temporary audio, disposable caches and superseded intermediates using configurable quotas. Expose projected recovery and reclaimed space. Verify scheduled backups of a consistent database and the referenced assets, settings, glossaries and edits. Preview restores in isolation. External backup destinations require explicit configuration.

@@ -1,0 +1,10 @@
+# Architecture decisions
+
+Accepted direction from the December 2026 owner interview. The choices below guide implementation. Supporting measurements remain the responsibility of each change.
+
+1. [Independent project and clean installation](0001-transition.md)
+2. [Versioned speech, edits and delivery](0002-revisions.md)
+3. [Single coordinator and optional providers](0003-processing.md)
+4. [Evidence and privacy](0004-evidence.md)
+
+To supersede a record, add a dated proposal with status, context, considered options, measurements, risks, tradeoffs, reversal plan, approver and link to the prior record. Preserve the history. Changes to strategy or protected decisions go to the owner.
