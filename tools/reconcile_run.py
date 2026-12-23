@@ -103,14 +103,15 @@ def index_results(manifest, rows, plan):
                 inputs.setdefault(receipt["input_sha256"], observation) == observation,
                 "input_reused",
             )
-            # Bytes or recorded words may match between conditions of one source, never two.
+            # Bytes or recorded words may match between conditions of one performance, never two.
+            # One source can hold two dubs.
+            performance = receipt["source"], receipt["dub"]
             require(
-                outputs.setdefault(receipt["installed_sha256"], receipt["source"])
-                == receipt["source"],
+                outputs.setdefault(receipt["installed_sha256"], performance) == performance,
                 "output_reused",
             )
             require(
-                words.setdefault(receipt["words_sha256"], receipt["source"]) == receipt["source"],
+                words.setdefault(receipt["words_sha256"], performance) == performance,
                 "words_reused",
             )
             require(

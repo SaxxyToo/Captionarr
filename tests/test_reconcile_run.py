@@ -235,7 +235,9 @@ class RunReport(unittest.TestCase):
         self.deliver_all()
         c = cells()
         for arm in ("baseline", "candidate"):
-            c["u3", arm]["delivery"]["input_sha256"] = c["u1", "baseline"]["delivery"]["input_sha256"]
+            c["u3", arm]["delivery"]["input_sha256"] = c["u1", "baseline"]["delivery"][
+                "input_sha256"
+            ]
         self.rejected("input_reused")
 
         # u2 reports u1's words under another source.
@@ -290,6 +292,44 @@ class RunReport(unittest.TestCase):
         report = self.report(status=0)
         self.assertTrue(report["complete"])
         self.assertEqual(report["totals"]["eligible"], 4)
+
+    def test_two_dubs_of_one_source_cannot_share_words_or_output(self):
+        plan = json.loads(self.registration)
+        first = next(row for row in plan["cohort"] if row["id"] == "u1")
+        plan["cohort"].append(dict(first, id="u6", dub="v9", reference="ref-second-dub"))
+        plan["splits"]["unseen"].append("u6")
+        self.registration = json.dumps(plan).encode()
+        for borrowed, code in (
+            ((), None),
+            (("words_sha256",), "words_reused"),
+            (("published_sha256", "installed_sha256"), "output_reused"),
+        ):
+            with self.subTest(borrowed=borrowed):
+                self.deliver_all()
+                self.run["registration_sha256"] = hashlib.sha256(self.registration).hexdigest()
+                for result in [r for r in self.results if r["id"] == "u1"]:
+                    arm, delivery = result["arm"], dict(result["delivery"])
+                    own = {
+                        key: hashlib.sha256(f"u6-{key[:5]}-{arm}".encode()).hexdigest()
+                        for key in ("input_sha256", "words_sha256")
+                    }
+                    own["input_sha256"] = hashlib.sha256(b"u6").hexdigest()
+                    output = hashlib.sha256(f"u6-output-{arm}".encode()).hexdigest()
+                    own.update(published_sha256=output, installed_sha256=output)
+                    receipt = f"mock-01/{arm}/u6"
+                    own = {key: value for key, value in own.items() if key not in borrowed}
+                    delivery.update(
+                        own,
+                        dub="v9",
+                        transcript=f"t-u6-{arm}",
+                        decoded_for=receipt,
+                        published_for=receipt,
+                    )
+                    self.results.append(dict(result, id="u6", delivery=delivery))
+                if code:
+                    self.rejected(code)
+                else:
+                    self.assertEqual(self.report(status=0)["totals"]["eligible"], 5)
 
     def test_same_fresh_transcript_cannot_stand_for_two_decodes(self):
         self.right["transcript"] = self.left["transcript"]
