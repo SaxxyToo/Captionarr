@@ -70,10 +70,17 @@ class Words(unittest.TestCase):
         self.assertEqual(align([], ["a"]), [(None, 0)])
         # a-b against b-c costs 2 either way. Two substitutions come before a deletion and an insertion.
         self.assertEqual(align(["a", "b"], ["b", "c"]), [(0, 0), (1, 1)])
+        # Read from the end, the missing word comes before the extra one.
+        self.assertEqual(align(list("aba"), list("bab")), [(None, 0), (0, 1), (1, 2), (2, None)])
 
     def test_a_wrong_pair_wins_over_a_missing_and_an_extra_word_at_equal_cost(self):
         got = self.counts(ass((1, 2, "There is now.")), reference=ass((1, 2, "There it is.")))["words"]
         self.assertEqual((got["wrong"], got["missing"], got["extra"]), (2, 0, 0))
+
+    def test_playback_order_and_casefold(self):
+        reference = ass((1, 2, "Stra\u00dfe one."), (4, 5, "Road two."))
+        got = self.counts(ass((4, 5, "road two."), (1, 2, "STRASSE one.")), reference=reference)
+        self.assertEqual(got["words"]["matched"], 4)
 
     def test_word_rule(self):
         cards, _ = read_cards(ass((1, 2, "Don’t ‘go’\\Ntwenty-one 3.5 Ａnaïve")))
@@ -145,6 +152,13 @@ class SpeechTiming(unittest.TestCase):
         self.assertEqual(scores["speech_start"], want)
         self.assertEqual(scores["speech_unmatched"], 1)
 
+    def test_p95_is_the_nearest_rank(self):
+        # 21 cards, late by 0, 10 ... 200 ms. The rank is ceil(0.95 x 21) = 20.
+        speech = [[3000 * n, 3000 * n + 1000, f"Word{n}"] for n in range(21)]
+        cards = ass(*((3 * n + n / 100, 3 * n + 1, f"Word{n}") for n in range(21)))
+        got = pool([score(cards, cards, speech=speech)])["speech_start"]
+        self.assertEqual((got["measured"], got["median_ms"], got["p95_ms"]), (21, 100, 190))
+
     def test_without_annotations_timing_stays_unknown(self):
         got = pool([score(REFERENCE, REFERENCE)])
         self.assertIsNone(got["speech_start"])
@@ -202,6 +216,15 @@ class Agreement(unittest.TestCase):
         self.assertEqual((got["without_drifting"]["episodes"], got["without_drifting"]["starts"]), (1, 100.0))
         few = score(ass(*later[25:]), ass(*base[25:]))["agreement"]
         self.assertIsNone(few["drift_ms"])
+
+    def test_drift_is_the_widest_spread_and_300_ms_is_allowed(self):
+        base = [(3 * n, 3 * n + 2, f"Word{n} here.") for n in range(1, 61)]
+        for late, kept in ((0.3, 1), (0.31, 0)):
+            # Late in the middle only, so the first and the last group agree.
+            middle = [(a + (late if 60 < a <= 120 else 0), b, t) for a, b, t in base]
+            got = score(ass(*middle), ass(*base))
+            self.assertEqual(got["agreement"]["drift_ms"], round(late * 1000))
+            self.assertEqual(pool([got])["caption_agreement"]["without_drifting"]["episodes"], kept)
 
     def test_one_moved_break(self):
         reference = ass((1, 2, "One two three."), (3, 4, "Four five six."))
@@ -348,4 +371,7 @@ class CommandLine(unittest.TestCase):
         report = json.loads(done.stdout)
         self.assertEqual((report["episodes"], report["words"]["reference"], report["wer"]), (2, 34, 5.88))
         self.refused(self.run_tool("pool", paths[0], paths[0]), "episode_repeated")
+        report = json.loads(paths[1].read_text(encoding="utf-8"))
+        paths[1].write_text(json.dumps(report | {"condition": "audio_only"}), encoding="utf-8")
+        self.refused(self.run_tool("pool", *paths), "mixed_conditions")
         self.refused(self.run_tool("pool", self.folders["delivered"][0] / "manifest.json"), "not_a_score")
