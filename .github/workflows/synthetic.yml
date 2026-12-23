@@ -1,0 +1,34 @@
+name: Synthetic checks
+
+on:
+  pull_request:
+    branches: [next]
+  push:
+    branches: [next]
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    name: Documentation and synthetic tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the proposed merge or integrated revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check revision and prepare media tools
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Testing $GITHUB_SHA"
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y ffmpeg
+          fi
+          python3 --version
+          ffmpeg -version | sed -n '1p'
+          ffprobe -version | sed -n '1p'
+      - name: Verify documentation and run all synthetic tests
+        run: python3 -B tools/check_ci.py
