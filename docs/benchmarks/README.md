@@ -5,6 +5,8 @@ No Captionarr benchmark has been run. A predecessor result or a test with mocks 
 | Run ID | Revision pair | Population and exclusions | Outcome | Record |
 | --- | --- | --- | --- | --- |
 
+Before planning a run, read [what DubTitlerr already tested](predecessor-results.md). Those results are leads and do not belong in this register.
+
 ## Record for each run
 
 - Give the hypothesis, primary measure, approved tolerance and rejection rule fixed before comparison.
