@@ -291,6 +291,46 @@ class RunReport(unittest.TestCase):
         self.assertTrue(report["complete"])
         self.assertEqual(report["totals"]["eligible"], 4)
 
+    def test_two_dubs_of_one_source_cannot_share_evidence(self):
+        spec = json.loads(self.registration)
+        first = next(row for row in spec["cohort"] if row["id"] == "u1")
+        spec["cohort"].append(first | {"id": "u6", "dub": "v9", "reference": "ref-z"})
+        spec["splits"][spec["evaluation_split"]].append("u6")
+        self.registration = json.dumps(spec).encode()
+
+        def deliver():
+            self.deliver_all()
+            self.run["registration_sha256"] = hashlib.sha256(self.registration).hexdigest()
+            row = spec["cohort"][-1]
+            for arm in ("baseline", "candidate"):
+                other = next(r for r in self.results if (r["id"], r["arm"]) == ("u1", arm))
+                receipt = f"mock-01/{arm}/u6"
+                output = hashlib.sha256(receipt.encode()).hexdigest()
+                delivery = other["delivery"] | {
+                    "dub": row["dub"],
+                    "decoded_for": receipt,
+                    "published_for": receipt,
+                    "transcript": f"t-u6-{arm}",
+                    "input_sha256": hashlib.sha256(b"u6").hexdigest(),
+                    "words_sha256": hashlib.sha256(b"words-u6").hexdigest(),
+                    "published_sha256": output,
+                    "installed_sha256": output,
+                }
+                self.results.append(other | {"id": "u6", "delivery": delivery})
+            return {(r["id"], r["arm"]): r["delivery"] for r in self.results}
+
+        deliver()
+        self.assertEqual(self.report(status=0)["totals"]["eligible"], 5)
+
+        cells = deliver()
+        cells["u6", "candidate"]["words_sha256"] = cells["u1", "candidate"]["words_sha256"]
+        self.rejected("words_reused")
+
+        cells = deliver()
+        for key in ("published_sha256", "installed_sha256"):
+            cells["u6", "candidate"][key] = cells["u1", "candidate"][key]
+        self.rejected("output_reused")
+
     def test_same_fresh_transcript_cannot_stand_for_two_decodes(self):
         self.right["transcript"] = self.left["transcript"]
         self.rejected("duplicate_decode")
