@@ -1,6 +1,6 @@
 # Benchmark register
 
-No Captionarr benchmark has been run. A predecessor result or a test with mocks cannot establish speech quality. Review the [quality requirements](../QUALITY.md) and register the experiment before tuning.
+No registered Captionarr comparison has been run. One [descriptive record](2026-12-24-first-build.md) exists, without a verdict. A predecessor result or a test with mocks cannot establish speech quality. Review the [quality requirements](../QUALITY.md) and register the experiment before tuning.
 
 ## Registered protocols
 
@@ -48,6 +48,14 @@ python3 tools/score_captions.py pool one.json two.json
 ## Predecessor replay
 
 [Two DubTitlerr versions on the same made-up episodes](predecessor-replay.md) show a known failure and its safe result. It compares states only, no captions are scored.
+
+## Descriptive records
+
+These measure without comparing under a protocol. They give no verdict.
+
+| Record | What | Episodes | Word error |
+| --- | --- | --- | --- |
+| [First complete build](2026-12-24-first-build.md) | Captionarr `a1c085b` beside stored DubTitlerr results | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | 9.44% and 6.10% |
 
 ## Reviewed comparisons
 
