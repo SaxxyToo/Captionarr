@@ -40,6 +40,11 @@ def segment(words, start=0.0, end=0.5, **signals):
     return types.SimpleNamespace(words=words, start=start, end=end, **{**sure, **signals})
 
 
+def info(**options):
+    limits = {"log_prob_threshold": -1.0, "compression_ratio_threshold": 2.4, "no_speech_threshold": 0.6}
+    return types.SimpleNamespace(transcription_options=types.SimpleNamespace(**{**limits, **options}))
+
+
 class Adapter(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -69,7 +74,7 @@ class Adapter(unittest.TestCase):
     def transcribe(self, sound, **how):
         self.calls.append(("hear", sound, how))
         silent = segment(None, no_speech_prob=0.9)
-        return iter([silent, segment(self.words)]), None
+        return iter([silent, segment(self.words)]), info()
 
     def test_the_samples_and_every_setting_reach_the_model(self):
         ears = Whisper(self.folder, prompt="Names: Zyph")
@@ -95,12 +100,24 @@ class Adapter(unittest.TestCase):
     def test_what_the_model_says_about_a_passage_follows_its_words(self):
         self.transcribe = lambda sound, **how: (
             iter([segment(None, no_speech_prob=1.0000001), segment(self.words, 0.1, 30.0, temperature=0.4)]),
-            None,
+            info(),
         )
-        silent, hello, spoken = Whisper(self.folder).hear(SAMPLES)
+        _, silent, hello, spoken = Whisper(self.folder).hear(SAMPLES)
         self.assertEqual(silent, speech.Passage(0.0, 0.5, 1.0, 1.2, -0.2, 0.0))
         self.assertEqual(hello.text, " Hello")
         self.assertEqual(spoken, speech.Passage(0.1, 30.0, 0.01, 1.2, -0.2, 0.4))
+
+    def test_the_limits_are_those_that_the_library_used(self):
+        self.transcribe = lambda sound, **how: (iter([]), info(log_prob_threshold=-0.7, no_speech_threshold=None))
+        (said,) = Whisper(self.folder).hear(SAMPLES)  # a passage without text never arrives, so there is no signal
+        used = {"log_prob_threshold": -0.7, "compression_ratio_threshold": 2.4, "no_speech_threshold": None}
+        self.assertEqual(said, speech.Limits(used, "defaults of faster-whisper 1"))
+
+    def test_the_limits_stay_with_the_library(self):
+        named = {*whisper.SETTINGS, *Whisper(self.folder).request().settings} & {*whisper.LIMITS}
+        self.assertEqual(
+            named, set(), "a limit that we set is part of the request, and all stored speech would be heard again"
+        )
 
     def test_empty_means_none(self):
         list(Whisper(self.folder, language="").hear(SAMPLES))
@@ -161,7 +178,7 @@ class Adapter(unittest.TestCase):
                     self.assertNotIn("private place", str(caught.exception))
                     self.assertEqual(self.calls, [])  # not even loaded
                     (self.folder / name).write_text(name)
-        self.assertEqual(len(list(ears.hear(SAMPLES))), 3)  # the same bytes are the same model
+        self.assertEqual(len(list(ears.hear(SAMPLES))), 4)  # the same bytes are the same model
         with mock.patch("captionarr.whisper._digest", side_effect=AssertionError("read again")):
             list(ears.hear(SAMPLES))
 
@@ -193,7 +210,7 @@ class Adapter(unittest.TestCase):
             heard.append(model.read_text())
             if len(heard) == 1:
                 model.write_text("another model")
-            return iter([segment([word(heard[-1], 0.1, 0.5)])]), None
+            return iter([segment([word(heard[-1], 0.1, 0.5)])]), info()
 
         heard, self.transcribe = [], transcribe
         with contextlib.closing(Store(root / "state")) as store:

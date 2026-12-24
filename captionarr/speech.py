@@ -49,14 +49,24 @@ class Passage:
     words: tuple[int, int] | None = None
 
 
+@dataclass(frozen=True)
+class Limits:
+    """The limits at which a recogniser tries again or leaves something out, as it used them for one piece.
+
+    Evidence only, and no part of the request: a limit that Captionarr chose itself would belong in its settings."""
+
+    values: dict[str, float | None]
+    source: str  # who chose them, for example the defaults of a version
+
+
 class Recognizer(Protocol):
     """Hears samples of 16 bits, one channel, 16,000 a second. Times of its words count from the first sample."""
 
     def request(self) -> Request:
         """Everything that decides the answer. What this module does with the sound is added to it."""
 
-    def hear(self, samples: bytes) -> Iterable[Word | Passage]:
-        """The words, and after those of a passage how sure it was of them, if it can say."""
+    def hear(self, samples: bytes) -> Iterable[Word | Passage | Limits]:
+        """The words, and after those of a passage how sure it was of them, if it can say. Its limits at most once."""
 
 
 @dataclass(frozen=True)
@@ -156,10 +166,15 @@ def _started(store: Store, source: int, position: int, asked: Request, pieces: l
     return None
 
 
-def _words(piece: Piece, heard: Iterable[Word | Passage]) -> tuple[list[list], list[list] | None]:
+def _words(piece: Piece, heard: Iterable[Word | Passage | Limits]) -> tuple[list[list], list[list] | None, dict | None]:
     """What a recogniser returned, as it is kept. An answer that cannot be right is refused before it is written."""
-    out, passages, length = [], [], (piece.last - piece.first) / RATE
+    out, passages, limits, length = [], [], None, (piece.last - piece.first) / RATE
     for w in heard:
+        if isinstance(w, Limits):
+            if limits is not None or not all(v is None or recognition._number(v) for v in w.values.values()):
+                raise StoreError("the recogniser returned impossible limits")
+            limits = {"source": w.source, "values": w.values}
+            continue
         if isinstance(w, Passage):
             passages.append([*_signals(w, length), len(out)])
             continue
@@ -177,7 +192,7 @@ def _words(piece: Piece, heard: Iterable[Word | Passage]) -> tuple[list[list], l
         if w.confidence is not None and not (recognition._number(w.confidence) and 0 <= w.confidence <= 1):
             raise StoreError("the recogniser returned an impossible confidence")
         out.append([w.text, *times, w.confidence])
-    return out, passages or None
+    return out, passages or None, limits
 
 
 def _signals(p: Passage, length: float) -> list[float | None]:
@@ -189,13 +204,15 @@ def _signals(p: Passage, length: float) -> list[float | None]:
     return [float(p.start), min(float(p.end), length), *map(float, values[2:]), p.temperature]
 
 
-def _keep(store: Store, run: int, n: int, piece: Piece, words: list[list], signals: list[list] | None = None) -> None:
+def _keep(store: Store, run: int, n: int, piece: Piece, words: list[list], signals=None, limits=None) -> None:
     with _writing(store.db):
         if n not in _kept(store, run):  # a worker that took over may have been faster
             store._add(
-                "INSERT INTO piece (run, n, first, last, sound, words, signals, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO piece (run, n, first, last, sound, words, signals, limits, created)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 *(run, n, piece.first, piece.last, piece.sound, json.dumps(words, ensure_ascii=False)),
-                *(None if signals is None else json.dumps(signals), time.time()),
+                *(None if said is None else json.dumps(said) for said in (signals, limits)),
+                time.time(),
             )
 
 
@@ -215,7 +232,8 @@ def _finish(store: Store, run: int, pieces: list[Piece]) -> int:
 def passages_of(store: Store, transcript: int) -> list[Passage]:
     """How sure the recogniser was, in order, with times from the start of the picture as in ``words_of``.
 
-    A word in none of them is one that it said nothing about, for example because an older version heard it."""
+    A word in none of them is one that it said nothing about, for example because an older version heard it. Sound in
+    none of them is not known to be silent either: faster-whisper leaves out a passage without text and says nothing."""
     run, out, before = recognition._run_of(store, transcript), [], 0
     for r in store._all("SELECT first, words, signals FROM piece WHERE run = ? ORDER BY n", run["id"]):
         shift, at = r["first"] / RATE + run["offset"], 0
@@ -224,6 +242,14 @@ def passages_of(store: Store, transcript: int) -> list[Passage]:
             at = last
         before += len(json.loads(r["words"]))
     return out
+
+
+def limits_of(store: Store, transcript: int) -> list[Limits | None]:
+    """The limits that were in force, piece by piece. ``None`` where it is not known, as in older speech."""
+    rows = store._all(
+        "SELECT limits FROM piece WHERE run = ? ORDER BY n", recognition._run_of(store, transcript)["id"]
+    )
+    return [None if r["limits"] is None else Limits(**json.loads(r["limits"])) for r in rows]
 
 
 def _question(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer, spans):

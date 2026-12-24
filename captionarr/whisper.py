@@ -13,11 +13,14 @@ import pathlib
 from collections.abc import Iterator
 
 from .recognition import Request, Word
-from .speech import RATE, Passage
+from .speech import RATE, Limits, Passage
 
 NEEDED = ("config.json", "model.bin", "tokenizer.json")  # without the last one the library would go online for it
 # Every piece is heard for itself. With earlier text as context, hard passages collapse into repetition.
 SETTINGS = {"beam_size": 7, "best_of": 7, "condition_on_previous_text": False, "vad_filter": False}
+# Left to the library, which tries again or leaves a passage out by them. They are recorded beside the words. Whoever
+# sets one here makes it part of the request, and all stored speech is heard again.
+LIMITS = ("log_prob_threshold", "compression_ratio_threshold", "no_speech_threshold")
 COMPUTE = {"cuda": "float16", "cpu": "int8_float32"}  # by their full names; "int8" would mean another one on each
 SEED = 0  # hard passages are decoded by chance
 
@@ -102,13 +105,15 @@ class Whisper:
             raise Missing(f"the model runs with {model.model.compute_type} here, not with {self.compute}")
         return model
 
-    def hear(self, samples: bytes) -> Iterator[Word | Passage]:
+    def hear(self, samples: bytes) -> Iterator[Word | Passage | Limits]:
         # As numbers and not as a file, which the library would decode once more with yet another library.
         sound = _library("numpy").frombuffer(samples, "<i2").astype("float32") / 32768
         length = len(samples) / 2 / RATE
-        segments, _ = self._model().transcribe(
+        segments, info = self._model().transcribe(
             sound, language=self.language or None, initial_prompt=self.prompt or None, word_timestamps=True, **SETTINGS
         )
+        used = {name: getattr(info.transcription_options, name) for name in LIMITS}  # as used, not as documented
+        yield Limits(used, f"defaults of faster-whisper {_library('faster_whisper').__version__}")
         for segment in segments:
             for w in segment.words or ():
                 if w.word.strip():
