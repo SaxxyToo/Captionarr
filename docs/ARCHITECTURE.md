@@ -80,7 +80,7 @@ Later records refer to a **recording**, never to a performance number, and ask f
 | Another language and the English dub | 75, highest 0.71 | 0 |
 
 - From 0.80 the two are kept as `same`, given by `sound`, with the value as evidence. Everything else stays a question. A low value never means `other`. No real example of two different English dubs was available to test.
-- A pair that anybody ever answered is not compared, also if the answer was taken back.
+- A pair that anybody ever answered is not compared, also if the answer was taken back. An answer that arrives while the sound is compared wins too: this is checked again in the transaction that writes the result.
 - The file has to be the one that was observed (`Observation.state`), before and after listening.
 
 ### Episodes that already have captions

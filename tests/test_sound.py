@@ -44,7 +44,8 @@ class Listening(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.store = Store(pathlib.Path(folder.name) / "state")
+        self.folder = pathlib.Path(folder.name) / "state"
+        self.store = Store(self.folder)
         self.addCleanup(self.store.close)
         self.source = self.store.record(self.video, self.seen).source
         self.heard = self.store.recordings(self.source)
@@ -91,6 +92,38 @@ class Listening(unittest.TestCase):
         self.store.answer(self.heard[0], self.heard[1], "unknown", "owner")
         self.settle()
         self.assertEqual(self.store.compare(self.heard[0], self.heard[1]), "unknown")
+
+    def during(self, *answers):
+        """Settles while a person answers through another connection, before the first pair is written."""
+        person, waiting = Store(self.folder), list(answers)
+        self.addCleanup(person.close)
+
+        def listen(*_):
+            while waiting:
+                a, b, answer = waiting.pop(0)
+                person.answer(self.heard[a], self.heard[b], answer, "owner")
+            return 0.95
+
+        with mock.patch("captionarr.sound.agreement", listen):
+            self.settle()
+        return self.store.compare(self.heard[0], self.heard[1])
+
+    def test_an_answer_given_while_listening_wins(self):
+        self.assertEqual(self.during((0, 1, "other")), "other")
+
+    def test_an_answer_taken_back_while_listening_stays_a_question(self):
+        # The other pairs stay open too, or they would join these two through a third track.
+        rest = [(a, b, "unknown") for a in range(4) for b in range(a + 1, 4)]
+        self.assertEqual(self.during((0, 1, "same"), *rest), "unknown")
+        self.assertEqual({by for *_, by in self.verdicts()}, {"owner"})
+
+    def test_an_answer_on_other_pairs_while_listening_decides_this_one(self):
+        self.assertEqual(self.during((0, 2, "same"), (1, 2, "other")), "other")
+        first = tuple(self.heard[:2])
+        self.assertNotIn(first, [(a, b) for a, b, _, by in self.verdicts() if by == "sound"])
+
+    def test_without_an_answer_the_sound_decides(self):
+        self.assertEqual(self.during(), "same")
 
     def test_a_file_that_was_replaced_is_not_listened_to(self):
         old = dataclasses.replace(self.seen, state=(0, 0, 0, 0))

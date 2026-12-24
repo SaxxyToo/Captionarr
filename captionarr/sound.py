@@ -106,5 +106,6 @@ def settle(store: Store, source: int, video, seen: Observation) -> Selection:
                 heard[n] = levels(video, seen, n)
         share = agreement(heard[a], heard[b]) if heard[a] and heard[b] else None
         if share is not None and share >= SAME:
-            store.answer(one, two, "same", BY, json.dumps({"likeness": round(share, 3), "limit": SAME}))
+            evidence = json.dumps({"likeness": round(share, 3), "limit": SAME})
+            store.answer(one, two, "same", BY, evidence, if_open=True)  # a person may have answered meanwhile
     return select(store, source, seen)
