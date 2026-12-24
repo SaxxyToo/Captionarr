@@ -232,26 +232,31 @@ def _last_verified_digest(db, destination):
     return row["installed_digest"] if row else None
 
 
-def _moved_here(db, destination, present, reserve):
-    """Whether the file at a new place is our own subtitle, renamed together with its video.
+def gone_elsewhere(db, destination, item, digest=None):
+    """Our verified deliveries that may have been renamed to ``destination`` with their video, newest first.
 
-    It must be, byte for byte, the last text we verified at another place for the same item,
-    and it must be gone from there. The recording may differ: a better release brings a new
-    name and new audio at once. An edit, a copy that leaves the first file in place, the text
-    of another item and an old place that cannot be read are not ours.
-    """
+    Each is the last text we verified at another place for the same item, and it is gone from there. The
+    recording may differ: a better release brings a new name and new audio at once. A text that is still
+    in place somewhere is a copy, and an old place that cannot be read proves nothing. ``digest`` limits
+    it to a file that was found: an edit or the text of another item is not ours."""
     rows = db.execute(
-        "SELECT d.destination FROM delivery d JOIN publication p ON p.id = d.publication "
-        "WHERE d.state = 'verified' AND d.installed_digest = ? AND d.destination != ? "
-        "AND p.item = ? AND d.id = (SELECT max(l.id) FROM delivery l "
+        "SELECT d.id, d.destination, d.installed_digest FROM delivery d "
+        "JOIN publication p ON p.id = d.publication "
+        "WHERE d.state = 'verified' AND d.destination != ? AND p.item = ? "
+        "AND (? IS NULL OR d.installed_digest = ?) AND d.id = (SELECT max(l.id) FROM delivery l "
         "JOIN publication q ON q.id = l.publication WHERE l.destination = d.destination "
-        "AND l.state = 'verified' AND q.item = p.item)",
-        (present, destination, reserve["item"]),
+        "AND l.state = 'verified' AND q.item = p.item) ORDER BY d.id DESC",
+        (destination, item, digest, digest),
     ).fetchall()
-    try:
-        return bool(rows) and all(digest_file(row["destination"]) != present for row in rows)
-    except OSError:
-        return False
+    in_place = set()
+    for row in rows:
+        try:
+            there = digest_file(row["destination"]) == row["installed_digest"]
+        except OSError:
+            there = True
+        if there:
+            in_place.add(row["installed_digest"])
+    return [row["id"] for row in rows if row["installed_digest"] not in in_place]
 
 
 def publish(store, *, job, worker, attempt, destination, data, now=None, restore_from=None):
@@ -306,22 +311,26 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
         if row is None:
             present = digest_file(destination)
             if restore_from is not None:
-                from .exports import compatible
+                from .exports import compatible, moved
 
-                latest = db.execute(
-                    "SELECT d.id, d.installed_digest, j.desired_revision FROM delivery d "
-                    "JOIN publication p ON p.id = d.publication JOIN job j ON j.id = p.job "
-                    "WHERE d.destination = ? AND d.state = 'verified' ORDER BY d.id DESC LIMIT 1",
+                last = db.execute(
+                    "SELECT max(id) FROM delivery WHERE destination = ? AND state = 'verified'",
                     (destination,)
+                ).fetchone()[0]
+                source = db.execute(
+                    "SELECT d.installed_digest, j.desired_revision FROM delivery d "
+                    "JOIN publication p ON p.id = d.publication JOIN job j ON j.id = p.job "
+                    "WHERE d.id = ? AND d.state = 'verified'", (restore_from,)
                 ).fetchone()
-                if (present is not None or latest is None or latest["id"] != restore_from
-                        or latest["installed_digest"] != intended
-                        or not compatible(store, latest["desired_revision"],
+                if (present is not None or source is None or source["installed_digest"] != intended
+                        or (last != restore_from
+                            and restore_from not in moved(store, destination, reserve["item"], intended))
+                        or not compatible(store, source["desired_revision"],
                                           jobs.get(store, job)["desired_revision"])):
                     raise Refused("the export changed before restoration")
             if present is not None:
                 last = _last_verified_digest(db, destination)
-                if last != present and not _moved_here(db, destination, present, reserve):
+                if last != present and not gone_elsewhere(db, destination, reserve["item"], present):
                     raise Refused("the destination is not ours to replace")
             marker = os.path.join(folder, f".captionarr-{secrets.token_hex(6)}.tmp")
             if jobs.get(store, job)["desired_revision"].startswith("export-v1:"):

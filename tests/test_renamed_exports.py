@@ -1,0 +1,157 @@
+"""Inspection and restore follow a subtitle that was renamed with its video. Synthetic files only."""
+
+import dataclasses
+import os
+import unittest
+from unittest import mock
+
+from captionarr import exports, jobs, publish
+from tests import test_exports, test_publish as fixtures
+from tests.test_exports_follow_fits import MIX, SEEN, SMALLER, with_sound
+
+VIDEO, STAGES = test_exports.VIDEO, test_exports.STAGES
+MOVED = "/synthetic/ep-1 renamed.mkv"
+
+
+class RenamedExports(unittest.TestCase):
+    def setUp(self):
+        self.start()
+
+    def start(self):
+        self.e = test_exports.Exports()
+        self.e.setUp()
+        self.addCleanup(self.e.doCleanups)
+        self.store, self.old = self.e.store, self.e.t.dest
+        self.new = self.e.t.root / "ep-1 renamed.eng.ass"
+
+    def move(self, seen=SEEN, subtitle=True, video=MOVED, old=VIDEO, files=None):
+        """The video, and its subtitle unless told otherwise, get another name. Returns the new key."""
+        self.store.gone(old)
+        self.store.record(video, seen, self.e.t.item)  # a library manager says which episode it is
+        if subtitle:
+            os.rename(*(files or (self.old, self.new)))
+        return exports.revision(self.store, video, 0, STAGES)
+
+    def inspect(self, key, destination=None):
+        return exports.inspect(self.store, destination or self.new, key)
+
+    def restore(self, key, destination=None):
+        destination = str(destination or self.new)
+        job, attempt = self.e.t.reserve(destination, revision=key)
+        try:
+            return exports.restore(self.store, job=job, worker="w-1", attempt=attempt,
+                                   destination=destination, now=fixtures.T0)
+        finally:
+            jobs.fail(self.store, job_id=job, worker="w-1", attempt=attempt, now=fixtures.T0)
+
+    def test_a_renamed_subtitle_is_current_and_can_be_restored(self):
+        for seen in (SEEN, SMALLER):
+            with self.subTest(picture=seen.picture.fingerprint):
+                self.start()
+                key = self.move(seen)
+                self.assertEqual((self.inspect(key).work, self.inspect(key).reason), ("skip", "current"))
+                self.new.unlink()
+                self.assertEqual((self.inspect(key).work, self.inspect(key).reason), ("restore", "missing"))
+                self.assertEqual(self.restore(key)["state"], "verified")
+                self.assertEqual(self.new.read_bytes(), b"original")
+                self.assertFalse(self.old.exists())
+                self.assertEqual(self.inspect(key).work, "skip")
+
+    def test_back_to_the_first_name(self):
+        key = self.move()
+        job, attempt = self.e.t.reserve(self.new, revision=key)
+        self.e.t.put(job, attempt, b"newer", self.new)
+        jobs.complete(self.store, job_id=job, worker="w-1", attempt=attempt, now=fixtures.T0)
+        key = self.move(video=VIDEO, old=MOVED, files=(self.new, self.old))
+        self.assertEqual(self.inspect(key, self.old).work, "skip")
+
+    def test_an_edit_stays_the_owners(self):
+        key = self.move()
+        self.new.write_bytes(b"edited")
+        self.assertEqual(self.inspect(key).work, "hold")
+        with self.assertRaises(publish.Refused):
+            self.restore(key)
+        self.assertEqual(self.new.read_bytes(), b"edited")
+
+    def test_a_copy_is_not_a_move(self):
+        # The text is still in its old place.
+        self.new.write_bytes(b"original")
+        self.assertEqual(self.inspect(self.move(subtitle=False)).reason, "origin_unknown")
+        # The video is still in its old place.
+        self.start()
+        os.rename(self.old, self.new)
+        self.assertEqual(self.inspect(self.e.key).reason, "origin_unknown")
+        self.new.unlink()
+        self.assertEqual(self.inspect(self.e.key).reason, "origin_unknown")
+        with self.assertRaises(publish.Refused):
+            self.restore(self.e.key)
+        self.assertFalse(self.new.exists())
+
+    def test_other_sound_or_another_text_is_not_reused(self):
+        other = self.move(with_sound(MIX))
+        self.assertEqual(self.inspect(other).reason, "revision_changed")
+        self.start()
+        self.move()
+        layout = exports.revision(self.store, MOVED, 0, dataclasses.replace(STAGES, render="new"))
+        self.assertEqual(self.inspect(layout).reason, "revision_changed")
+        self.new.unlink()
+        self.assertEqual(self.inspect(layout).work, "hold")
+
+    def test_the_subtitle_of_another_episode_is_not_ours(self):
+        picture = dataclasses.replace(SEEN.picture, fingerprint="picture-2")
+        sound = dataclasses.replace(SEEN.audio[0], fingerprint="audio-2")
+        self.store.record("/synthetic/ep-2.mkv", dataclasses.replace(SEEN, picture=picture, audio=(sound,)))
+        key = exports.revision(self.store, "/synthetic/ep-2.mkv", 0, STAGES)
+        self.move()
+        self.assertEqual(self.inspect(key).reason, "origin_unknown")
+
+    def test_an_interrupted_delivery_at_the_old_place_holds(self):
+        with mock.patch.object(publish, "_replace", side_effect=KeyboardInterrupt):
+            job, attempt = self.e.t.reserve(revision=self.e.key)
+            with self.assertRaises(KeyboardInterrupt):
+                self.e.t.put(job, attempt, b"second")
+        self.assertEqual(self.inspect(self.move()).reason, "pending_or_unresolved")
+
+    def test_a_reset_after_the_rename_counts(self):
+        key = self.move()
+        self.e.t.job(revision="fresh-transcript")
+        self.assertEqual(self.inspect(key).reason, "superseded")
+
+    def test_a_text_that_returns_to_its_old_place_stops_the_restore(self):
+        key = self.move()
+        self.new.unlink()
+        real = publish.publish
+
+        def interleave(*args, **kwargs):
+            self.old.write_bytes(b"original")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(publish, "publish", interleave):
+            with self.assertRaisesRegex(publish.Refused, "changed before restoration"):
+                self.restore(key)
+        self.assertFalse(self.new.exists())
+
+    def test_two_copies_of_one_episode_keep_their_own_subtitle(self):
+        """Another cut of the episode has its own text; losing both files must not mix them up."""
+        cut = dataclasses.replace(SEEN, picture=dataclasses.replace(SEEN.picture, fingerprint="longer cut"),
+                                  audio=(dataclasses.replace(SEEN.audio[0], fingerprint="longer audio"),))
+        seen = self.store.record("/synthetic/cut.mkv", cut, self.e.t.item)
+        key = exports.revision(self.store, "/synthetic/cut.mkv", 0, STAGES)
+        with mock.patch.object(self.e.t, "recording", self.store.recordings(seen.source)[0]):
+            job, attempt = self.e.t.reserve(self.new, revision=key)
+            self.e.t.put(job, attempt, b"longer", self.new)
+        self.old.unlink()
+        self.new.unlink()
+        self.assertEqual(self.inspect(self.e.key, self.old).work, "restore")
+        self.assertEqual(self.inspect(key).work, "restore")
+        # Also after both got a new name: each finds its own, not simply the newest.
+        keys = {
+            name: self.move(seen, subtitle=False, video=f"/synthetic/{name}.mkv", old=video)
+            for video, name, seen in ((VIDEO, "one", SEEN), ("/synthetic/cut.mkv", "two", cut))
+        }
+        for name, moved in keys.items():
+            self.assertEqual(self.inspect(moved, self.e.t.root / f"{name}.eng.ass").work, "restore")
+
+
+if __name__ == "__main__":
+    unittest.main()
