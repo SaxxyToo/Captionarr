@@ -594,6 +594,10 @@ def pool(counts):
 
     same = [c["agreement"] for c in counts]
     cards = {side: total([a[side] for a in same]) for side in ("candidate", "captions")}
+    # total follows the first episode's keys. Unknown frame counts must be explicit nulls.
+    layout_keys = score_layout([], None).keys()
+    if any(c["layout"].keys() != layout_keys for c in counts):
+        raise InvalidInput("not_a_score")
     layout = total([{k: v for k, v in c["layout"].items() if k != "characters_per_second"} for c in counts])
     speed = listed([c["layout"]["characters_per_second"] for c in counts])
     return {

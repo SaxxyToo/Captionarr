@@ -518,6 +518,20 @@ class CommandLine(unittest.TestCase):
                 self.refused(self.score(candidate=bad), code)
         self.refused(self.score(candidate=self.root / "missing.ass"), "unreadable_input")
 
+    def test_pooling_requires_layout_fields_even_when_fps_is_unknown(self):
+        first, second = self.root / "first.json", self.root / "second.json"
+        report = json.loads(self.score("delivered").stdout)
+        first.write_text(json.dumps(report), encoding="utf-8")
+        second.write_text(self.score("surround", None, None, "--fps", "30").stdout, encoding="utf-8")
+        pooled = json.loads(self.run_tool("pool", first, second).stdout)
+        self.assertIsNone(pooled["layout"]["under_20_frames"])
+
+        del report["counts"]["layout"]["under_20_frames"]
+        first.write_text(json.dumps(report), encoding="utf-8")
+        for paths in ((first,), (first, second), (second, first)):
+            with self.subTest(order=[p.name for p in paths]):
+                self.refused(self.run_tool("pool", *paths), "not_a_score")
+
     def test_pooling_adds_counts_and_refuses_a_repeated_episode(self):
         paths = []
         for name in self.folders:
