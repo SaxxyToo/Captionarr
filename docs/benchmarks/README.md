@@ -1,6 +1,6 @@
 # Benchmark register
 
-No Captionarr benchmark has been run. A predecessor result or a test with mocks cannot establish speech quality. Review the [quality requirements](../QUALITY.md) and register the experiment before tuning.
+No registered Captionarr comparison has been run. One [descriptive record](2026-12-24-first-build.md) exists, without a verdict. A predecessor result or a test with mocks cannot establish speech quality. Review the [quality requirements](../QUALITY.md) and register the experiment before tuning.
 
 ## Registered protocols
 
@@ -55,6 +55,7 @@ Append one dated row for each reviewed comparison.
 
 | Run ID | Revision pair | Population and exclusions | Outcome | Record |
 | --- | --- | --- | --- | --- |
+| `first-build-2026-12-24`, **descriptive only** | Captionarr `a1c085b`, stored DubTitlerr results | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | No verdict. Word error 9.44% and 6.10%, names 64.95% and 90.36% | [First complete build](2026-12-24-first-build.md) |
 
 Before planning a run, read [what DubTitlerr already tested](predecessor-results.md). Those results are leads and do not belong in this register.
 
