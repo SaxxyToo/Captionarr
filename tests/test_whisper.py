@@ -152,7 +152,9 @@ class Adapter(unittest.TestCase):
 
     def test_a_model_that_changes_while_it_is_read_or_loaded_is_refused(self):
         def replace(*_, **__):
-            (self.folder / "model.bin").write_text("another model")
+            # Each mutation must change the size even within one filesystem timestamp tick.
+            with (self.folder / "model.bin").open("ab") as model:
+                model.write(b"!")
             return mock.DEFAULT
 
         ears = Whisper(self.folder)
