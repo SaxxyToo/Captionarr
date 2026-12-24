@@ -164,10 +164,13 @@ def plan(req: Request) -> Decision:
     if req.intent == "fresh":
         return Decision("decode", "fresh_requested", visible, "unknown")
 
+    # What is finished for the wanted revision is available too, so a caller need not keep the fields in step.
+    words = req.words_available or req.ready != "nothing"
+    corrections = req.corrections_available or req.ready == "text"
     notes = []
     if have.recognition != want.recognition:
         notes.append("recognition_update_available")
-    if not req.words_available:
+    if not words:
         notes.append("words_cache_missing")
     notes = tuple(notes)
 
@@ -183,13 +186,13 @@ def plan(req: Request) -> Decision:
     if req.intent == "rebuild" or have.correction != want.correction:
         if req.ready == "text" and req.intent != "rebuild":
             return Decision("render", "text_changed", visible, "local", notes=notes)
-        if not req.words_available and req.ready == "nothing":
+        if not words:
             return Decision("decode", "words_missing", visible, "unknown")
         reason = "rebuild" if req.intent == "rebuild" else "text_changed"
         return Decision("correct", reason, visible, "unknown", notes=notes)
     if have.render != want.render or req.installed is None:
-        if not req.corrections_available:
-            if not req.words_available:
+        if not corrections:
+            if not words:
                 return Decision("decode", "words_missing", visible, "unknown")
             return Decision("correct", "corrections_missing", visible, "unknown", notes=notes)
         reason = "layout_changed" if have.render != want.render else "render_unavailable"

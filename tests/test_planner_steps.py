@@ -26,10 +26,17 @@ class Steps(unittest.TestCase):
             if work == "skip":
                 return done
             done.append(work)
+            if work == "restore":
+                request = replace(request, installed=request.saved_render)
+                continue
+            # A worker names the revision it has just made. Fresh and rebuild are then done.
             if work == "decode":
-                request = replace(request, ready="words")
+                made = replace(request.desired, transcript=f"words-{len(done)}")
+                intent = "ensure" if request.intent == "fresh" else request.intent
+                request = replace(request, desired=made, ready="words", intent=intent)
             elif work == "correct":
-                request = replace(request, ready="text")
+                made = replace(request.desired, correction=f"text-{len(done)}")
+                request = replace(request, desired=made, ready="text", intent="ensure")
             elif work == "render":  # a render that passes its checks is delivered
                 delivery = Delivery(request.desired, f"bytes-{len(done)}", request.generation + 1)
                 request = replace(
@@ -51,6 +58,45 @@ class Steps(unittest.TestCase):
                 self.assertEqual(self.follow(start), ["decode", "correct", "render"])
                 self.assertEqual(self.follow(replace(start, ready="words")), ["correct", "render"])
                 self.assertEqual(self.follow(replace(start, ready="text")), ["render"])
+
+    def test_every_mix_of_what_exists_reaches_a_delivery_without_repeating_a_step(self):
+        """Suggested in review: 480 starts, with every combination of request, caches, files and changes."""
+        wanted = [V1, *(replace(V1, **{f: "b"}) for f in ("cut", "transcript", "correction", "render"))]
+        both, order = (True, False), ("restore", "decode", "correct", "render")
+        starts = 0
+        for desired, intent, words, text, installed, saved, ready in itertools.product(
+            wanted, ("ensure", "rebuild"), both, both, both, both, ("nothing", "words", "text")
+        ):
+            start = replace(
+                BASE,
+                desired=desired,
+                intent=intent,
+                words_available=words,
+                corrections_available=text,
+                installed=OLD.digest if installed else None,
+                saved_render=OLD.digest if saved else "wrong",
+                ready=ready,
+            )
+            steps = self.follow(start)
+            self.assertEqual(steps, sorted(set(steps), key=order.index), start)
+            if intent == "rebuild":
+                self.assertEqual(steps[-2:], ["correct", "render"], start)
+            if ready != "nothing":
+                self.assertNotIn("decode", steps, start)
+            if ready == "text" and intent == "ensure":
+                self.assertNotIn("correct", steps, start)
+            starts += 1
+        self.assertEqual(starts, 480)
+
+    def test_a_fresh_request_transcribes_once(self):
+        for start in (BASE, *STARTS.values()):
+            for ready in ("nothing", "words", "text"):
+                steps = self.follow(replace(start, intent="fresh", ready=ready))
+                self.assertEqual(steps, ["decode", "correct", "render"], start)
+
+    def test_a_rebuild_delivers_its_own_text_and_never_the_old_file(self):
+        for state in ({}, {"installed": None}, {"ready": "text"}):
+            self.assertEqual(self.follow(replace(BASE, intent="rebuild", **state)), ["correct", "render"])
 
     def test_a_new_spelling_is_corrected_once(self):
         start = replace(BASE, desired=replace(V1, correction="text-b"))
@@ -88,7 +134,7 @@ class Steps(unittest.TestCase):
             self.assertNotIn(plan(blocked).work, ("decode", "correct", "render"))
 
     def test_finished_work_leaves_a_current_or_restorable_delivery_alone(self):
-        for request in (BASE, replace(BASE, installed=None), replace(BASE, words_available=False)):
+        for request in (BASE, replace(BASE, installed=None)):
             for ready in ("words", "text"):
                 self.assertEqual(plan(replace(request, ready=ready)), plan(request))
 
