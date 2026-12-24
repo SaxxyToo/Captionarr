@@ -228,7 +228,7 @@ def add(a, b):
 
 def bare(words):
     """A spelling as written, with single spaces and without a possessive ending."""
-    return re.sub(r"'s$", "", " ".join(w.raw for w in words))
+    return re.sub(r"['\u2019][sS]$", "", " ".join(w.raw for w in words))
 
 
 def check_names(names):
