@@ -58,17 +58,49 @@ class RenamedExports(unittest.TestCase):
                 self.assertEqual(self.inspect(key).work, "skip")
 
     def test_back_to_the_first_name(self):
+        self.newer_text_at_the_new_name()
+        key = self.move(video=VIDEO, old=MOVED, files=(self.new, self.old))
+        self.assertEqual(self.inspect(key, self.old).work, "skip")
+
+    def newer_text_at_the_new_name(self):
         key = self.move()
         job, attempt = self.e.t.reserve(self.new, revision=key)
         self.e.t.put(job, attempt, b"newer", self.new)
         jobs.complete(self.store, job_id=job, worker="w-1", attempt=attempt, now=fixtures.T0)
+        return key
+
+    def test_a_loss_after_going_back_restores_the_newest_text(self):
+        self.newer_text_at_the_new_name()
         key = self.move(video=VIDEO, old=MOVED, files=(self.new, self.old))
-        self.assertEqual(self.inspect(key, self.old).work, "skip")
+        self.old.unlink()
+        self.assertEqual(self.inspect(key, self.old).work, "restore")
+        self.assertEqual(self.restore(key, self.old)["state"], "verified")
+        self.assertEqual(self.old.read_bytes(), b"newer")
+
+    def test_after_two_renames_only_the_newest_text_counts(self):
+        third = self.e.t.root / "third.eng.ass"
+        self.newer_text_at_the_new_name()
+        key = self.move(video="/synthetic/third.mkv", old=MOVED, files=(self.new, third))
+        self.assertEqual(self.inspect(key, third).work, "skip")
+        third.write_bytes(b"original")
+        self.assertEqual(self.inspect(key, third).reason, "origin_unknown")
+        third.unlink()
+        self.assertEqual(self.restore(key, third)["state"], "verified")
+        self.assertEqual(third.read_bytes(), b"newer")
+
+    def test_an_older_text_that_reappears_is_not_current_and_not_replaced(self):
+        key = self.newer_text_at_the_new_name()
+        self.new.write_bytes(b"original")
+        self.assertEqual(self.inspect(key).reason, "changed_outside")
+        job, attempt = self.e.t.reserve(self.new, revision=key)
+        with self.assertRaises(publish.Refused):
+            self.e.t.put(job, attempt, b"newest", self.new)
+        self.assertEqual(self.new.read_bytes(), b"original")
 
     def test_an_edit_stays_the_owners(self):
         key = self.move()
         self.new.write_bytes(b"edited")
-        self.assertEqual(self.inspect(key).work, "hold")
+        self.assertEqual(self.inspect(key).reason, "origin_unknown")
         with self.assertRaises(publish.Refused):
             self.restore(key)
         self.assertEqual(self.new.read_bytes(), b"edited")
