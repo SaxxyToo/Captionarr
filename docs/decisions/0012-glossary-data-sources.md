@@ -98,7 +98,7 @@ captions are both the best spelling evidence and the thing the scorer compares a
 **[the root `AGENTS.md`](../../AGENTS.md), item 2, is exact about this:** "Exclude hidden reference captions before any
 evaluation input is derived." The benchmark rules go further for this case — "A hidden reference must never
 enter prompts, **name selection**, speaker evidence or tuning"
-([`benchmarks/AGENTS.md`](https://github.com/SaxxyToo/Captionarr/blob/next/docs/benchmarks/AGENTS.md) — the
+([`benchmarks/AGENTS.md`](https://github.com/saxlabdev/Captionarr/blob/next/docs/benchmarks/AGENTS.md) — the
 name-selection words are the ones that bite here). Deriving a glossary for a show from the captions of an
 episode that will be scored would measure the score against its own source, which is not a measurement. The
 rule is: **fix the evaluated set first, leave its references out, then derive the spellings** — a route-A

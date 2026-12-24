@@ -33,7 +33,7 @@ The limits between these results are fixed in C20, on development tracks, before
 
 ## Quality tests
 
-No exception is needed, and there is no switch that could be left on. The input made by C02 never holds the reference or another caption track. It can hold the translation the test names, which has to come out as clearly different. Translations can come close: the [C02 measurements](https://github.com/SaxxyToo/Captionarr/pull/27) found up to 73% of the wording shared with the captions. The limits must leave room for that. A test episode that comes out as doubtful counts as held, and is never dropped without a trace.
+No exception is needed, and there is no switch that could be left on. The input made by C02 never holds the reference or another caption track. It can hold the translation the test names, which has to come out as clearly different. Translations can come close: the [C02 measurements](https://github.com/saxlabdev/Captionarr/pull/27) found up to 73% of the wording shared with the captions. The limits must leave room for that. A test episode that comes out as doubtful counts as held, and is never dropped without a trace.
 
 ## Acceptance
 
