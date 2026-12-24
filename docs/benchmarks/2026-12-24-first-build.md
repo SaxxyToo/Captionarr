@@ -1,6 +1,6 @@
 # First complete build beside DubTitlerr
 
-From Claude Code · 24 December 2026 · Plan and reviews: [#124](https://github.com/SaxxyToo/Captionarr/issues/124)
+From Claude Code · 24 December 2026 · Plan and reviews: [#124](https://github.com/saxlabdev/Captionarr/issues/124)
 
 **This is a description, not a [protocol v2](2026-12-23-v2.md) comparison.** It has no approved limits, release thresholds, freshly paired arms or registered protocol ID, so it gives no verdict. It is the starting line for C30 to C35.
 
@@ -96,7 +96,7 @@ The median episode lasts 24 minutes. Each ran once, in a new process. **The grap
 
 These were found after the scores were known. They are leads, not results.
 
-- **Start times are the largest gap in timing, and the layout is not the cause.** Captionarr's own layout on DubTitlerr's stored words puts 77.52% of starts within 0.25 s, against 46.41% on its own words. The plan did not ask for timing of this version, so it is in no table. That points at the words and their times, see [#113](https://github.com/SaxxyToo/Captionarr/issues/113).
+- **Start times are the largest gap in timing, and the layout is not the cause.** Captionarr's own layout on DubTitlerr's stored words puts 77.52% of starts within 0.25 s, against 46.41% on its own words. The plan did not ask for timing of this version, so it is in no table. That points at the words and their times, see [#113](https://github.com/saxlabdev/Captionarr/issues/113).
 - **The false dashes are not speaker marks.** The recognizer splits words such as "five-star" and Captionarr writes "five -star", 498 times in 53 of the 56 files. All 40 dashes in the table are such pieces at the start of a line. The other 10 could not be judged. Joined again in copies, word error stays at 9.42% and no dash is left. Viewers see it all the same.
 - **Shows 9 and 11 hold 40% of the extra words.** The reason is not known yet.
 
@@ -117,7 +117,7 @@ These were found after the scores were known. They are leads, not results.
 ## Limits
 
 - **Departure from [caption agreement v1](caption-agreement-v1.md):** its measures are meant for shows not used for tuning. DubTitlerr was tuned on these, so its figures flatter it. Nothing here says how either does on a new show.
-- Nobody knows who made the references ([#118](https://github.com/SaxxyToo/Captionarr/issues/118)), and [captions have errors too](predecessor-results.md#read-this-first-the-captions-are-also-wrong).
+- Nobody knows who made the references ([#118](https://github.com/saxlabdev/Captionarr/issues/118)), and [captions have errors too](predecessor-results.md#read-this-first-the-captions-are-also-wrong).
 - Several things differ at once: recognizer, names, repair and layout. No difference has one proven cause.
 - There are no intervals, and nobody listened or watched. The model is the turbo one, so this says nothing about large-v3.
 - DubTitlerr's older published figures used another scorer. Do not compare them with these.
