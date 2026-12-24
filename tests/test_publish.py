@@ -535,7 +535,7 @@ class Publish(unittest.TestCase):
             with self.assertRaises(publish.Refused):
                 self.put(job, attempt, b"new\n")
         self.assertEqual(self.dest.read_bytes(), b"outside\n")
-        self.assertEqual(self.delivery()["state"], "staged")
+        self.assertEqual(self.delivery()["state"], "unresolved")
 
     def test_path_spellings_share_one_destination_and_generation_history(self):
         folder = self.root / "p"
@@ -557,6 +557,97 @@ class Publish(unittest.TestCase):
         second = self.put(second_job, second_attempt, b"two\n", destination=dotted)
         self.assertEqual(second["state"], "verified")
         self.assertEqual((folder / "ep1.ass").read_bytes(), b"two\n")
+
+    def test_a_late_error_after_the_swap_succeeds(self):
+        self.seed(b"old\n")
+        job, attempt = self.reserve(revision="rev-next")
+        real = publish._replace
+
+        def late(source, target):
+            real(source, target)
+            raise OSError(5, "network share")
+
+        with mock.patch("captionarr.publish._replace", side_effect=late):
+            result = self.put(job, attempt, b"new\n")
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(self.dest.read_bytes(), b"new\n")
+        self.assertEqual(publish.recover(self.store, now=T0 + 1), [])
+        next_job, next_attempt = self.reserve(revision="rev-again")
+        self.assertEqual(self.put(next_job, next_attempt, b"newer\n")["state"], "verified")
+
+    def test_staged_bytes_changed_at_the_lock_entry_are_refused(self):
+        self.seed(b"old\n")
+        job, attempt = self.reserve(revision="rev-next")
+        real = publish._writing
+        changed = []
+
+        def entering(db):
+            rows = publish.delivery(self.store, destination=str(self.dest))
+            if not changed and db is self.store.db and rows and rows[-1]["state"] == "staged":
+                marker = pathlib.Path(rows[-1]["marker"])
+                if marker.exists():
+                    marker.write_bytes(b"outside marker")
+                    changed.append(True)
+            return real(db)
+
+        with mock.patch.object(publish, "_writing", side_effect=entering):
+            with self.assertRaises(StoreError):
+                self.put(job, attempt, b"new\n")
+        self.assertTrue(changed)
+        self.assertEqual(self.dest.read_bytes(), b"old\n")
+        self.assertEqual(self.delivery()["state"], "unresolved")
+        self.assertEqual(pathlib.Path(self.delivery()["marker"]).read_bytes(), b"outside marker")
+
+    def test_recovery_refuses_an_edit_made_at_the_lock_entry(self):
+        self.seed(b"old\n")
+        job, attempt = self.reserve(revision="rev-next")
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"new\n")
+        real = publish._writing
+        changed = []
+
+        def entering(db):
+            rows = publish.delivery(self.store, destination=str(self.dest))
+            if not changed and db is self.store.db and rows and rows[-1]["state"] == "staged":
+                self.dest.write_bytes(b"outside edit")
+                changed.append(True)
+            return real(db)
+
+        with mock.patch.object(publish, "_writing", side_effect=entering):
+            actions = publish.recover(self.store, now=T0 + 1)
+        self.assertTrue(changed)
+        self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "unresolved"}])
+        self.assertEqual(self.dest.read_bytes(), b"outside edit")
+        self.assertEqual(self.delivery()["state"], "unresolved")
+
+    def test_recovery_refuses_staged_bytes_changed_at_the_lock_entry(self):
+        self.seed(b"old\n")
+        job, attempt = self.reserve(revision="rev-next")
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"new\n")
+        real = publish._writing
+        changed = []
+
+        def entering(db):
+            rows = publish.delivery(self.store, destination=str(self.dest))
+            if not changed and db is self.store.db and rows and rows[-1]["state"] == "staged":
+                pathlib.Path(rows[-1]["marker"]).write_bytes(b"outside marker")
+                changed.append(True)
+            return real(db)
+
+        with mock.patch.object(publish, "_writing", side_effect=entering):
+            actions = publish.recover(self.store, now=T0 + 1)
+        self.assertTrue(changed)
+        self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "unresolved"}])
+        self.assertEqual(self.dest.read_bytes(), b"old\n")
+        self.assertEqual(self.delivery()["state"], "unresolved")
+
+    def test_a_relative_destination_is_refused(self):
+        job, attempt = self.reserve(revision="rev-relative")
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"new\n", destination="relative.ass")
 
 
 if __name__ == "__main__":
