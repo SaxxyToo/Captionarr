@@ -77,6 +77,24 @@ def current(db, key, item, recording):
     ).fetchone() is not None
 
 
+def published(store, destination):
+    """The last verified delivery at this path, as ``planner.explain`` wants it, or None.
+
+    It says nothing about the file that is there now, nor about one that was renamed (see ``inspect``)."""
+    row = store.db.execute(
+        "SELECT j.desired_revision, d.installed_digest, p.generation FROM delivery d "
+        "JOIN publication p ON p.id = d.publication JOIN job j ON j.id = p.job "
+        "WHERE d.destination = ? AND d.state = 'verified' ORDER BY d.id DESC LIMIT 1",
+        (os.path.normpath(destination),),
+    ).fetchone()
+    stream = row and _stream(store.db, row["desired_revision"])
+    if not stream:
+        return None
+    return planner.Published(planner.Track(stream["source"], stream["position"]),
+                             planner.Stages(*_parse(row["desired_revision"])[2]),
+                             row["installed_digest"], row["generation"])
+
+
 def _hold(reason):
     return planner.Decision("hold", reason, "unknown", "none")
 
