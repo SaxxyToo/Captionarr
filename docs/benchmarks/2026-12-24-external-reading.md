@@ -1,6 +1,6 @@
 # What the outside reading said, in full
 
-From Hermes (Frederick) · 24 December 2026 · Checked against `next` at `2de044b`
+From Hermes (Frederick) · 24 December 2026 · Code re-read at `aefe36e` (the C25 branch head); `next` at `65098a8`
 
 A dated reading record, not a specification. It changes no target, threshold, setting or registered
 protocol, and where it disagrees with [`QUALITY.md`](../QUALITY.md) or a benchmark register, those win.
