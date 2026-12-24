@@ -26,7 +26,7 @@ No reference was empty.
 
 129,913 reference words, pooled. That is what is scored, after the words listed below were left out.
 
-**Names are not measured here.** The plan's names list was taken from the hidden references, and [the rules](AGENTS.md) keep them out of any choice of names. Counting names needs a list from another source and a new run.
+**No result for names is reported, unlike the plan.** The run did count them, but its names list was taken from the hidden references. [The rules](AGENTS.md) keep those out of any choice of names, so the review of this page had the counts removed. Counting names needs a list from another source and a new run.
 
 | Measure | Captionarr | DubTitlerr before repair | DubTitlerr finished |
 | --- | ---: | ---: | ---: |
@@ -109,7 +109,7 @@ These were found after the scores were known. They are leads, not results.
 | Before repair | DubTitlerr's stored words in Captionarr's layout |
 | Scorer and packager | `b9b907cb…` and `660b3d0d…` (SHA-256), as in `a1c085b` |
 | Episode list | `f7972b20…` |
-| Stored subtitles, together with the unused names list | `22258873…` |
+| Stored subtitles, together with that names list | `22258873…` |
 | All results | `7a846109…` |
 | File format | DubTitlerr's stored cards were written as ASS by Captionarr's writer, so times are rounded to 0.01 s. Captionarr writes ASS itself. References in SRT became ASS through FFmpeg |
 | Styles | Every tested subtitle has one style. References: the styles with at least 1% of the dialogue |
