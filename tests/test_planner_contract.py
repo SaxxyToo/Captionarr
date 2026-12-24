@@ -4,8 +4,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+from captionarr.planner import Delivery, Request, Revision, plan
 from tests.fixtures.episodes import generate
-from tests.fixtures.planner import Delivery, Request, Revision, plan
 
 V1 = Revision("cut-a", "dub-a", "recognition-a", "words-a", "text-a", "layout-a")
 OLD = Delivery(V1, "installed-a", generation=3)

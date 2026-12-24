@@ -25,6 +25,7 @@ from .migrations import MIGRATIONS
 from .observe import Observation
 
 NEAR = 100  # milliseconds; containers round times differently
+MIX_END = 1000  # milliseconds; two mixes of one dub may fade out differently
 ANSWERS = ("same", "other", "unknown")
 
 
@@ -142,6 +143,19 @@ class Store:
 
     def _add(self, sql: str, *values) -> int:
         return self.db.execute(sql, values).lastrowid
+
+    @contextlib.contextmanager
+    def reading(self):
+        """Several questions about one moment, during which this connection cannot write."""
+        self.db.execute("PRAGMA query_only = ON")
+        try:
+            self.db.execute("BEGIN")
+            try:
+                yield
+            finally:
+                self.db.execute("ROLLBACK")
+        finally:
+            self.db.execute("PRAGMA query_only = OFF")
 
     # --- items ------------------------------------------------------------------------------------------------------
 
@@ -264,6 +278,37 @@ class Store:
     def recordings(self, source: int) -> list[int]:
         """The recording in each audio stream of a source, by position."""
         return [t["recording"] for t in self._tracks(source)]
+
+    def cut_of(self, source: int) -> int:
+        row = self._one("SELECT cut FROM source WHERE id = ?", source)
+        if not row:
+            raise StoreError("there is no such source")
+        return row["cut"]
+
+    def fits(self, source: int, position: int, other_source: int, other_position: int) -> str:
+        """Whether words heard in one audio stream, and their times, hold for another: ``same``, ``other`` or
+        ``unknown``.
+
+        The same dub is not enough: a gap in the sound or another start moves the times. ``unknown`` only ever means that
+        the dubs have no verdict yet, so an answer always ends the question."""
+        a, b = self._track(source, position), self._track(other_source, other_position)
+        if self.cut_of(source) != self.cut_of(other_source):
+            return "other"
+        performance = self.compare(a["recording"], b["recording"])
+        if performance != "same":
+            return performance
+        start = _near([a["offset"] * 1000], [b["offset"] * 1000])
+        mine, theirs = json.loads(a["marks"]), json.loads(b["marks"])
+        if a["recording"] == b["recording"]:
+            return "same" if start and _near(mine, theirs) else "other"
+        # Another mix has other packets, so only its start and end can be compared.
+        return "same" if start and abs(mine[-1] - theirs[-1]) <= MIX_END else "other"
+
+    def _track(self, source: int, position: int):
+        row = self._one("SELECT * FROM track WHERE source = ? AND position = ?", source, position)
+        if not row:
+            raise StoreError("there is no such audio stream")
+        return row
 
     def _verdicts(self, item: int) -> dict[tuple[int, int], str]:
         """The newest answer for every pair that has one."""
