@@ -1,12 +1,15 @@
 """Publish one verified sidecar with crash recovery (C14).
 
-The destination is never written in place. Bytes are staged in a temporary file
-in the destination's own folder, the intent is persisted first with the prior
-and intended digests and a recovery marker, the destination's digest is checked
-again, the staged file replaces the destination with one ``os.replace``, and the
-installed bytes are read back and verified. A ``delivery`` row lets a restart
-say plainly which of old, new or unknown bytes the destination holds. Synthetic
-files only; no media is embedded.
+The destination is never written in place. Bytes are staged in a short-named
+temporary file in the destination's own folder, the intent is persisted first
+with the prior and intended digests and the recovery marker, the job's active
+claim and the newest reservation are checked again right before one
+``os.replace``, and the installed bytes are read back and verified. Only a
+missing destination or one whose bytes still equal our last verified delivery
+may be written; anything else — a person's file, a hand edit, a symlink, a
+non-subtitle name — is refused and left alone. A ``delivery`` row lets a
+restart say which of old, new or unknown bytes the destination holds.
+Synthetic files only; no media is embedded.
 
 The calls to ``_write_temp`` and ``_replace`` are module-level so tests can stop
 between steps and simulate a crash, a full destination or another writer.
@@ -18,8 +21,10 @@ import hashlib
 import os
 import time
 
+from . import jobs
 from .store import StoreError, _writing
 
+SUBTITLE_SUFFIXES = (".ass", ".srt")
 COLUMNS = (
     "id, publication, destination, state, prior_digest, intended_digest, "
     "installed_digest, marker, created, updated"
@@ -47,7 +52,8 @@ def digest_file(path):
 
 
 def _write_temp(path, data):
-    with open(path, "wb") as handle:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
@@ -78,6 +84,10 @@ def _remove(path):
         os.unlink(path)
     except FileNotFoundError:
         pass
+
+
+def _folder(destination):
+    return os.path.dirname(os.path.abspath(destination)) or "."
 
 
 def _decode(row):
@@ -118,7 +128,7 @@ def delivery(store, *, destination=None, publication=None):
 
 def _reservation(db, job, destination):
     row = db.execute(
-        "SELECT id, item, recording, destination, generation FROM publication "
+        "SELECT id, item, recording, destination, attempt, generation FROM publication "
         "WHERE job = ? AND destination = ? ORDER BY id DESC LIMIT 1",
         (job, destination),
     ).fetchone()
@@ -127,56 +137,91 @@ def _reservation(db, job, destination):
     return row
 
 
-def publish(store, *, job, destination, data, now=None):
+def _guard(db, job, worker, attempt, destination, publication_id, at):
+    """The job must hold its active claim and be the newest reservation for the destination."""
+    jobs._active_claim(db, job, worker, attempt, at)
+    latest = db.execute(
+        "SELECT id, job, attempt FROM publication WHERE destination = ? ORDER BY id DESC LIMIT 1",
+        (destination,),
+    ).fetchone()
+    if (
+        latest is None
+        or latest["id"] != publication_id
+        or latest["job"] != job
+        or latest["attempt"] != attempt
+    ):
+        raise jobs.StaleClaim(job)
+
+
+def _last_verified_digest(db, destination):
+    row = db.execute(
+        "SELECT installed_digest FROM delivery WHERE destination = ? AND state = 'verified' "
+        "ORDER BY id DESC LIMIT 1",
+        (destination,),
+    ).fetchone()
+    return row["installed_digest"] if row else None
+
+
+def publish(store, *, job, worker, attempt, destination, data, now=None):
     """Publish bytes as the verified sidecar for a reserved generation.
 
-    Staging happens beside the destination; the destination is replaced only
-    after its digest still matches the record; the installed bytes are read back
-    before the delivery is marked verified. A newer generation already holding
-    the destination, a verified delivery with other bytes, or a destination
-    changed after the intent all raise ``Refused`` and leave the files alone.
+    The job's active claim (worker, attempt, lease, lane generation) and the
+    newest reservation for the destination are required at the start and again
+    right before the swap. The destination may be absent or hold our own last
+    verified bytes; anything else is refused untouched.
     """
     at = time.time() if now is None else float(now)
-    destination = os.fspath(destination)
-    if not destination.strip():
+    if not isinstance(destination, (str, os.PathLike)):
         raise StoreError("destination must be a path")
+    destination = os.fspath(destination)
+    if not isinstance(destination, str) or not destination.strip():
+        raise StoreError("destination must be a path")
+    if not destination.lower().endswith(SUBTITLE_SUFFIXES):
+        raise Refused("the destination is not a subtitle file")
     if not isinstance(data, (bytes, bytearray)):
         raise StoreError("sidecar data must be bytes")
     data = bytes(data)
     intended = digest_bytes(data)
     db = store.db
+    folder = _folder(destination)
+
+    if not os.path.isdir(folder):
+        raise StoreError("the destination folder is not available")
+    if os.path.islink(destination):
+        raise Refused("the destination is a symbolic link")
+    if os.path.isdir(destination):
+        raise Refused("the destination is a directory")
 
     with _writing(db):
         reserve = _reservation(db, job, destination)
         publication_id = reserve["id"]
-        generation = reserve["generation"]
-        newer = db.execute(
-            "SELECT 1 FROM delivery d JOIN publication p ON p.id = d.publication "
-            "WHERE p.destination = ? AND p.generation > ? AND d.state IN "
-            "('pending', 'staged', 'swapped', 'verified') LIMIT 1",
-            (destination, generation),
-        ).fetchone()
-        if newer is not None:
-            raise Refused("a newer generation exists for that destination")
+        _guard(db, job, worker, attempt, destination, publication_id, at)
         row = db.execute(
             f"SELECT {COLUMNS} FROM delivery WHERE publication = ?", (publication_id,)
         ).fetchone()
         if row is None:
-            folder = os.path.dirname(os.path.abspath(destination)) or "."
-            marker = os.path.join(
-                folder, f".{os.path.basename(destination)}.{publication_id}.captionarr.tmp"
-            )
+            present = digest_file(destination)
+            if present is not None:
+                last = _last_verified_digest(db, destination)
+                if last is None or last != present:
+                    raise Refused("the destination is not ours to replace")
+            marker = os.path.join(folder, f".captionarr-{publication_id}.tmp")
             delivery_id = db.execute(
                 "INSERT INTO delivery (publication, destination, state, prior_digest, "
                 "intended_digest, marker, created, updated) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)",
-                (publication_id, destination, digest_file(destination), intended, marker, at, at),
+                (publication_id, destination, present, intended, marker, at, at),
             ).lastrowid
         else:
             current = _decode(row)
             if current["state"] == "verified":
-                if current["intended_digest"] == intended:
+                present = digest_file(destination)
+                if present == intended:
                     return current
-                raise Refused("a verified delivery cannot be replaced")
+                if present is None:
+                    raise StoreError("the delivered file is missing")
+                if present == current["installed_digest"]:
+                    raise Refused("a verified delivery cannot be replaced")
+                raise Refused("the destination has changed since it was verified")
             if current["state"] in ("abandoned", "failed", "unresolved"):
                 raise Refused(f"this delivery is {current['state']}")
             if current["intended_digest"] != intended:
@@ -185,24 +230,37 @@ def publish(store, *, job, destination, data, now=None):
 
     current = _get(store, delivery_id)
     marker = current["marker"]
-    folder = os.path.dirname(os.path.abspath(destination)) or "."
+    created_marker = False
     try:
         if current["state"] == "pending":
-            _write_temp(marker, data)
+            existed = os.path.exists(marker)
+            created_marker = not existed
+            try:
+                _write_temp(marker, data)
+            except OSError:
+                _update(store, delivery_id, at, state="failed", marker=None)
+                if not existed:
+                    _remove(marker)
+                    created_marker = False
+                raise
             current = _update(store, delivery_id, at, state="staged")
         if current["state"] == "staged":
+            staged = digest_file(marker) if marker else None
+            if staged != intended:
+                _remove(marker)
+                _update(store, delivery_id, at, state="failed", marker=None)
+                raise StoreError("the staged copy does not match the intended bytes")
             present = digest_file(destination)
-            if present != current["prior_digest"]:
-                if present == intended:
-                    current = _update(store, delivery_id, at, state="swapped", marker=None)
-                else:
-                    _remove(marker)
-                    _update(store, delivery_id, at, state="abandoned", marker=None)
-                    raise Refused("the destination changed since the intent was made")
-            else:
-                _replace(marker, destination)
-                _sync_dir(folder)
-                current = _update(store, delivery_id, at, state="swapped", marker=None)
+            if present != current["prior_digest"] and present != intended:
+                _remove(marker)
+                _update(store, delivery_id, at, state="abandoned", marker=None)
+                raise Refused("the destination changed since the intent was made")
+            with _writing(db):
+                _guard(db, job, worker, attempt, destination, publication_id, at)
+                if present != intended:
+                    _replace(marker, destination)
+                    _sync_dir(folder)
+            current = _update(store, delivery_id, at, state="swapped", marker=None)
         if current["state"] == "swapped":
             installed = digest_file(destination)
             if installed != intended:
@@ -212,18 +270,49 @@ def publish(store, *, job, destination, data, now=None):
             return _update(store, delivery_id, at, state="verified", installed_digest=installed)
         return current
     except OSError:
-        if current["state"] in ("pending", "staged"):
+        if current["state"] in ("pending", "staged") and (
+            created_marker or current["state"] == "staged"
+        ):
             _remove(marker)
             _update(store, delivery_id, at, state="failed", marker=None)
         raise
 
 
+def _authorized_to_install(db, row):
+    """Recovery may install staged bytes only for the newest reservation of an active job."""
+    latest = db.execute(
+        "SELECT id FROM publication WHERE destination = ? ORDER BY id DESC LIMIT 1",
+        (row["destination"],),
+    ).fetchone()
+    if latest is None or latest["id"] != row["publication"]:
+        return False
+    publication = db.execute(
+        "SELECT job FROM publication WHERE id = ?", (row["publication"],)
+    ).fetchone()
+    if publication is None:
+        return False
+    job = db.execute(
+        "SELECT state, fence, item, recording, action FROM job WHERE id = ?",
+        (publication["job"],),
+    ).fetchone()
+    if job is None or job["state"] not in ("queued", "claimed", "paused"):
+        return False
+    lane = db.execute(
+        "SELECT fence FROM job_lane WHERE item = ? AND recording = ? AND action = ?",
+        (job["item"], job["recording"], job["action"]),
+    ).fetchone()
+    return lane is not None and lane["fence"] == job["fence"]
+
+
 def recover(store, *, now=None):
     """Resolve deliveries interrupted between staging, swap and verification.
 
-    The destination decides: verified new bytes are recorded as such; old bytes
-    with a complete staged copy are finished; old bytes alone abandon the
-    pending intent; anything else is left untouched and marked unresolved.
+    A missing or unreadable destination folder leaves the row untouched and is
+    reported as waiting; other unreadable destinations do not stop later rows.
+    New bytes already installed are recorded as verified; staged bytes are
+    installed only while the delivery is the newest reservation of an active
+    job; old bytes alone abandon the pending intent; anything else is left
+    untouched and marked unresolved.
     """
     at = time.time() if now is None else float(now)
     db = store.db
@@ -238,17 +327,31 @@ def recover(store, *, now=None):
         destination = current["destination"]
         marker = current["marker"]
         intended = current["intended_digest"]
-        present = digest_file(destination)
+        try:
+            if not os.path.isdir(_folder(destination)):
+                actions.append({"delivery": delivery_id, "action": "waiting"})
+                continue
+            if os.path.islink(destination):
+                _update(store, delivery_id, at, state="unresolved")
+                actions.append({"delivery": delivery_id, "action": "unresolved"})
+                continue
+            present = digest_file(destination)
+        except OSError:
+            actions.append({"delivery": delivery_id, "action": "waiting"})
+            continue
         if present == intended:
             _remove(marker)
             _update(store, delivery_id, at, state="verified", installed_digest=intended, marker=None)
             actions.append({"delivery": delivery_id, "action": "verified"})
         elif present == current["prior_digest"]:
-            if marker and digest_file(marker) == intended:
-                folder = os.path.dirname(os.path.abspath(destination)) or "."
+            if not _authorized_to_install(db, current):
+                _remove(marker)
+                _update(store, delivery_id, at, state="abandoned", marker=None)
+                actions.append({"delivery": delivery_id, "action": "abandoned"})
+            elif marker and digest_file(marker) == intended:
                 try:
                     _replace(marker, destination)
-                    _sync_dir(folder)
+                    _sync_dir(_folder(destination))
                 except OSError:
                     _remove(marker)
                     _update(store, delivery_id, at, state="failed", marker=None)

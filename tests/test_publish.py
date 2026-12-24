@@ -3,6 +3,7 @@
 import errno
 import os
 import pathlib
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -18,9 +19,10 @@ class Publish(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = pathlib.Path(folder.name) / "library"
+        self.folder = pathlib.Path(folder.name)
+        self.root = self.folder / "library"
         self.root.mkdir()
-        self.store = Store(pathlib.Path(folder.name) / "state")
+        self.store = Store(self.folder / "state")
         self.addCleanup(self.store.close)
         seen = self.store.record(
             pathlib.Path("/synthetic/ep-1.mkv"),
@@ -32,6 +34,7 @@ class Publish(unittest.TestCase):
         self.item = seen.item
         self.recording = self.store.recordings(seen.source)[0]
         self.dest = self.root / "ep-1.eng.ass"
+        self.counter = 0
 
     def job(self, action="render", revision="rev-1"):
         return jobs.enqueue(
@@ -43,34 +46,49 @@ class Publish(unittest.TestCase):
             now=T0,
         )
 
-    def claim(self):
-        claimed = jobs.claim(self.store, worker="w-1", now=T0, lease=60.0)
+    def claim(self, worker="w-1", now=T0, lease=60.0):
+        claimed = jobs.claim(self.store, worker=worker, now=now, lease=lease)
         assert claimed is not None
         return claimed
 
-    def reserve(self, destination, action="render", revision="rev-1"):
+    def reserve(self, destination=None, action="render", revision="rev-1", worker="w-1", now=T0):
+        destination = str(destination or self.dest)
         job = self.job(action=action, revision=revision)
-        claimed = self.claim()
+        claimed = self.claim(worker=worker, now=now)
         self.assertEqual(claimed["id"], job["id"])
         jobs.request_publication(
-            self.store, job_id=job["id"], worker="w-1", attempt=claimed["attempt"],
-            destination=str(destination), now=T0,
+            self.store, job_id=job["id"], worker=worker, attempt=claimed["attempt"],
+            destination=destination, now=now,
         )
-        return job["id"]
+        return job["id"], claimed["attempt"]
 
-    def delivery(self):
-        rows = publish.delivery(self.store, destination=str(self.dest))
+    def put(self, job, attempt, data, destination=None, now=T0, worker="w-1"):
+        return publish.publish(
+            self.store, job=job, worker=worker, attempt=attempt,
+            destination=str(destination or self.dest), data=data, now=now,
+        )
+
+    def seed(self, data, destination=None):
+        """Deliver a sidecar through the normal path so later generations may replace it."""
+        self.counter += 1
+        job, attempt = self.reserve(destination, revision=f"seed-{self.counter}")
+        result = self.put(job, attempt, data, destination=destination)
+        self.assertEqual(result["state"], "verified")
+        return job
+
+    def delivery(self, destination=None):
+        rows = publish.delivery(self.store, destination=str(destination or self.dest))
         assert rows
-        return rows[0]
+        return rows[-1]
 
-    def leftovers(self):
-        return sorted(name for name in os.listdir(self.root) if name.endswith(".tmp"))
+    def leftovers(self, folder=None):
+        folder = folder or self.root
+        return sorted(name for name in os.listdir(folder) if name.endswith(".tmp"))
 
     def test_publish_stages_beside_the_destination_and_verifies_the_bytes(self):
         data = b"[Script Info]\nTitle: synthetic\n"
-        job_id = self.reserve(self.dest)
-        result = publish.publish(self.store, job=job_id, destination=str(self.dest), data=data,
-                                 now=T0)
+        job, attempt = self.reserve()
+        result = self.put(job, attempt, data)
         self.assertEqual(result["state"], "verified")
         self.assertIsNone(result["prior_digest"])
         self.assertEqual(result["installed_digest"], publish.digest_bytes(data))
@@ -78,20 +96,21 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.leftovers(), [])
         self.assertEqual(sorted(os.listdir(self.root)), ["ep-1.eng.ass"])
         stored = self.delivery()
-        self.assertEqual((stored["state"], stored["installed_digest"]),
-                         ("verified", publish.digest_bytes(data)))
+        self.assertEqual(
+            (stored["state"], stored["installed_digest"]),
+            ("verified", publish.digest_bytes(data)),
+        )
 
-    def test_existing_output_is_replaced_not_edited_and_a_hardlink_partner_keeps_old_bytes(self):
+    def test_our_previous_output_is_replaced_not_edited_and_a_hardlink_partner_keeps_old_bytes(self):
         old = b"old sidecar bytes\n"
-        self.dest.write_bytes(old)
+        self.seed(old)
         partner = self.root / "partner.ass"
         os.link(self.dest, partner)
         video = self.root / "ep-1.mkv"
         video.write_bytes(b"original video bytes")
         new = b"new sidecar bytes\n"
-        job_id = self.reserve(self.dest)
-        result = publish.publish(self.store, job=job_id, destination=str(self.dest), data=new,
-                                 now=T0)
+        job, attempt = self.reserve(revision="rev-next")
+        result = self.put(job, attempt, new)
         self.assertEqual(result["state"], "verified")
         self.assertEqual(self.dest.read_bytes(), new)
         self.assertEqual(partner.read_bytes(), old)
@@ -99,14 +118,71 @@ class Publish(unittest.TestCase):
         self.assertNotEqual(os.stat(self.dest).st_ino, os.stat(partner).st_ino)
         self.assertEqual(result["prior_digest"], publish.digest_bytes(old))
 
+    def test_it_does_not_overwrite_a_file_captionarr_did_not_make(self):
+        self.dest.write_bytes(b"made by a person\n")
+        job, attempt = self.reserve()
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"ours\n")
+        self.assertEqual(self.dest.read_bytes(), b"made by a person\n")
+        self.assertEqual(publish.delivery(self.store), [])
+
+    def test_it_does_not_overwrite_our_output_after_a_hand_edit(self):
+        self.seed(b"ours\n")
+        self.dest.write_bytes(b"hand edited\n")
+        job, attempt = self.reserve(revision="rev-next")
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"new\n")
+        self.assertEqual(self.dest.read_bytes(), b"hand edited\n")
+
+    def test_a_non_subtitle_destination_is_refused(self):
+        video = self.root / "ep-1.mkv"
+        video.write_bytes(b"original video bytes")
+        job, attempt = self.reserve(video)
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"subtitle bytes\n", destination=video)
+        self.assertEqual(video.read_bytes(), b"original video bytes")
+        self.assertEqual(publish.delivery(self.store), [])
+
+    def test_a_symlink_destination_is_refused(self):
+        target = self.root / "real.ass"
+        target.write_bytes(b"target\n")
+        link = self.root / "link.ass"
+        os.symlink(target, link)
+        job, attempt = self.reserve(link, revision="rev-link")
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"new\n", destination=link)
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(target.read_bytes(), b"target\n")
+
+    def test_a_cancelled_job_cannot_publish(self):
+        job, attempt = self.reserve()
+        jobs.cancel(self.store, job_id=job, now=T0 + 1)
+        with self.assertRaises(jobs.StaleClaim):
+            self.put(job, attempt, b"new\n", now=T0 + 2)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(publish.delivery(self.store), [])
+
+    def test_a_late_attempt_after_a_takeover_cannot_publish(self):
+        job, first = self.reserve()
+        self.assertEqual(jobs.recover(self.store, now=T0 + 61), [job])
+        second = self.claim(worker="w-2", now=T0 + 61.1)
+        self.assertEqual(second["attempt"], 2)
+        self.assertEqual(jobs.request_publication(
+            self.store, job_id=job, worker="w-2", attempt=second["attempt"],
+            destination=str(self.dest), now=T0 + 61.15), 2)
+        with self.assertRaises(jobs.StaleClaim):
+            self.put(job, first, b"old worker\n", now=T0 + 61.2)
+        result = self.put(job, second["attempt"], b"new worker\n", now=T0 + 61.3, worker="w-2")
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(self.dest.read_bytes(), b"new worker\n")
+
     def test_interrupted_before_the_swap_keeps_old_bytes_and_recovery_finishes(self):
         old = b"old\n"
-        self.dest.write_bytes(old)
-        job_id = self.reserve(self.dest)
+        self.seed(old)
+        job, attempt = self.reserve(revision="rev-next")
         with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
-                publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"new\n", now=T0)
+                self.put(job, attempt, b"new\n")
         self.assertEqual(self.dest.read_bytes(), old)
         self.assertEqual(self.delivery()["state"], "staged")
         self.assertTrue(self.delivery()["marker"])
@@ -119,8 +195,8 @@ class Publish(unittest.TestCase):
 
     def test_interrupted_after_the_swap_is_verified_on_recovery(self):
         old = b"old\n"
-        self.dest.write_bytes(old)
-        job_id = self.reserve(self.dest)
+        self.seed(old)
+        job, attempt = self.reserve(revision="rev-next")
 
         def replace_then_die(source, target):
             os.replace(source, target)
@@ -128,8 +204,7 @@ class Publish(unittest.TestCase):
 
         with mock.patch("captionarr.publish._replace", side_effect=replace_then_die):
             with self.assertRaises(KeyboardInterrupt):
-                publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"new\n", now=T0)
+                self.put(job, attempt, b"new\n")
         self.assertEqual(self.dest.read_bytes(), b"new\n")
         self.assertEqual(self.delivery()["state"], "staged")
         actions = publish.recover(self.store, now=T0 + 1)
@@ -140,17 +215,16 @@ class Publish(unittest.TestCase):
 
     def test_a_full_destination_preserves_existing_output_and_original_bytes(self):
         old = b"old\n"
-        self.dest.write_bytes(old)
+        self.seed(old)
         partner = self.root / "partner.ass"
         os.link(self.dest, partner)
         video = self.root / "ep-1.mkv"
         video.write_bytes(b"original video bytes")
-        job_id = self.reserve(self.dest)
+        job, attempt = self.reserve(revision="rev-next")
         error = OSError(errno.ENOSPC, "No space left on device")
         with mock.patch("captionarr.publish._write_temp", side_effect=error):
             with self.assertRaises(OSError):
-                publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"new\n", now=T0)
+                self.put(job, attempt, b"new\n")
         self.assertEqual(self.dest.read_bytes(), old)
         self.assertEqual(partner.read_bytes(), old)
         self.assertEqual(video.read_bytes(), b"original video bytes")
@@ -161,8 +235,8 @@ class Publish(unittest.TestCase):
 
     def test_destination_changed_after_the_intent_is_abandoned_and_kept(self):
         old = b"old\n"
-        self.dest.write_bytes(old)
-        job_id = self.reserve(self.dest)
+        self.seed(old)
+        job, attempt = self.reserve(revision="rev-next")
         real = publish._write_temp
 
         def stage_then_edit(path, data):
@@ -171,13 +245,12 @@ class Publish(unittest.TestCase):
 
         with mock.patch("captionarr.publish._write_temp", side_effect=stage_then_edit):
             with self.assertRaises(publish.Refused):
-                publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"new\n", now=T0)
+                self.put(job, attempt, b"new\n")
         self.assertEqual(self.dest.read_bytes(), b"edited by someone else\n")
         self.assertEqual(self.delivery()["state"], "abandoned")
         self.assertEqual(self.leftovers(), [])
 
-    def test_a_newer_generation_blocks_an_older_publish(self):
+    def test_old_job_reservation_is_refused_when_a_newer_job_reserved_the_destination(self):
         old_job = self.job(action="decode")
         old_claim = self.claim()
         new_job = self.job(action="render")
@@ -189,43 +262,47 @@ class Publish(unittest.TestCase):
         self.assertEqual(jobs.request_publication(
             self.store, job_id=new_job["id"], worker="w-1", attempt=new_claim["attempt"],
             destination=str(self.dest), now=T0), 2)
-        publish.publish(self.store, job=new_job["id"], destination=str(self.dest),
-                        data=b"newer\n", now=T0)
-        with self.assertRaises(publish.Refused):
-            publish.publish(self.store, job=old_job["id"], destination=str(self.dest),
-                            data=b"older\n", now=T0)
+        self.put(new_job["id"], new_claim["attempt"], b"newer\n")
+        with self.assertRaises(jobs.StaleClaim):
+            self.put(old_job["id"], old_claim["attempt"], b"older\n")
         self.assertEqual(self.dest.read_bytes(), b"newer\n")
         self.assertEqual(len(publish.delivery(self.store)), 1)
 
     def test_a_verified_delivery_is_idempotent_and_cannot_be_replaced_by_other_bytes(self):
-        job_id = self.reserve(self.dest)
-        first = publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"same\n", now=T0)
-        again = publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"same\n", now=T0 + 1)
+        job, attempt = self.reserve()
+        first = self.put(job, attempt, b"same\n")
+        again = self.put(job, attempt, b"same\n", now=T0 + 1)
         self.assertEqual((first["id"], first["state"]), (again["id"], "verified"))
         self.assertEqual(self.dest.read_bytes(), b"same\n")
         with self.assertRaises(publish.Refused):
-            publish.publish(self.store, job=job_id, destination=str(self.dest),
-                            data=b"different\n", now=T0 + 2)
+            self.put(job, attempt, b"different\n", now=T0 + 2)
         self.assertEqual(self.dest.read_bytes(), b"same\n")
+
+    def test_repeat_after_verification_reports_a_missing_or_changed_file(self):
+        job, attempt = self.reserve()
+        self.put(job, attempt, b"same\n")
+        self.dest.unlink()
+        with self.assertRaises(StoreError):
+            self.put(job, attempt, b"same\n", now=T0 + 1)
+        self.dest.write_bytes(b"someone else\n")
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"same\n", now=T0 + 2)
+        self.assertEqual(self.dest.read_bytes(), b"someone else\n")
 
     def test_publish_without_a_reservation_is_refused(self):
         self.job()
         self.claim()
         with self.assertRaises(StoreError):
-            publish.publish(self.store, job=1, destination=str(self.dest), data=b"x\n", now=T0)
+            self.put(1, 1, b"x\n")
         self.assertFalse(self.dest.exists())
         self.assertEqual(publish.delivery(self.store), [])
 
     def test_recovery_leaves_a_mystery_destination_unresolved(self):
-        old = b"old\n"
-        self.dest.write_bytes(old)
-        job_id = self.reserve(self.dest)
+        self.seed(b"old\n")
+        job, attempt = self.reserve(revision="rev-next")
         with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
-                publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"new\n", now=T0)
+                self.put(job, attempt, b"new\n")
         self.dest.write_bytes(b"mystery\n")
         actions = publish.recover(self.store, now=T0 + 1)
         self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "unresolved"}])
@@ -233,18 +310,115 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.dest.read_bytes(), b"mystery\n")
 
     def test_recovery_abandons_a_pending_delivery_with_no_staged_copy(self):
-        old = b"old\n"
-        self.dest.write_bytes(old)
-        job_id = self.reserve(self.dest)
+        self.seed(b"old\n")
+        job, attempt = self.reserve(revision="rev-next")
         with mock.patch("captionarr.publish._write_temp", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
-                publish.publish(self.store, job=job_id, destination=str(self.dest),
-                                data=b"new\n", now=T0)
+                self.put(job, attempt, b"new\n")
         self.assertEqual(self.delivery()["state"], "pending")
         actions = publish.recover(self.store, now=T0 + 1)
         self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "abandoned"}])
-        self.assertEqual(self.dest.read_bytes(), old)
+        self.assertEqual(self.dest.read_bytes(), b"old\n")
         self.assertEqual(self.delivery()["state"], "abandoned")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_recovery_does_not_install_for_a_superseded_delivery(self):
+        job, attempt = self.reserve()
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"old job\n")
+        newer_job = self.job(action="render", revision="rev-next")
+        newer_claim = self.claim()
+        jobs.request_publication(
+            self.store, job_id=newer_job["id"], worker="w-1", attempt=newer_claim["attempt"],
+            destination=str(self.dest), now=T0,
+        )
+        actions = publish.recover(self.store, now=T0 + 1)
+        self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "abandoned"}])
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.delivery()["state"], "abandoned")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_recovery_does_not_install_for_a_cancelled_job(self):
+        job, attempt = self.reserve()
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"new\n")
+        jobs.cancel(self.store, job_id=job, now=T0 + 1)
+        actions = publish.recover(self.store, now=T0 + 2)
+        self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "abandoned"}])
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.delivery()["state"], "abandoned")
+
+    def test_recovery_waits_when_the_destination_folder_is_not_mounted(self):
+        away = self.root / "on-a-share"
+        away.mkdir()
+        dest = away / "ep-1.eng.ass"
+        job, attempt = self.reserve(dest, revision="rev-share")
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"new\n", destination=dest)
+        parked = self.folder / "parked-share"
+        shutil.move(str(away), str(parked))
+        actions = publish.recover(self.store, now=T0 + 1)
+        self.assertEqual(actions, [{"delivery": self.delivery(dest)["id"], "action": "waiting"}])
+        self.assertEqual(self.delivery(dest)["state"], "staged")
+        shutil.move(str(parked), str(away))
+        actions = publish.recover(self.store, now=T0 + 2)
+        self.assertEqual(actions, [{"delivery": self.delivery(dest)["id"], "action": "completed"}])
+        self.assertEqual(dest.read_bytes(), b"new\n")
+
+    def test_recovery_handles_one_unreadable_destination_and_finishes_the_next(self):
+        first_dest = self.root / "first.ass"
+        second_dest = self.root / "second.ass"
+        first_job, first_attempt = self.reserve(first_dest, revision="rev-a")
+        second_job, second_attempt = self.reserve(second_dest, action="export", revision="rev-b")
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            for job, attempt, dest in ((first_job, first_attempt, first_dest),
+                                       (second_job, second_attempt, second_dest)):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.put(job, attempt, b"new\n", destination=dest)
+        first_dest.mkdir()
+        actions = publish.recover(self.store, now=T0 + 1)
+        by_id = {entry["delivery"]: entry["action"] for entry in actions}
+        self.assertEqual(by_id[self.delivery(first_dest)["id"]], "waiting")
+        self.assertEqual(by_id[self.delivery(second_dest)["id"]], "completed")
+        self.assertEqual(second_dest.read_bytes(), b"new\n")
+
+    def test_a_retry_checks_the_staged_copy_before_replacing(self):
+        self.seed(b"old\n")
+        job, attempt = self.reserve(revision="rev-next")
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"new\n")
+        marker = pathlib.Path(self.delivery()["marker"])
+        marker.write_bytes(b"damaged staged copy")
+        with self.assertRaises(StoreError):
+            self.put(job, attempt, b"new\n")
+        self.assertEqual(self.dest.read_bytes(), b"old\n")
+        self.assertEqual(self.delivery()["state"], "failed")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_existing_file_at_the_staging_name_is_not_clobbered(self):
+        job, attempt = self.reserve()
+        publication_id = self.store.db.execute(
+            "SELECT id FROM publication WHERE job = ? AND destination = ?",
+            (job, str(self.dest)),
+        ).fetchone()["id"]
+        marker = self.root / f".captionarr-{publication_id}.tmp"
+        marker.write_bytes(b"foreign file")
+        with self.assertRaises(OSError):
+            self.put(job, attempt, b"new\n")
+        self.assertEqual(marker.read_bytes(), b"foreign file")
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(self.delivery()["state"], "failed")
+
+    def test_a_long_subtitle_name_still_publishes(self):
+        dest = self.root / ("a" * 245 + ".ass")
+        job, attempt = self.reserve(dest, revision="rev-long")
+        result = self.put(job, attempt, b"new\n", destination=dest)
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(dest.read_bytes(), b"new\n")
         self.assertEqual(self.leftovers(), [])
 
 
