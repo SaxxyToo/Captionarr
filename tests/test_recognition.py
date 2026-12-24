@@ -115,6 +115,14 @@ class Elsewhere(Fresh):
         self.assertNotEqual(tagged, self.source)
         self.assertEqual(rec.reusable(self.store, tagged, 1, ASKED), [a])
 
+    def test_a_picture_that_was_encoded_again_keeps_them(self):
+        a = self.heard()
+        again = self.store.record(self.root / "a.mkv", video(picture="smaller")).source
+        self.assertNotEqual(self.store.cut_of(again), self.store.cut_of(self.source))
+        self.assertEqual(rec.reusable(self.store, again, 1, ASKED), [a])
+        shifted = self.store.record(self.root / "a.mkv", video(picture="smallest", offset=1.0)).source
+        self.assertEqual(rec.reusable(self.store, shifted, 1, ASKED), [])
+
     def test_a_gap_or_another_offset_does_not(self):
         self.heard()
         for seen in (video(end=23.0), video(offset=1.0), video(sound="another dub")):
@@ -176,6 +184,11 @@ class Unchangeable(Fresh):
             words[0].start = 0.0
         self.assertEqual((self.dump(), rec.words_of(self.store, a)), (before, words))
 
+    def test_words_can_come_one_by_one(self):
+        run = rec.begin(self.store, self.source, 1, ASKED)
+        kept = rec.finish(self.store, run, (w for w in WORDS), (c for c in CHUNKS))
+        self.assertEqual((rec.words_of(self.store, kept), rec.chunks_of(self.store, kept)), (WORDS, CHUNKS))
+
     def test_a_run_has_one_transcript(self):
         run = rec.begin(self.store, self.source, 1, ASKED)
         rec.finish(self.store, run, WORDS, CHUNKS)
@@ -198,20 +211,23 @@ class Interrupted(Fresh):
         run = rec.begin(self.store, self.source, 1, ASKED)
         before = self.dump()
 
-        def some():
-            yield WORDS[0]
-            raise KeyboardInterrupt
+        db = self.store.db
 
-        class Broken(list):
-            calls = 0
+        class Breaks:
+            """The database, until the second word."""
 
-            def __iter__(self):
-                Broken.calls += 1
-                return some() if Broken.calls == 3 else super().__iter__()
+            def __getattr__(self, name):
+                return getattr(db, name)
 
-        with self.assertRaises(KeyboardInterrupt):
-            rec.finish(self.store, run, Broken(WORDS), CHUNKS)
-        self.assertEqual((Broken.calls, self.dump()), (3, before))
+            def executemany(self, sql, rows):
+                if "INTO word" in sql:
+                    db.execute(sql, rows[0])
+                    raise KeyboardInterrupt
+                return db.executemany(sql, rows)
+
+        with mock.patch.object(self.store, "db", Breaks()), self.assertRaises(KeyboardInterrupt):
+            rec.finish(self.store, run, WORDS, CHUNKS)
+        self.assertEqual(self.dump(), before)
         self.assertTrue(rec.finish(self.store, run, WORDS, CHUNKS))  # and the run can still be finished
 
 
@@ -251,6 +267,7 @@ class Private(Fresh):
                 lambda b=b: rec.begin(self.store, self.source, 1, dataclasses.replace(ASKED, **b))
                 for b in (
                     {"model": ""},
+                    {"engine": "  "},
                     {"prompt": [SECRET]},
                     {"prompt": SECRET + "\ud800"},
                     {"settings": {"beam": float("nan")}},

@@ -240,6 +240,8 @@ def explain(
             if track and published
             else None
         )
+    if match == "same":  # the picture may be encoded again, the sound and its times are not
+        cut[track] = cut[published.track]
 
     def revision(of: Track, stages: Stages, performance: str) -> Revision:
         return Revision(cut[of], performance, *dataclasses.astuple(stages))

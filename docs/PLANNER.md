@@ -55,9 +55,9 @@ A plan may also carry `notes`, which do not change the action: `recognition_upda
 
 | The stream compared with the published one | Treated as |
 | --- | --- |
-| The same recording at the same times | The same source |
+| The same recording at the same times, also when the picture was encoded again | The same source |
 | Another mix that a verdict calls the same dub, with its start within 0.1 seconds and its end within 1 second | The same source |
-| Another cut, another dub, or the same dub with other times | `source_changed` |
+| Another dub, the same dub with other times, or another mix under another picture | `source_changed` |
 | No verdict yet | Verify, with the reason `performance_unknown`. A `fresh` request goes on, because it needs new speech either way |
 
 `performance_unknown` replaces `source_unknown` only, so every stronger reason still comes first. A verdict always ends it.

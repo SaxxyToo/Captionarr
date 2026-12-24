@@ -84,6 +84,20 @@ class Planning(unittest.TestCase):
         for name in ("second-dub", "changed-cut"):
             self.assertEqual(self.decide(name), ("decode", "source_changed", "incompatible"))
 
+    def test_a_picture_that_was_encoded_again_keeps_the_subtitle(self):
+        whole = test_identities.SEEN["stereo"]
+        picture = dataclasses.replace(whole.picture, fingerprint="encoded again")
+        seen = self.store.record(self.root / "episode.mkv", dataclasses.replace(whole, picture=picture))
+        track = Track(seen.source, 1)
+        self.assertNotEqual(self.store.cut_of(track.source), self.store.cut_of(self.track["stereo"].source))
+        self.assertEqual(self.decide(track), ("skip", "current", "current"))
+        self.assertEqual(self.decide(track, installed=None), ("restore", "missing", "nothing"))
+        # Another mix under another picture has nothing to compare it by, even with a verdict.
+        self.store.answer(self.heard("stereo"), self.heard("surround"), "same", "owner")
+        other = dataclasses.replace(test_identities.SEEN["surround"], picture=picture)
+        seen = self.store.record(self.root / "episode.mkv", other)
+        self.assertEqual(self.decide(Track(seen.source, 1)), ("decode", "source_changed", "incompatible"))
+
     def test_another_mix_asks_first_and_then_reuses_everything(self):
         self.assertEqual(self.decide("surround"), ("verify", "performance_unknown", "unknown"))
         self.store.answer(self.heard("stereo"), self.heard("surround"), "same", "owner")
