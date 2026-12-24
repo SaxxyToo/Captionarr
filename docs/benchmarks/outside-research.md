@@ -51,6 +51,6 @@ The word-level aligner of the [second timing paper](https://arxiv.org/html/2610.
 
 ## Not checked
 
-- **Sources.** Papers and web pages were read through a tool that summarizes them. Check a number at its source before it decides anything.
+- **Sources.** Papers and web pages were read through a tool that summarizes them. [Primary-source review](primary-source-review.md) reads the load-bearing numbers again at their source, and lists three corrections about our own code.
 - **Fandom's terms** for reusing wiki text could not be opened. Settle them before C65 ships any descriptions.
 - **Sound.** No model was run and no episode was heard.
