@@ -11,7 +11,10 @@ from .store import StoreError
 def revision(store, video, position, stages: planner.Stages) -> str:
     """Job desired_revision for an observed video and selected audio stream."""
     row = store.db.execute(
-        "SELECT id FROM sighting WHERE path = ? AND until IS NULL",
+        # The first observation names a stable (path, source) pair across outages.
+        "SELECT first.id FROM sighting live JOIN sighting first "
+        "ON first.path = live.path AND first.source = live.source "
+        "WHERE live.path = ? AND live.until IS NULL ORDER BY first.id LIMIT 1",
         (os.fsencode(os.path.abspath(video)),),
     ).fetchone()
     if not row or type(position) is not int or position < 0 or not isinstance(stages, planner.Stages):
@@ -34,9 +37,11 @@ def current(db, key, item, recording):
             or not all(isinstance(v, str) and v for v in stages)):
         return False
     return db.execute(
-        "SELECT 1 FROM sighting s JOIN track t ON t.source = s.source "
+        "SELECT 1 FROM sighting first JOIN sighting s "
+        "ON first.path = s.path AND first.source = s.source "
+        "JOIN track t ON t.source = s.source "
         "JOIN source v ON v.id = s.source JOIN cut c ON c.id = v.cut "
-        "WHERE s.id = ? AND s.until IS NULL AND t.position = ? AND c.item = ? AND t.recording = ?",
+        "WHERE first.id = ? AND s.until IS NULL AND t.position = ? AND c.item = ? AND t.recording = ?",
         (sighting, position, item, recording),
     ).fetchone() is not None
 
@@ -47,17 +52,27 @@ def _hold(reason):
 
 def _check(store, destination, key):
     db = store.db
-    if db.execute(
-        "SELECT 1 FROM delivery WHERE destination = ? AND state IN "
-        "('pending','staged','swapped','unresolved')", (destination,)
-    ).fetchone():
-        return _hold("pending_or_unresolved"), None
     row = db.execute(
         "SELECT d.id, d.installed_digest, d.intended_digest, p.item, p.recording, "
         "j.desired_revision, j.action FROM delivery d JOIN publication p ON p.id = d.publication "
         "JOIN job j ON j.id = p.job WHERE d.destination = ? AND d.state = 'verified' "
         "ORDER BY d.id DESC LIMIT 1", (destination,)
     ).fetchone()
+    # A later verification settles earlier conflicts without deleting their evidence.
+    conflicts = db.execute(
+        "SELECT d.state, d.prior_digest, d.intended_digest, j.desired_revision, j.action "
+        "FROM delivery d JOIN publication p ON p.id = d.publication JOIN job j ON j.id = p.job "
+        "WHERE d.destination = ? AND d.id > ? AND d.state IN "
+        "('pending','staged','swapped','unresolved')",
+        (destination, row["id"] if row else 0),
+    ).fetchall()
+    if any(
+        entry["state"] != "unresolved" or not row or entry["prior_digest"] is not None
+        or entry["intended_digest"] != row["installed_digest"]
+        or entry["desired_revision"] != key or entry["action"] != row["action"]
+        for entry in conflicts
+    ):
+        return _hold("pending_or_unresolved"), None
     if not row or row["installed_digest"] != row["intended_digest"]:
         return _hold("origin_unknown"), None
     if key != row["desired_revision"] or not current(db, key, row["item"], row["recording"]):
@@ -75,6 +90,8 @@ def _check(store, destination, key):
             if not os.path.isdir(os.path.dirname(destination)):
                 return _hold("unverifiable"), None
         else:
+            if conflicts:
+                return _hold("pending_or_unresolved"), None
             if not stat.S_ISREG(mode):
                 return _hold("not_regular"), None
             if publish.digest_file(destination) != row["installed_digest"]:

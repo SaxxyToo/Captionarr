@@ -152,3 +152,54 @@ class Exports(unittest.TestCase):
             self.assertEqual(publish.recover(reopened, now=fixtures.T0)[0]["action"], "completed")
             self.assertEqual(exports.inspect(reopened, self.path, self.key).work, "skip")
         self.assertEqual(self.t.dest.read_bytes(), b"original")
+
+    def interrupt_staging(self):
+        self.t.dest.unlink()
+        job, attempt = self.t.reserve(revision=self.key)
+
+        def partial(path, data):
+            fixtures.pathlib.Path(path).write_bytes(data[:1])
+            raise KeyboardInterrupt
+
+        with mock.patch.object(publish, "_write_temp", partial), self.assertRaises(KeyboardInterrupt):
+            exports.restore(self.store, job=job, worker="w-1", attempt=attempt,
+                            destination=self.path, now=fixtures.T0)
+        self.assertEqual(publish.recover(self.store, now=fixtures.T0)[0]["action"], "unresolved")
+        jobs.fail(self.store, job_id=job, worker="w-1", attempt=attempt, now=fixtures.T0)
+        return fixtures.pathlib.Path(self.t.delivery()["marker"])
+
+    def test_retry_missing_after_partial_staging_preserves_evidence(self):
+        marker = self.interrupt_staging()
+        self.assertEqual(self.inspect().work, "restore")
+        self.restore()
+        self.assertEqual(self.inspect().work, "skip")
+        self.assertEqual(marker.read_bytes(), b"o")
+
+    def test_new_verification_supersedes_old_conflict(self):
+        self.interrupt_staging()
+        self.publish()
+        self.assertEqual(self.inspect().work, "skip")
+        self.t.dest.unlink()
+        self.assertEqual(self.inspect().work, "restore")
+
+    def test_partial_staging_does_not_authorize_replacing_an_edit(self):
+        self.interrupt_staging()
+        self.t.dest.write_bytes(b"outside")
+        with self.assertRaises(publish.Refused):
+            self.restore()
+        self.assertEqual(self.t.dest.read_bytes(), b"outside")
+
+    def test_returning_share_reuses_only_the_same_source_at_that_path(self):
+        video = fixtures.Observation(
+            fixtures.Stream("picture-1", 0.0, 10.0, (10000,)),
+            (fixtures.Audio("audio-1", 0.0, 10.0, (10000,), position=0, language="eng", channels=2),),
+        )
+        self.store.record("/synthetic/other.mkv", video)
+        self.store.gone(VIDEO)
+        self.assertEqual(self.inspect().work, "hold")
+        self.store.record(VIDEO, video)
+        self.assertEqual(exports.revision(self.store, VIDEO, 0, STAGES), self.key)
+        self.assertEqual(self.inspect().work, "skip")
+        self.t.dest.unlink()
+        self.restore()
+        self.assertEqual(self.t.dest.read_bytes(), b"original")

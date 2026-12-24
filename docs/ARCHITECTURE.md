@@ -104,20 +104,27 @@ Keep original words, personal edits, important revisions, current and rollback e
 ## Missing sidecars (C15)
 
 After recording the current video, use `exports.revision(store, video, position, stages)` as the render job's
-`desired_revision`. The key includes the active sighting ID, audio stream position and all four planner stages.
-It contains no path or subtitle bytes. A move or any changed stage requires reevaluation, even if the planner
-could reuse some work. A reset must change the transcript ID and supersede the render lane. Clearing disposable
+`desired_revision`. The key includes the earliest sighting ID for the current path and source, audio stream position and all four planner stages.
+It contains no path or subtitle bytes. The same source returning to the same path after an outage keeps its
+key. A copy elsewhere cannot authorize a write for an absent or replaced source at this path.
+On `revision_changed`, refresh the observation and ask `planner.explain` which work can be reused.
+A re-encode can keep its words and timing when `Store.fits` agrees. A hold alone never requests a new decode.
+A reset must change the transcript ID and supersede the render lane. Clearing disposable
 caches leaves the key unchanged.
 
 For an ensure request call `exports.inspect(store, destination, key)` before enqueuing work. This read-only
 check returns a planner decision, never a transcript or a score pair. Skip an intact current file. Hold on
 outside edits, unknown ownership, uncertain publication, incompatible evidence or missing private bytes.
-Resolve interrupted publications through `publish.recover` first. Never use inspection to adopt an outside file.
+Resolve interrupted publications through `publish.recover` first.
+A newer verified delivery settles older conflicts. After an interrupted restore leaves an unresolved marker,
+retry with a new reservation only when the destination is still absent and the interrupted intent had no
+prior file and matches the verified digest, revision and action. Keep the marker and history for inspection.
+Never use inspection to adopt an outside file.
 
 Only for a restore decision, claim a new job in the same lane with that key and reserve the absolute destination
 through `jobs.request_publication`. Call `exports.restore` with that job, worker, attempt and destination.
 It checks again, requires the exact last verified digest and delegates all file writes to the publisher.
-Finish the job separately. A changed sighting invalidates installation even on restart. The caller is responsible
+Finish the job separately. A missing or replaced source blocks installation even on restart. The caller is responsible
 for refreshing observations and selecting the intended stream before inspection.
 
 Schema 5 saves private subtitle bytes in `export_copy`, keyed by digest, with each versioned publication intent.
