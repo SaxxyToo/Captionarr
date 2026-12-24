@@ -15,7 +15,7 @@ from unittest import mock
 from captionarr import store as st
 from captionarr.languages import language
 from captionarr.migrations import MIGRATIONS
-from captionarr.observe import Unusable, observe
+from captionarr.observe import Unusable, _probe, observe
 from captionarr.store import Conflict, Store, StoreError
 from tests.fixtures.episodes import generate
 
@@ -98,6 +98,45 @@ class Observing(unittest.TestCase):
                 args = ["-c:v", "mpeg4", "-c:a", "aac", "-output_ts_offset", "30", late]
                 subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *made, *args], check=True)
                 self.assertGreater(observe(late).picture.start, 29)
+
+    def test_a_subtitle_that_outlasts_the_picture_does_not_make_a_file_incomplete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            late = folder / "late.srt"
+            late.write_text("1\n00:00:01,000 --> 00:00:02,000\nOne\n\n2\n00:00:15,000 --> 00:01:20,000\nTwo\n", "utf-8")
+            made = ["-f", "lavfi", "-i", "testsrc=d=20:s=64x36", "-f", "lavfi", "-i", "sine=d=20"]
+            run = ["ffmpeg", "-v", "error", "-nostdin"]
+            codecs = ["-c:v", "mpeg4", "-c:a", "aac"]
+            plain, whole = folder / "plain.mkv", folder / "whole.mkv"
+            subprocess.run([*run, *made, *codecs, plain], check=True)
+            maps = ["-i", plain, "-i", late, "-map", "0", "-map", "1", "-c", "copy"]
+            subprocess.run([*run, *maps, whole], check=True)
+            self.assertGreater(float(_probe(whole)["format"]["duration"]), 70, "it must say so, or this proves nothing")
+            prints = lambda seen: [x.fingerprint for x in (seen.picture, *seen.audio)]
+            self.assertEqual(prints(observe(whole)), prints(observe(plain)))
+
+            cut = folder / "cut.mkv"
+            cut.write_bytes(whole.read_bytes()[: whole.stat().st_size * 6 // 10])
+            stops = folder / "stops.mkv"  # the picture ends after 8 of the 20 seconds of sound
+            maps = ["-t", "8", "-i", plain, "-i", plain, "-map", "0:v", "-map", "1:a", "-c", "copy"]
+            subprocess.run([*run, *maps, stops], check=True)
+            for video in (cut, stops):
+                with self.subTest(video.name), self.assertRaises(Unusable) as caught:
+                    observe(video)
+                self.assertEqual(caught.exception.reason, "incomplete_video")
+
+            def renamed(name):
+                found = _probe(whole)
+                for s in found["streams"]:
+                    length = s["tags"].pop("DURATION")
+                    if name:
+                        s["tags"][name] = length
+                return mock.patch("captionarr.observe._probe", return_value=found)
+
+            with renamed("DURATION-eng"):  # as MKVToolNix can write it
+                self.assertEqual(prints(observe(whole)), prints(observe(plain)))
+            with renamed(None), self.assertRaises(Unusable):  # then only the length of the file is left
+                observe(whole)
 
     def test_a_length_that_is_no_number_is_refused(self):
         found = {"streams": [{"codec_type": "video"}], "format": {"format_name": "x", "duration": "N/A"}}
