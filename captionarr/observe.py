@@ -17,7 +17,7 @@ from fractions import Fraction
 
 from .languages import language
 
-# The picture may end a little before the length the file claims, which counts the longest stream.
+# The picture may end a little before the end the file claims, which is that of its longest picture or sound.
 SHORT_SECONDS, SHORT_SHARE = 5.0, 0.02
 MARK_EVERY = 100  # packets, a few seconds of sound or picture
 NO_TIME = -(2**62)  # FFmpeg writes a number far below this for "no time"
@@ -59,7 +59,7 @@ class Observation:
 
 
 def _probe(video) -> dict:
-    show = "format=format_name,duration,start_time:stream=codec_type,channels:stream_tags=language,title"
+    show = "format=format_name,duration,start_time:stream=codec_type,channels,start_time,duration:stream_tags"
     show += ":stream_disposition=attached_pic,default,comment,visual_impaired,descriptions"
     args = ["ffprobe", "-v", "error", "-show_entries", show, "-of", "json", video]
     done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
@@ -121,6 +121,37 @@ def _number(value) -> float:
         return 0.0
 
 
+def _length(stream: dict, matroska: bool) -> float:
+    """The seconds a stream says it has, or 0. Matroska keeps them in a tag, as a clock time."""
+    if not matroska:
+        return _number(stream.get("duration"))
+    tags = stream.get("tags", {})  # MKVToolNix can add a language to the name of the tag
+    value = tags.get("DURATION") or next((v for k, v in tags.items() if k.startswith("DURATION-")), "")
+    hours, minutes, seconds = ["0", "0", *value.split(":")][-3:]
+    return _number(hours) * 3600 + _number(minutes) * 60 + _number(seconds)
+
+
+def _claimed_end(found: dict) -> float:
+    """When the picture and the sound should end, or 0 when the file does not say how long it is.
+
+    The length of the whole file also counts subtitles, and one of those may go on long after the picture. So what the
+    picture and the sound say about themselves counts, if all of them do. It never makes the end later."""
+    whole, matroska = _number(found["format"].get("duration")), "matroska" in found["format"].get("format_name", "")
+    if whole <= 0:
+        return 0.0
+    if not matroska:  # Matroska counts its length from zero, other files from their own start
+        whole += _number(found["format"].get("start_time"))
+    ends = []
+    for s in found["streams"]:
+        if s["codec_type"] not in ("video", "audio") or s.get("disposition", {}).get("attached_pic"):
+            continue
+        length = _length(s, matroska)
+        if length <= 0:
+            return whole
+        ends.append(length if matroska else _number(s.get("start_time")) + length)
+    return min(whole, max(ends))
+
+
 def state(video) -> tuple:
     """Changes with the file. It tells whether this is still the file that was observed, and identifies nothing."""
     s = os.stat(video)
@@ -140,12 +171,10 @@ def observe(video) -> Observation:
     if all(s.get("disposition", {}).get("attached_pic") for s in pictures):  # a cover is not a picture
         raise Unusable("no_picture", "the file has no picture")
     picture, *audio = _packets(video, len(sound))
-    first, claimed = (_number(found["format"].get(k)) for k in ("start_time", "duration"))
-    if "matroska" in found["format"].get("format_name", ""):
-        first = 0.0  # Matroska counts its length from zero, other files from their own start
+    claimed = _claimed_end(found)
     if claimed <= 0:
         raise Unusable("incomplete_video", "the file does not say how long it is, so half a copy would not be noticed")
-    if first + claimed - picture.end > max(SHORT_SECONDS, SHORT_SHARE * claimed):
+    if claimed - picture.end > max(SHORT_SECONDS, SHORT_SHARE * _number(found["format"].get("duration"))):
         raise Unusable("incomplete_video", "the picture ends long before the length the file claims")
     try:
         after = state(video)

@@ -22,6 +22,7 @@ Captionarr is a planned self-hosted subtitle manager for anime and English-origi
 | Understand the scope and first decisions | [Plan](docs/PLAN.md) · [Decision index](docs/decisions/README.md) |
 | Work on the pipeline | [Architecture](docs/ARCHITECTURE.md) · [Quality](docs/QUALITY.md) |
 | Take an issue or review a change | [Development](docs/DEVELOPMENT.md) · [Agent instructions](AGENTS.md) |
+| Install a development copy | [Install from source](docs/install.md) |
 
 ## Origins
 

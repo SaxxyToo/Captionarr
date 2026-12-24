@@ -482,6 +482,61 @@ class HiddenReference(unittest.TestCase):
                 video.write_bytes(data[: len(data) * 6 // 10])
                 self.refused("shorter than it claims", video)
 
+    def outlasting(self, ending, *more):
+        """The stereo episode with one more subtitle, which goes on for a minute after the picture."""
+        late = self.root / "late.srt"
+        late.write_text("1\n00:00:01,000 --> 00:00:02,000\nOne\n\n2\n00:01:00,000 --> 00:01:20,000\nTwo\n", "utf-8")
+        video = self.root / f"outlasting.{ending}"
+        codecs = ("-c:s", "ass") if ending == "mkv" else ("-c:v", "mpeg4", "-c:s", "mov_text")
+        maps = ("-i", late, "-map", "0:v", "-map", "0:a", "-map", "0:s", "-map", "1:0")
+        remux(self.built["stereo"]["video"], video, *maps, after=(*codecs, "-movflags", "+faststart", *more))
+        return video
+
+    def test_a_subtitle_that_outlasts_the_picture_does_not_make_an_episode_half(self):
+        for ending in ("mkv", "mp4"):
+            with self.subTest(ending):
+                video = self.outlasting(ending)
+                if ending == "mkv":  # MP4 leaves subtitles out of the length of the file
+                    picture = tool.picture_seconds(video, PICTURE)
+                    self.assertGreater(float(tool.probe(video)["format"]["duration"]), picture + 30)
+                self.package(video)
+                shutil.rmtree(self.given)
+                shutil.rmtree(self.hidden)
+
+    def test_half_an_episode_is_refused_also_with_a_subtitle_that_outlasts_it(self):
+        for ending in ("mkv", "mp4"):
+            with self.subTest(ending):
+                video = self.outlasting(ending)
+                data = video.read_bytes()
+                video.write_bytes(data[: len(data) * 6 // 10])
+                self.refused("shorter than it claims", video)
+
+    def test_a_picture_that_stops_before_the_sound_is_refused(self):
+        source, video = self.built["stereo"]["video"], self.root / "stops.mkv"
+        half = str(tool.picture_seconds(source, PICTURE) / 2)
+        inputs = ("-t", half, "-i", source, "-map", "1:v", "-map", "0:a", "-map", "0:s")
+        remux(source, video, *inputs)
+        self.refused("shorter than it claims", video)
+
+    def test_without_the_lengths_of_its_streams_the_length_of_the_file_counts(self):
+        video, real = self.outlasting("mkv"), tool.probe
+
+        def renamed(name):
+            def changed(path):
+                info = real(path)
+                for s in info["streams"]:
+                    length = s.get("tags", {}).pop("DURATION", None)
+                    if name and length:
+                        s["tags"][name] = length
+                return info
+
+            return mock.patch.object(tool, "probe", changed)
+
+        with renamed(None):
+            self.refused("shorter than it claims", video)
+        with renamed("DURATION-eng"):  # as MKVToolNix can write it. The copy is made by FFmpeg, and is checked too
+            self.package(video)
+
     def test_damaged_subtitles_are_refused_without_their_text(self):
         argv = ["x", str(self.built["stereo"]["video"]), "--audio", "2", "--reference", "4"]
         argv += ["--input", str(self.given), "--withheld", str(self.hidden)]
