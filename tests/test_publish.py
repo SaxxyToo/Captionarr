@@ -401,17 +401,53 @@ class Publish(unittest.TestCase):
 
     def test_an_existing_file_at_the_staging_name_is_not_clobbered(self):
         job, attempt = self.reserve()
-        publication_id = self.store.db.execute(
-            "SELECT id FROM publication WHERE job = ? AND destination = ?",
-            (job, str(self.dest)),
-        ).fetchone()["id"]
-        marker = self.root / f".captionarr-{publication_id}.tmp"
+        marker = self.root / ".captionarr-abc123.tmp"
         marker.write_bytes(b"foreign file")
-        with self.assertRaises(OSError):
-            self.put(job, attempt, b"new\n")
+        with mock.patch("captionarr.publish.secrets.token_hex", return_value="abc123"):
+            with self.assertRaises(OSError):
+                self.put(job, attempt, b"new\n")
         self.assertEqual(marker.read_bytes(), b"foreign file")
         self.assertFalse(self.dest.exists())
         self.assertEqual(self.delivery()["state"], "failed")
+
+    def test_a_symlink_at_the_staging_name_is_not_followed(self):
+        job, attempt = self.reserve()
+        victim = self.root / "victim.txt"
+        victim.write_bytes(b"untouched")
+        marker = self.root / ".captionarr-abc123.tmp"
+        os.symlink(victim, marker)
+        with mock.patch("captionarr.publish.secrets.token_hex", return_value="abc123"):
+            with self.assertRaises(OSError):
+                self.put(job, attempt, b"new\n")
+        self.assertEqual(victim.read_bytes(), b"untouched")
+        self.assertTrue(os.path.islink(marker))
+        self.assertFalse(self.dest.exists())
+
+    def test_a_broken_symlink_destination_is_refused(self):
+        link = self.root / "broken.ass"
+        os.symlink(self.root / "missing-target.ass", link)
+        job, attempt = self.reserve(link, revision="rev-broken")
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"new\n", destination=link)
+        self.assertTrue(os.path.islink(link))
+        self.assertFalse((self.root / "missing-target.ass").exists())
+
+    def test_mode_bits_of_an_owned_replaced_file_are_kept(self):
+        self.seed(b"old\n")
+        os.chmod(self.dest, 0o640)
+        job, attempt = self.reserve(revision="rev-mode")
+        result = self.put(job, attempt, b"new\n")
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(os.stat(self.dest).st_mode & 0o777, 0o640)
+
+    def test_non_finite_time_and_surrogate_destination_are_refused(self):
+        job, attempt = self.reserve()
+        with self.assertRaises(ValueError):
+            self.put(job, attempt, b"new\n", now=float("nan"))
+        with self.assertRaises(ValueError):
+            publish.recover(self.store, now=float("inf"))
+        with self.assertRaises(StoreError):
+            self.put(job, attempt, b"new\n", destination="\udce9.ass")
 
     def test_a_long_subtitle_name_still_publishes(self):
         dest = self.root / ("a" * 245 + ".ass")

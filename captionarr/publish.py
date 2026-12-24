@@ -18,7 +18,9 @@ between steps and simulate a crash, a full destination or another writer.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
+import secrets
 import time
 
 from . import jobs
@@ -52,7 +54,9 @@ def digest_file(path):
 
 
 def _write_temp(path, data):
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
+    )
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(data)
         handle.flush()
@@ -110,6 +114,18 @@ def _update(store, delivery_id, at, **fields):
             (*fields.values(), delivery_id),
         )
     return _get(store, delivery_id)
+
+
+def _advance(store, delivery_id, at, from_state, **fields):
+    """Change a delivery only from the state the caller last saw."""
+    fields["updated"] = at
+    assignments = ", ".join(f"{name} = ?" for name in fields)
+    with _writing(store.db):
+        changed = store.db.execute(
+            f"UPDATE delivery SET {assignments} WHERE id = ? AND state = ?",
+            (*fields.values(), delivery_id, from_state),
+        ).rowcount
+    return _get(store, delivery_id) if changed else None
 
 
 def delivery(store, *, destination=None, publication=None):
@@ -171,11 +187,17 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
     verified bytes; anything else is refused untouched.
     """
     at = time.time() if now is None else float(now)
+    if not math.isfinite(at):
+        raise ValueError("now must be a finite time")
     if not isinstance(destination, (str, os.PathLike)):
         raise StoreError("destination must be a path")
     destination = os.fspath(destination)
     if not isinstance(destination, str) or not destination.strip():
         raise StoreError("destination must be a path")
+    try:
+        destination.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise StoreError("destination must be valid text") from error
     if not destination.lower().endswith(SUBTITLE_SUFFIXES):
         raise Refused("the destination is not a subtitle file")
     if not isinstance(data, (bytes, bytearray)):
@@ -205,7 +227,7 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
                 last = _last_verified_digest(db, destination)
                 if last is None or last != present:
                     raise Refused("the destination is not ours to replace")
-            marker = os.path.join(folder, f".captionarr-{publication_id}.tmp")
+            marker = os.path.join(folder, f".captionarr-{secrets.token_hex(6)}.tmp")
             delivery_id = db.execute(
                 "INSERT INTO delivery (publication, destination, state, prior_digest, "
                 "intended_digest, marker, created, updated) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)",
@@ -233,48 +255,67 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
     created_marker = False
     try:
         if current["state"] == "pending":
-            existed = os.path.exists(marker)
+            existed = os.path.exists(marker) or os.path.islink(marker)
             created_marker = not existed
             try:
                 _write_temp(marker, data)
             except OSError:
-                _update(store, delivery_id, at, state="failed", marker=None)
+                _advance(store, delivery_id, at, "pending", state="failed", marker=None)
                 if not existed:
                     _remove(marker)
                     created_marker = False
                 raise
-            current = _update(store, delivery_id, at, state="staged")
+            moved = _advance(store, delivery_id, at, "pending", state="staged")
+            if moved is None:
+                _remove(marker)
+                raise Refused("the delivery changed underneath")
+            current = moved
         if current["state"] == "staged":
             staged = digest_file(marker) if marker else None
             if staged != intended:
+                _advance(store, delivery_id, at, "staged", state="failed", marker=None)
                 _remove(marker)
-                _update(store, delivery_id, at, state="failed", marker=None)
                 raise StoreError("the staged copy does not match the intended bytes")
             present = digest_file(destination)
             if present != current["prior_digest"] and present != intended:
+                _advance(store, delivery_id, at, "staged", state="abandoned", marker=None)
                 _remove(marker)
-                _update(store, delivery_id, at, state="abandoned", marker=None)
                 raise Refused("the destination changed since the intent was made")
+            if present == current["prior_digest"] and present is not None:
+                try:
+                    os.chmod(marker, os.stat(destination).st_mode & 0o7777)
+                except OSError:
+                    pass
             with _writing(db):
                 _guard(db, job, worker, attempt, destination, publication_id, at)
                 if present != intended:
                     _replace(marker, destination)
                     _sync_dir(folder)
-            current = _update(store, delivery_id, at, state="swapped", marker=None)
+            moved = _advance(store, delivery_id, at, "staged", state="swapped", marker=None)
+            if moved is None:
+                raise Refused("the delivery changed underneath")
+            current = moved
         if current["state"] == "swapped":
             installed = digest_file(destination)
             if installed != intended:
-                _update(store, delivery_id, at, state="unresolved")
+                _advance(store, delivery_id, at, "swapped", state="unresolved")
                 raise StoreError("installed bytes do not match the intended digest")
             _sync_dir(folder)
-            return _update(store, delivery_id, at, state="verified", installed_digest=installed)
+            moved = _advance(store, delivery_id, at, "swapped", state="verified",
+                             installed_digest=installed)
+            if moved is None:
+                again = _get(store, delivery_id)
+                if again["state"] == "verified" and again["installed_digest"] == installed:
+                    return again
+                raise Refused("the delivery changed underneath")
+            return moved
         return current
     except OSError:
         if current["state"] in ("pending", "staged") and (
             created_marker or current["state"] == "staged"
         ):
             _remove(marker)
-            _update(store, delivery_id, at, state="failed", marker=None)
+            _advance(store, delivery_id, at, current["state"], state="failed", marker=None)
         raise
 
 
@@ -315,6 +356,8 @@ def recover(store, *, now=None):
     untouched and marked unresolved.
     """
     at = time.time() if now is None else float(now)
+    if not math.isfinite(at):
+        raise ValueError("now must be a finite time")
     db = store.db
     rows = db.execute(
         f"SELECT {COLUMNS} FROM delivery WHERE state IN ('pending', 'staged', 'swapped') "
