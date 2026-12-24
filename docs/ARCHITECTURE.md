@@ -66,7 +66,7 @@ Later records refer to a **recording**, never to a performance number, and ask f
 | `word` | The text as heard, when it was spoken, confidence and chunk. Its number in the transcript is its ID |
 
 - **Recognition identity:** a digest of the sound and every input. One unknown input means no identity, and such a run matches nothing. An empty prompt is known, a missing one is not.
-- **Reuse** needs the same identity, the same recording and the same packet times. A new file name or language tag keeps the words. A gap or another offset does not.
+- **Reuse** needs the same identity, the same recording and the same packet times. `Store.fits()` decides this for the words and for the [planner](PLANNER.md#on-the-store) alike. A new file name, a new language tag or a picture that was encoded again keeps the words. A gap or another offset does not.
 - **Times** are stored as the recogniser gave them, from the start of the audio stream, and read from the start of the picture. Whoever decodes the audio must keep its gaps, or every time after a gap is wrong.
 - **Private:** the prompt and the words stay in the database. Errors and printed objects never hold them.
 
