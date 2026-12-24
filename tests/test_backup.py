@@ -6,8 +6,9 @@ import pathlib
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
-from captionarr import backup, jobs
+from captionarr import backup, exports, jobs, planner, publish
 from captionarr import store as st
 from captionarr.migrations import MIGRATIONS
 from captionarr.observe import Audio, Observation, Stream
@@ -42,6 +43,39 @@ class Backup(unittest.TestCase):
             if path.is_file():
                 result[path.relative_to(self.store.folder).as_posix()] = backup.digest_file(path)
         return result
+
+    def add_verified_export(self, data=b"export bytes\n"):
+        stages = planner.Stages("asr", "words", "edits", "layout")
+        key = exports.revision(self.store, "/synthetic/ep-1.mkv", 0, stages)
+        folder = self.root / "exports"
+        folder.mkdir(exist_ok=True)
+        destination = str(folder / "ep-1.eng.ass")
+        job = jobs.enqueue(self.store, item=self.item, recording=self.recording, action="render",
+                           desired_revision=key, now=10.0)
+        claimed = jobs.claim(self.store, worker="w-1", now=10.0, lease=60.0)
+        jobs.request_publication(self.store, job_id=job["id"], worker="w-1",
+                                 attempt=claimed["attempt"], destination=destination, now=10.0)
+        result = publish.publish(self.store, job=job["id"], worker="w-1",
+                                 attempt=claimed["attempt"], destination=destination, data=data,
+                                 now=10.0)
+        self.assertEqual(result["state"], "verified")
+        return destination
+
+    def add_pending_delivery(self):
+        folder = self.root / "pending"
+        folder.mkdir(exist_ok=True)
+        destination = str(folder / "ep-1.eng.ass")
+        job = jobs.enqueue(self.store, item=self.item, recording=self.recording,
+                           action="render-two", desired_revision="rev-pending", now=20.0)
+        claimed = jobs.claim(self.store, worker="w-1", now=20.0, lease=60.0)
+        jobs.request_publication(self.store, job_id=job["id"], worker="w-1",
+                                 attempt=claimed["attempt"], destination=destination, now=20.0)
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                publish.publish(self.store, job=job["id"], worker="w-1",
+                                attempt=claimed["attempt"], destination=destination,
+                                data=b"pending bytes\n", now=20.0)
+        return destination
 
     def test_snapshot_manifest_and_validate(self):
         manifest = backup.snapshot(self.store, self.archive, now=100.0)
@@ -148,6 +182,44 @@ class Backup(unittest.TestCase):
             self.assertEqual(
                 restored.db.execute("SELECT COUNT(*) FROM item").fetchone()[0], 1
             )
+
+    def test_restore_brings_back_export_copies_and_pending_delivery_evidence(self):
+        self.add_verified_export()
+        self.add_pending_delivery()
+        backup.snapshot(self.store, self.archive)
+        archive_db = sqlite3.connect(self.archive / "state.db")
+        copies = archive_db.execute("SELECT digest, data FROM export_copy").fetchall()
+        deliveries = archive_db.execute(
+            "SELECT id, publication, destination, state, prior_digest, intended_digest, marker "
+            "FROM delivery ORDER BY id"
+        ).fetchall()
+        archive_db.close()
+        self.assertTrue(copies)
+        self.assertIn(b"export bytes\n", copies[0][1])
+        self.assertEqual(sorted(row[3] for row in deliveries), ["staged", "verified"])
+        # Lose the active copies and evidence; the archive must still hold everything.
+        self.store.db.execute("DELETE FROM export_copy")
+        self.store.db.execute("DELETE FROM delivery")
+        target = self.root / "restored-evidence"
+        backup.apply(self.archive, target)
+        restored = sqlite3.connect(target / "state.db")
+        try:
+            self.assertEqual(
+                restored.execute("SELECT digest, data FROM export_copy").fetchall(), copies
+            )
+            self.assertEqual(
+                restored.execute(
+                    "SELECT id, publication, destination, state, prior_digest, intended_digest, "
+                    "marker FROM delivery ORDER BY id"
+                ).fetchall(),
+                deliveries,
+            )
+            staged = restored.execute(
+                "SELECT marker FROM delivery WHERE state = 'staged'"
+            ).fetchone()[0]
+            self.assertTrue(pathlib.Path(staged).exists())
+        finally:
+            restored.close()
 
 
 if __name__ == "__main__":
