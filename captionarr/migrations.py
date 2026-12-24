@@ -225,4 +225,7 @@ VIDEOS = (
     ),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS)
+# How sure the recogniser was of each passage of a piece. NULL means that it did not say, as in every older row.
+SIGNALS = (("ALTER TABLE piece ADD COLUMN signals TEXT",), ("ALTER TABLE piece DROP COLUMN signals",))
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS)

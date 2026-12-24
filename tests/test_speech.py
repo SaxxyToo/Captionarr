@@ -14,8 +14,10 @@ from unittest import mock
 
 from captionarr import jobs, recognition, speech
 from captionarr.observe import Unusable, observe
+from captionarr.migrations import MIGRATIONS
 from captionarr.recognition import Request, Word
-from captionarr.store import Store, StoreError
+from captionarr.speech import Passage
+from captionarr.store import Store, StoreError, migrate
 
 SECRET = "Zyphquorl"
 TONES = [(0.5, 1.0), (1.4, 2.0), (3.1, 3.6), (5.2, 5.9), (6.3, 7.0), (18.2, 18.8), (19.1, 19.6), (22.0, 23.0)]
@@ -355,6 +357,90 @@ class Speech(unittest.TestCase):
         words, chunks = self.result(self.hear(ears))
         self.assertEqual(words[0].end, chunks[0].end)  # a little too long is cut
         self.assertIsNone(words[1].start)
+
+    def test_signals_stay_beside_their_words_and_change_nothing(self):
+        class Unsure(Tones):
+            """Says of every word how sure it is, and that a piece ends without speech."""
+
+            def hear(self, samples):
+                for n, w in enumerate(super().hear(samples)):
+                    yield w
+                    yield Passage(w.start, w.end, 0.1, 1.1, -0.3, 0.6 if n else 0.0)
+                yield Passage(0.0, 99.0, 0.95, 0.5, -1.5, None)
+
+        plain = self.hear(Tones())
+        self.assertEqual(speech.passages_of(self.store, plain), [])  # it said nothing, which is not "sure"
+        self.assertEqual(self.hear(Unsure()), plain)  # the same question, so old speech is used again
+        with self.assertRaises(Stopped):
+            self.hear(Unsure(2), fresh=True)
+        heard = self.hear(Unsure())
+        self.assertEqual(heard, plain)
+        heard = self.hear(Unsure(), fresh=True)
+        self.assertEqual(self.result(heard), self.result(plain))
+        words, chunks = self.result(heard)
+        found = speech.passages_of(self.store, heard)
+        spoken = [p for p in found if p.words[0] < p.words[1]]
+        self.assertEqual([p.words for p in spoken], [(n, n + 1) for n in range(len(words))])
+        for p, w in zip(spoken, words, strict=True):
+            self.assertAlmostEqual(p.start, w.start)
+            self.assertAlmostEqual(p.end, w.end)
+        self.assertIn(0.6, [p.temperature for p in spoken])
+        silent = [p for p in found if p.words[0] == p.words[1]]
+        said = [(p.no_speech, p.compression, p.logprob, p.temperature) for p in silent]
+        self.assertEqual(said, [(0.95, 0.5, -1.5, None)] * len(chunks))
+        for p, c in zip(silent, chunks, strict=True):  # too long an answer ends with the piece
+            self.assertAlmostEqual(p.start, c.start)
+            self.assertAlmostEqual(p.end, c.end)
+
+    def test_signals_of_a_late_track_count_from_the_picture(self):
+        class Once(Tones):
+            def hear(self, samples):
+                yield from super().hear(samples)
+                yield Passage(0.0, 1.0, 0.1, 1.1, -0.3, 0.0)
+
+        video, seen = self.make("late.mkv", "a.wav", late=2)
+        found = self.hear(Once(), video, seen, self.store.record(video, seen).source)
+        self.assertAlmostEqual(speech.passages_of(self.store, found)[0].start, 2.0, places=2)
+        self.assertAlmostEqual(recognition.words_of(self.store, found)[0].start, 2.5, places=1)
+
+    def test_impossible_signals_are_refused(self):
+        good = {"start": 0.1, "end": 0.2, "no_speech": 0.1, "compression": 1.0, "logprob": -0.1, "temperature": 0.0}
+        for wrong in (
+            {"start": -1.0},
+            {"end": 0.0},
+            {"start": 50.0, "end": 51.0},
+            {"no_speech": 1.5},
+            {"compression": math.nan},
+            {"logprob": -math.inf},
+            {"logprob": None},
+            {"temperature": "high"},
+        ):
+            with self.subTest(wrong):
+                ears = Tones()
+                ears.hear = lambda samples, wrong=wrong: [Passage(**{**good, **wrong})]
+                with self.assertRaises(StoreError):
+                    self.hear(ears)
+                self.assertEqual(self.count("piece"), 0)
+
+    def test_speech_from_before_the_signals_goes_on_after_the_update(self):
+        steps = len(MIGRATIONS) - 1
+        with contextlib.closing(self.store):
+            migrate(self.store.db, self.state, steps)
+        old = mock.patch.object(migrate, "__defaults__", (None, MIGRATIONS[:steps]))
+        with old:
+            self.store = Store(self.state)
+            run = recognition.begin(self.store, self.source, 0, speech._asked(Tones(), self.seen, 0, None))
+            with tempfile.TemporaryDirectory() as folder:
+                first, *_ = speech._pieces(speech._decode(self.video, self.seen, 0, folder), None, 0.0)
+            words, _ = speech._words(first, Tones().hear(first.samples))
+            self.store._add(
+                "INSERT INTO piece (run, n, first, last, sound, words, created) VALUES (?, 0, ?, ?, ?, ?, 1.0)",
+                *(run, first.first, first.last, first.sound, json.dumps(words)),
+            )
+            self.store.close()
+        self.store, ears = Store(self.state), Tones()
+        self.assertEqual(self.result(self.hear(ears)), self.control())
+        self.assertEqual(len(ears.heard), len(self.control()[1]) - 1)
 
     def test_pieces_never_change_and_names_stay_private(self):
         self.hear(Tones())
