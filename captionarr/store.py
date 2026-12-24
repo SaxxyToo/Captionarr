@@ -14,6 +14,7 @@ and not stored, so a wrong verdict can be taken back without rewriting anything 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import pathlib
 import sqlite3
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 from .migrations import MIGRATIONS
 from .observe import Observation
 
-NEAR = 0.1  # seconds; containers round times differently
+NEAR = 100  # milliseconds; containers round times differently
 ANSWERS = ("same", "other", "unknown")
 
 
@@ -41,6 +42,10 @@ class Seen:
     cut: int
     source: int
     change: str  # "new", "unchanged", "replaced", "another_place"
+
+
+def _near(a, b) -> bool:
+    return len(a) == len(b) and all(abs(x - y) <= NEAR for x, y in zip(a, b, strict=True))
 
 
 def version(db) -> int:
@@ -172,11 +177,6 @@ class Store:
             source,
         )
 
-    def _cuts(self, seen: Observation) -> list:
-        length = seen.picture.end - seen.picture.start
-        near = "SELECT * FROM cut WHERE fingerprint = ? AND abs(seconds - ?) <= ? ORDER BY id"
-        return self._all(near, seen.picture.fingerprint, length, NEAR)
-
     def _source(self, cut: int, seen: Observation) -> int | None:
         """The source of this cut with exactly these audio streams, in this order and at these times."""
         for row in self._all("SELECT id FROM source WHERE cut = ? ORDER BY id", cut):
@@ -184,7 +184,8 @@ class Store:
             if len(old) == len(seen.audio) and all(
                 a["fingerprint"] == b.fingerprint
                 and a["language"] == b.language
-                and abs(a["offset"] - (b.start - seen.picture.start)) <= NEAR
+                and _near([a["offset"] * 1000], [(b.start - seen.picture.start) * 1000])
+                and _near(json.loads(a["marks"]), b.marks)
                 for a, b in zip(old, seen.audio, strict=True)
             ):
                 return row["id"]
@@ -193,7 +194,7 @@ class Store:
     def record(self, path, seen: Observation, item: int | None = None) -> Seen:
         """Notes that ``path`` holds this video now.
 
-        What was seen decides, and the path only fills a gap: a known video keeps its item wherever it is, and an
+        What was seen decides, and the path only fills a gap: a known picture keeps its item wherever it is, and an
         unknown one belongs to ``item``, or to whatever was at this path before, or else to a new item."""
         place, now = os.fsencode(os.path.abspath(path)), time.time()
         with _writing(self.db):
@@ -202,51 +203,41 @@ class Store:
                 " JOIN cut c ON c.id = o.cut WHERE s.path = ? AND s.until IS NULL",
                 place,
             )
-            cuts = self._cuts(seen)
-            exact = {c["item"]: (c["id"], s) for c in cuts if (s := self._source(c["id"], seen)) is not None}
-            if item is not None:
-                if not self._one("SELECT 1 FROM item WHERE id = ?", item):
-                    raise StoreError("there is no such item")
-                if exact and item not in exact:
-                    raise Conflict("this exact video already belongs to another item")
-            elif exact:
-                item = here["item"] if here and here["item"] in exact else self._only(exact)
-            elif here:
-                item = here["item"]
-            elif cuts:
-                item = self._only({c["item"] for c in cuts})
-            else:
-                item = self._add("INSERT INTO item (created) VALUES (?)", now)
+            if item is not None and not self._one("SELECT 1 FROM item WHERE id = ?", item):
+                raise StoreError("there is no such item")
+            picture = seen.picture.fingerprint
+            cuts = self._all("SELECT id, item, marks FROM cut WHERE fingerprint = ? ORDER BY id", picture)
+            if cuts:  # one picture never belongs to two items
+                if item not in (None, cuts[0]["item"]):
+                    raise Conflict("this picture already belongs to another item")
+                item = cuts[0]["item"]
+            elif item is None:
+                item = here["item"] if here else self._add("INSERT INTO item (created) VALUES (?)", now)
 
-            if item in exact:
-                cut, source = exact[item]
-            else:
-                cut = next((c["id"] for c in cuts if c["item"] == item), None)
-                if cut is None:
-                    cut = self._add(
-                        "INSERT INTO cut (item, fingerprint, seconds, created) VALUES (?, ?, ?, ?)",
-                        *(item, seen.picture.fingerprint, seen.picture.end - seen.picture.start, now),
-                    )
+            cut = next((c["id"] for c in cuts if _near(json.loads(c["marks"]), seen.picture.marks)), None)
+            if cut is None:
+                cut = self._add(
+                    "INSERT INTO cut (item, fingerprint, marks, created) VALUES (?, ?, ?, ?)",
+                    *(item, picture, json.dumps(seen.picture.marks), now),
+                )
+            source = known = self._source(cut, seen)
+            if source is None:
                 source = self._add("INSERT INTO source (cut, created) VALUES (?, ?)", cut, now)
                 for a in seen.audio:
                     self._add(
-                        "INSERT INTO track (source, position, recording, language, offset) VALUES (?, ?, ?, ?, ?)",
-                        *(source, a.position, self._recording(item, a, now), a.language, a.start - seen.picture.start),
+                        "INSERT INTO track (source, position, recording, language, offset, marks)"
+                        " VALUES (?, ?, ?, ?, ?, ?)",
+                        *(source, a.position, self._recording(item, a, now), a.language),
+                        *(a.start - seen.picture.start, json.dumps(a.marks)),
                     )
 
             if here and here["source"] == source:
                 return Seen(item, cut, source, "unchanged")
             if here:
                 self.db.execute("UPDATE sighting SET until = ? WHERE id = ?", (now, here["id"]))
-            change = "replaced" if here else "another_place" if item in exact else "new"
+            change = "replaced" if here else "new" if known is None else "another_place"
             self._add("INSERT INTO sighting (path, source, since) VALUES (?, ?, ?)", place, source, now)
             return Seen(item, cut, source, change)
-
-    @staticmethod
-    def _only(items) -> int:
-        if len(items) > 1:
-            raise Conflict("this video fits several items, so say which one is meant")
-        return next(iter(items))
 
     def _recording(self, item: int, audio, now: float) -> int:
         old = self._one("SELECT id FROM recording WHERE item = ? AND fingerprint = ?", item, audio.fingerprint)

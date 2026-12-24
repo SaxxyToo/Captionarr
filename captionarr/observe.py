@@ -3,7 +3,7 @@
 A fingerprint covers the compressed packets of a stream, in order. One pass over the file is enough and nothing is
 decoded. Another FFmpeg version gives the same answer, and so does the same stream in MP4 instead of MKV. A stream that
 was encoded again gets another fingerprint: that costs a question or a second transcription, and never reuses the wrong
-words.
+words. When the packets play is kept beside the fingerprint, because the same sound with a gap in it needs other times.
 """
 
 from __future__ import annotations
@@ -15,9 +15,11 @@ import subprocess
 from dataclasses import dataclass
 from fractions import Fraction
 
-UNKNOWN_LANGUAGES = {"", "und", "mis", "mul", "zxx", "unk"}
+from .languages import language
+
 # The picture may end a little before the length the file claims, which counts the longest stream.
 SHORT_SECONDS, SHORT_SHARE = 5.0, 0.02
+MARK_EVERY = 100  # packets, a few seconds of sound or picture
 NO_TIME = -(2**62)  # FFmpeg writes a number far below this for "no time"
 
 
@@ -34,6 +36,7 @@ class Stream:
     fingerprint: str
     start: float
     end: float
+    marks: tuple[int, ...]  # milliseconds from the start to every 100th packet, and to the end
 
 
 @dataclass(frozen=True)
@@ -50,8 +53,9 @@ class Observation:
 
 
 def _probe(video) -> dict:
-    show = "format=duration,start_time:stream=codec_type,channels:stream_tags=language"
-    args = ["ffprobe", "-v", "error", "-show_entries", show, "-of", "json", os.fspath(video)]
+    show = "format=format_name,duration,start_time:stream=codec_type,channels:stream_tags=language"
+    show += ":stream_disposition=attached_pic"
+    args = ["ffprobe", "-v", "error", "-show_entries", show, "-of", "json", video]
     done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
     if done.returncode:
         raise Unusable("unreadable", "FFprobe cannot read this file")
@@ -60,13 +64,15 @@ def _probe(video) -> dict:
 
 def _packets(video, count: int) -> list[Stream]:
     """One :class:`Stream` for the picture and for each of ``count`` audio streams."""
-    args = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-copyts", "-i", os.fspath(video), "-map", "0:V:0"]
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-copyts", "-i", video, "-map", "0:V:0"]
     args += ["-map", "0:a"] if count else []
     args += ["-c", "copy", "-avoid_negative_ts", "disabled", "-f", "framehash", "-hash", "sha256", "-"]
     base = [Fraction(0)] * (count + 1)
     digest = [hashlib.sha256() for _ in base]
     start: list = [None] * len(base)
     end: list = [None] * len(base)
+    marks: list = [[] for _ in base]
+    count_of = [0] * len(base)
     with subprocess.Popen(
         args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
     ) as run:
@@ -80,8 +86,11 @@ def _packets(video, count: int) -> list[Stream]:
                 digest[n].update(packet.encode() + b"\n")
                 if pts < NO_TIME:  # old AVI files give some packets only the time they are decoded at
                     pts = int(dts)
+                count_of[n] += 1
                 if pts < NO_TIME:
                     continue
+                if count_of[n] % MARK_EVERY == 0:
+                    marks[n].append(pts)
                 start[n] = pts if start[n] is None else min(start[n], pts)
                 end[n] = pts + length if end[n] is None else max(end[n], pts + length)
     if run.returncode:
@@ -89,9 +98,21 @@ def _packets(video, count: int) -> list[Stream]:
     if None in start:
         raise Unusable("incomplete_video", "a stream of this file is still empty")
     return [
-        Stream(d.hexdigest(), round(float(a * b), 3), round(float(z * b), 3))
-        for d, a, z, b in zip(digest, start, end, base, strict=True)
+        Stream(
+            d.hexdigest(),
+            round(float(a * b), 3),
+            round(float(z * b), 3),
+            tuple(round((m - a) * b * 1000) for m in (*times, z)),
+        )
+        for d, a, z, b, times in zip(digest, start, end, base, marks, strict=True)
     ]
+
+
+def _number(value) -> float:
+    try:
+        return float(value or 0)
+    except ValueError:  # "N/A"
+        return 0.0
 
 
 def _state(video) -> tuple:
@@ -101,16 +122,20 @@ def _state(video) -> tuple:
 
 def observe(video) -> Observation:
     """Raises :class:`Unusable` instead of describing a file that is damaged, still being copied or has no picture."""
+    video = os.path.abspath(video)  # FFmpeg takes "part 1: name.mkv" for a protocol
     try:
         before = _state(video)
     except OSError as error:
         raise Unusable("unreadable", "the file cannot be opened") from error
     found = _probe(video)
     sound = [s for s in found.get("streams", []) if s["codec_type"] == "audio"]
-    if not any(s["codec_type"] == "video" for s in found.get("streams", [])):
+    pictures = [s for s in found.get("streams", []) if s["codec_type"] == "video"]
+    if all(s.get("disposition", {}).get("attached_pic") for s in pictures):  # a cover is not a picture
         raise Unusable("no_picture", "the file has no picture")
     picture, *audio = _packets(video, len(sound))
-    first, claimed = (float(found["format"].get(k) or 0) for k in ("start_time", "duration"))
+    first, claimed = (_number(found["format"].get(k)) for k in ("start_time", "duration"))
+    if "matroska" in found["format"].get("format_name", ""):
+        first = 0.0  # Matroska counts its length from zero, other files from their own start
     if claimed <= 0:
         raise Unusable("incomplete_video", "the file does not say how long it is, so half a copy would not be noticed")
     if first + claimed - picture.end > max(SHORT_SECONDS, SHORT_SHARE * claimed):
@@ -123,7 +148,6 @@ def observe(video) -> Observation:
         raise Unusable("incomplete_video", "the file changed while it was read")
     tracks = []
     for n, (s, a) in enumerate(zip(sound, audio, strict=True)):
-        language = s.get("tags", {}).get("language", "").strip().lower()
-        language = None if language in UNKNOWN_LANGUAGES else language
-        tracks.append(Audio(a.fingerprint, a.start, a.end, n, language, int(s.get("channels") or 0)))
+        spoken = language(s.get("tags", {}).get("language"))
+        tracks.append(Audio(a.fingerprint, a.start, a.end, a.marks, n, spoken, int(s.get("channels") or 0)))
     return Observation(picture, tuple(tracks))

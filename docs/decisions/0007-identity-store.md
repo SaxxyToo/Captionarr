@@ -20,10 +20,12 @@ Moving to Alembic later stays possible: it can start from an existing database.
 | **Packets** | One pass without decoding. 4 to 26 seconds for each of 12 real videos of 0.6 to 3.4 GB over a network share. The same in MKV and MP4 | A stream moved out of a transport stream can look new |
 | Decoded | Also the same after a lossless re-encode | Decodes the whole video, and the result for lossy sound can change with the FFmpeg version |
 
+Beside each fingerprint the times of every 100th packet are kept, and of the end. The same sound with a gap in it is the same recording in a different source, so stored speech times are not reused. Times within 0.1 seconds count as equal. A gap that closes again within a few seconds is not seen.
+
 Looking new costs a question or another transcription. It never reuses wrong words.
 
 **Performances.** A verdict joins or separates two recordings. Groups are worked out when asked for. Storing a performance number on each recording was rejected, because taking back a verdict would then mean rewriting records that depend on it.
 
-**Risks.** A wrong language tag separates two mixes until someone answers `same`. A re-encoded video under a new name starts a new item unless the caller names the item. Two different English dubs have been tested only with made-up sound. Measuring whether two recordings match belongs to C20.
+**Risks.** One picture belongs to one item, and moving a video that was filed under the wrong item is not built yet. A wrong language tag separates two mixes until someone answers `same`. A re-encoded video under a new name starts a new item unless the caller names the item. Two different English dubs have been tested only with made-up sound. Measuring whether two recordings match belongs to C20.
 
 **Going back.** Step 1 down removes the tables, after the copy is made. No installation exists yet, so there is nothing to convert.

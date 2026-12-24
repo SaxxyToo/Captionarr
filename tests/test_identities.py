@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import dataclasses
 import os
 import pathlib
 import shutil
@@ -12,6 +13,7 @@ import unittest
 from unittest import mock
 
 from captionarr import store as st
+from captionarr.languages import language
 from captionarr.migrations import MIGRATIONS
 from captionarr.observe import Unusable, observe
 from captionarr.store import Conflict, Store, StoreError
@@ -73,6 +75,8 @@ class Observing(unittest.TestCase):
             a, b = observe(first), observe(second)
             self.assertEqual(a.picture.fingerprint, b.picture.fingerprint)
             self.assertEqual([x.fingerprint for x in a.audio], [x.fingerprint for x in b.audio])
+            with Store(pathlib.Path(folder) / "state") as store:
+                self.assertEqual(store.record(first, a).source, store.record(second, b).source)
 
     def test_two_mixes_and_two_dubs_sound_different_over_one_picture(self):
         pictures = {SEEN[k].picture.fingerprint for k in ("stereo", "surround", "second-dub")}
@@ -85,6 +89,47 @@ class Observing(unittest.TestCase):
             observe(FILES["video-cut-off"])
         self.assertEqual(caught.exception.reason, "incomplete_video")
         self.assertEqual(SEEN["no-audio"].audio, ())
+
+    def test_a_complete_file_that_starts_late_is_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("late.mkv", "late.ts"):
+                late = pathlib.Path(folder) / name
+                made = ["-f", "lavfi", "-i", "testsrc=d=20:s=64x36", "-f", "lavfi", "-i", "sine=d=20"]
+                args = ["-c:v", "mpeg4", "-c:a", "aac", "-output_ts_offset", "30", late]
+                subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *made, *args], check=True)
+                self.assertGreater(observe(late).picture.start, 29)
+
+    def test_a_length_that_is_no_number_is_refused(self):
+        found = {"streams": [{"codec_type": "video"}], "format": {"format_name": "x", "duration": "N/A"}}
+        with mock.patch("captionarr.observe._probe", return_value=found), self.assertRaises(Unusable) as caught:
+            observe(FILES["no-audio"])
+        self.assertEqual(caught.exception.reason, "incomplete_video")
+
+    def test_a_cover_is_not_a_picture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cover, song = pathlib.Path(folder) / "cover.png", pathlib.Path(folder) / "song.mkv"
+            run = ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i"]
+            subprocess.run([*run, "color=s=16x16:d=1", "-frames:v", "1", cover], check=True)
+            attach = ["-attach", cover, "-metadata:s:t", "mimetype=image/png", "-metadata:s:t", "filename=cover.png"]
+            subprocess.run([*run, "sine=d=8", "-c:a", "aac", *attach, song], check=True)
+            with self.assertRaises(Unusable) as caught:
+                observe(song)
+            self.assertEqual(caught.exception.reason, "no_picture")
+
+    def test_a_name_with_a_colon_is_a_name(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            shutil.copyfile(FILES["stereo"], "Re:made.mkv")
+            self.assertEqual(observe("Re:made.mkv"), SEEN["stereo"])
+
+    def test_language_tags_get_one_form(self):
+        for tags, code in (
+            (("en", "eng", "en-US", "EN_gb", " Eng "), "eng"),
+            (("ger", "deu", "de"), "deu"),
+            (("ja", "jpn"), "jpn"),
+            ((None, "", "und", "mul", "English", "qaa", "xx"), None),
+        ):
+            for tag in tags:
+                self.assertEqual(language(tag), code, tag)
 
     def test_a_file_that_changes_while_it_is_read_is_refused(self):
         with (
@@ -153,12 +198,54 @@ class Files(Fresh):
         self.assertEqual(dump(self.store.db), before)
         self.assertEqual(self.store.places(one.item), [str(self.root / "a.mkv")])
 
-    def test_one_picture_in_two_items_asks_which(self):
-        items = [self.store.add_item("Made-up work", 1, str(n)) for n in (1, 2)]
-        self.store.record(self.root / "a.mkv", SEEN["stereo"], item=items[0])
-        self.store.record(self.root / "b.mkv", SEEN["surround"], item=items[1])
+    def test_a_known_picture_with_another_mix_beats_the_path_and_the_caller(self):
+        a, b = self.root / "a.mkv", self.root / "b.mkv"
+        one, two = self.store.record(a, SEEN["changed-cut"]), self.store.record(b, SEEN["stereo"])
+        before = dump(self.store.db)
         with self.assertRaises(Conflict):
-            self.store.record(self.root / "c.mkv", SEEN["second-dub"])
+            self.store.record(a, SEEN["surround"], item=one.item)
+        self.assertEqual(dump(self.store.db), before)
+        seen = self.store.record(a, SEEN["surround"])
+        self.assertEqual((seen.item, seen.cut, seen.change), (two.item, two.cut, "replaced"))
+        self.assertEqual(self.store.places(one.item), [])
+
+    def test_a_gap_in_the_sound_or_the_picture_is_another_source(self):
+        whole = SEEN["stereo"]
+        first = self.store.record(self.root / "a.mkv", whole)
+
+        def gap(stream, closes=False):
+            half, end = len(stream.marks) // 2, len(stream.marks) - closes
+            marks = tuple(m + 3000 * (half <= n < end) for n, m in enumerate(stream.marks))
+            return dataclasses.replace(stream, marks=marks)
+
+        self.assertGreater(len(whole.audio[1].marks), 1)  # there is a mark before the end to compare
+        for closes in (False, True):
+            sound = dataclasses.replace(whole, audio=(whole.audio[0], gap(whole.audio[1], closes)))
+            seen = self.store.record(self.root / "a.mkv", sound)
+            self.assertEqual((seen.item, seen.cut), (first.item, first.cut))
+            self.assertNotEqual(seen.source, first.source)
+            self.assertEqual(self.store.recordings(seen.source), self.store.recordings(first.source))
+        picture = self.store.record(self.root / "a.mkv", dataclasses.replace(whole, picture=gap(whole.picture)))
+        self.assertEqual(picture.item, first.item)
+        self.assertNotEqual(picture.cut, first.cut)
+
+    def test_a_real_file_with_a_gap_in_the_dub_is_noticed(self):
+        gap = self.root / "gap.mkv"
+        later = "setts=ts=PTS+if(gte(N\\,120)\\,3/TB\\,0)"
+        args = ["ffmpeg", "-v", "error", "-nostdin", "-i", FILES["stereo"], "-map", "0:V", "-map", "0:a"]
+        subprocess.run([*args, "-c", "copy", "-bsf:a:1", later, gap], check=True)
+        seen = observe(gap)
+        self.assertEqual(seen.audio[1].fingerprint, SEEN["stereo"].audio[1].fingerprint)
+        first = self.store.record(self.root / "a.mkv", SEEN["stereo"])
+        self.assertNotEqual(self.store.record(self.root / "a.mkv", seen).source, first.source)
+
+    def test_times_that_only_round_differently_are_the_same_source(self):
+        whole = SEEN["stereo"]
+        first = self.store.record(self.root / "a.mkv", whole)
+        sound = tuple(dataclasses.replace(a, marks=tuple(m + 21 for m in a.marks)) for a in whole.audio)
+        self.assertEqual(
+            self.store.record(self.root / "a.mkv", dataclasses.replace(whole, audio=sound)).source, first.source
+        )
 
     def test_a_name_that_is_not_text_survives(self):
         path = os.path.join(os.fsencode(self.root), b"ep\xff.mkv")

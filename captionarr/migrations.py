@@ -11,7 +11,7 @@ IDENTITIES = (
         ) STRICT""",
         """CREATE TABLE cut (
             id INTEGER PRIMARY KEY AUTOINCREMENT, item INTEGER NOT NULL REFERENCES item (id),
-            fingerprint TEXT NOT NULL, seconds REAL NOT NULL, created REAL NOT NULL
+            fingerprint TEXT NOT NULL, marks TEXT NOT NULL, created REAL NOT NULL
         ) STRICT""",
         "CREATE INDEX cut_fingerprint ON cut (fingerprint)",
         """CREATE TABLE source (
@@ -24,7 +24,8 @@ IDENTITIES = (
         ) STRICT""",
         """CREATE TABLE track (
             source INTEGER NOT NULL REFERENCES source (id), position INTEGER NOT NULL,
-            recording INTEGER NOT NULL REFERENCES recording (id), language TEXT, offset REAL NOT NULL,
+            recording INTEGER NOT NULL REFERENCES recording (id), language TEXT,
+            offset REAL NOT NULL, marks TEXT NOT NULL,
             PRIMARY KEY (source, position)
         ) STRICT""",
         "CREATE INDEX track_recording ON track (recording)",
