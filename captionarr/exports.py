@@ -91,21 +91,56 @@ def _wanted(db, item, recording, action, after=0):
     ).fetchone()
 
 
+def moved(store, destination, item, digest=None):
+    """Deliveries that were renamed to ``destination`` together with their video, newest first.
+
+    The text is gone from its old place (``publish.gone_elsewhere``) and so is the video. While the video is
+    still there, a file with our text under another name is somebody's copy."""
+    keys = [(one, store.db.execute(
+        "SELECT j.desired_revision, p.item, p.recording FROM delivery d JOIN publication p ON p.id = d.publication "
+        "JOIN job j ON j.id = p.job WHERE d.id = ?", (one,)).fetchone())
+        for one in publish.gone_elsewhere(store.db, destination, item, digest)]
+    return [one for one, key in keys if not current(store.db, *key)]
+
+
+def _delivered(store, destination, key):
+    """The verified delivery that speaks for ``destination``: the last one there, or one that was renamed to it."""
+    db = store.db
+
+    def read(where, value):
+        return db.execute(
+            "SELECT d.id, d.destination, d.installed_digest, d.intended_digest, p.item, p.recording, p.job, "
+            "j.desired_revision, j.action FROM delivery d JOIN publication p ON p.id = d.publication "
+            f"JOIN job j ON j.id = p.job WHERE {where} AND d.state = 'verified' ORDER BY d.id DESC LIMIT 1",
+            (value,),
+        ).fetchone()
+
+    here, stream = read("d.destination = ?", destination), _stream(db, key)
+    if not stream:
+        return here, here
+    item = db.execute("SELECT item FROM recording WHERE id = ?", (stream["recording"],)).fetchone()[0]
+    try:
+        present = publish.digest_file(destination)
+    except OSError:
+        return here, here
+    found = [here] if here and present in (None, here["installed_digest"]) else []
+    if not found or not compatible(store, here["desired_revision"], key):
+        found += [read("d.id = ?", one) for one in moved(store, destination, item, present)]
+    fitting = [row for row in found if compatible(store, row["desired_revision"], key)]
+    return here, (fitting or found or [here])[0]
+
+
 def _check(store, destination, key):
     db = store.db
-    row = db.execute(
-        "SELECT d.id, d.installed_digest, d.intended_digest, p.item, p.recording, p.job, "
-        "j.desired_revision, j.action FROM delivery d JOIN publication p ON p.id = d.publication "
-        "JOIN job j ON j.id = p.job WHERE d.destination = ? AND d.state = 'verified' "
-        "ORDER BY d.id DESC LIMIT 1", (destination,)
-    ).fetchone()
+    here, row = _delivered(store, destination, key)
     # A later verification settles earlier conflicts without deleting their evidence.
     conflicts = db.execute(
         "SELECT d.state, d.prior_digest, d.intended_digest, j.desired_revision, j.action "
         "FROM delivery d JOIN publication p ON p.id = d.publication JOIN job j ON j.id = p.job "
-        "WHERE d.destination = ? AND d.id > ? AND d.state IN "
+        "WHERE ((d.destination = ? AND d.id > ?) OR (d.destination = ? AND d.id > ?)) AND d.state IN "
         "('pending','staged','swapped','unresolved')",
-        (destination, row["id"] if row else 0),
+        (destination, here["id"] if here else 0,
+         row["destination"] if row else destination, row["id"] if row else 0),
     ).fetchall()
     if any(
         entry["state"] != "unresolved" or not row or entry["prior_digest"] is not None
