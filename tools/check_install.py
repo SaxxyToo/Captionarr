@@ -17,6 +17,7 @@ import argparse
 import pathlib
 import shutil
 import sys
+from importlib.util import find_spec
 
 NEEDED = ("config.json", "model.bin", "tokenizer.json")
 PROGRAMS = ("ffmpeg", "ffprobe")
@@ -40,6 +41,22 @@ def model(folder: pathlib.Path | None) -> tuple[bool, str]:
         if one.stat().st_size == 0:
             return False, f"the model's {name} is empty"
     return True, f"a model of {sum((folder / n).stat().st_size for n in NEEDED) / 2**20:.0f} MiB"
+
+
+def runtime(asked: bool) -> tuple[bool, str]:
+    """Whether the speech library is installed, which only matters when a model is. Nothing is imported."""
+    if not asked:
+        return True, "no model asked for, so no speech library is needed"
+    absent = []
+    for one in ("faster_whisper", "ctranslate2"):
+        try:
+            if find_spec(one) is None:
+                absent.append(one)
+        except (ImportError, ValueError):
+            absent.append(one)
+    if absent:
+        return False, ", ".join(absent) + " is not installed (pip install -r requirements-speech.txt)"
+    return True, "faster-whisper and ctranslate2 are installed"
 
 
 def writable(state: pathlib.Path | None) -> tuple[bool, str]:
@@ -66,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     checks = [
         (not missing, "ffprobe and ffmpeg are on the path" if not missing else "missing: " + ", ".join(missing)),
         model(said.model),
+        runtime(said.model is not None),
         writable(said.state),
     ]
     for fine, line in checks:
