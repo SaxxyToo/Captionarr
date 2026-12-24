@@ -19,14 +19,15 @@ from pathlib import Path
 from statistics import median
 
 if __package__:
-    from .package_inputs import DRAWING, Refused, reference_for
+    from .package_inputs import Refused, reference_for
 else:
-    from package_inputs import DRAWING, Refused, reference_for
+    from package_inputs import Refused, reference_for
 
 SCHEMA = "captionarr-score-v1"
 SCORER = "word-cues-v1"
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 ASIDE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+DRAWN = re.compile(r"\\p(\d+)")
 LABEL = re.compile(r"^(\s*(?:[-‐-―]\s*)?)[A-Z][A-Z0-9 .'&\-]{0,30}:\s+")
 DASH = re.compile(r"\s*[-‐-―]\s*\S")
 SUNG = re.compile(r"^.*[♩-♬].*$")
@@ -73,6 +74,18 @@ def milliseconds(clock):
     return ((h * 60 + m) * 60 + s) * 1000 + cs * 10
 
 
+def written(text):
+    """The letters of one event. Tags go, and so do shapes, which are drawn from ``\\p1`` up to ``\\p0``."""
+    out, drawing = [], False
+    for part in re.split(r"(\{[^}]*\})", text):
+        if part.startswith("{") and part.endswith("}"):
+            for scale in DRAWN.findall(part):
+                drawing = int(scale) > 0
+        elif not drawing:
+            out.append(part)
+    return "".join(out)
+
+
 def visible(text, hidden=None):
     """The dialogue lines of one event. Adds the words that do not count to ``hidden``, by reason."""
     hidden = Counter() if hidden is None else hidden
@@ -84,9 +97,7 @@ def visible(text, hidden=None):
 
         return replace
 
-    if DRAWING.search("".join(re.findall(r"\{[^}]*\}", text))):
-        return ()
-    text = unicodedata.normalize("NFKC", re.sub(r"\{[^}]*\}", "", text))
+    text = unicodedata.normalize("NFKC", written(text))
     text = re.sub("[\u2018\u2019]", "'", text)
     # A description may run over a line break.
     text = ASIDE.sub(leave_out("description", " "), re.sub(r"\\N", "\n", re.sub(r"\\[nh]", " ", text)))

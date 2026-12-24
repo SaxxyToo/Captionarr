@@ -72,6 +72,16 @@ class Words(unittest.TestCase):
         cards, left_out = read_cards(ass((1, 2, "{\\p1}m 0 0 l 10 10{\\p0}"), (3, 4, "Hold.")))
         self.assertEqual((len(cards), left_out["events"]), (1, 1))
 
+    def test_words_beside_a_shape_are_on_screen_and_count(self):
+        for text in (
+            "{\\p1}m 0 0 l 10 10{\\p0} Nobody ever said this.",
+            "Nobody ever {\\an8\\p2}m 0 0{\\p0\\b1}said this.",
+            "{\\pos(10,20)}Nobody ever said this.{\\p1}m 0 0",
+        ):
+            with self.subTest(text=text):
+                spoken = ass((20, 21, text)).split(b"\n")[-2]
+                self.assertEqual(self.counts(REFERENCE + spoken)["words"]["extra"], 4)
+
     def test_an_empty_reference_is_unknown_and_an_empty_candidate_is_all_missing(self):
         got = pool([self.counts(REFERENCE, reference=ass())])
         self.assertIsNone(got["wer"])
