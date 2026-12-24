@@ -1,14 +1,26 @@
 # 0012 · Where glossary spellings may come from, and what may be shipped
 
-Proposed 24 December 2026, for the owner's decision · **three calls remain, listed at the end**
+Accepted by the owner · 24 December 2026 · Details below the decision are the proposal's reasoning
+
+**Decision.**
+
+1. **Online lookups (Route C): yes, off by default.** Captionarr may look names up on AniDB and AniList while it
+   runs, only after the user turns it on. Each installation keeps its own cache, and the results never go into the
+   repository, an image or a glossary release. The fully offline path stays complete without it.
+2. **Default sources (Routes A and B): yes.** Spellings come from the user's own library and from openly licensed data
+   shipped with Captionarr. As [`PRODUCT.md`](../../PRODUCT.md#glossary-behavior) says, a spelling from dub captions
+   counts only where several episodes agree on it. An evaluated episode never supplies its own spellings.
+3. **ODbL data: not for now.** The shipped seed starts with Wikidata and JMnedict. VNDB and anime-offline-database
+   stay out until measured gaps in names justify a separate file with its own notices, which needs a new decision.
+
+**Before anything is built or shipped,** read the current terms of each source used again and record the date. The
+terms below were read for this proposal, and the reviewer did not check them independently.
 
 **Context.** [Decision 0011](0011-community-glossary-files.md) fixes the release file format, and its item 6
 already records the owner's licence choice for the glossary repository: **CC BY-SA 4.0** (24 December 2026),
 with Captionarr staying GPL-3.0. This note answers the prior question 0011 left to the sources — **which
 sources a glossary may be built from, and which of them may travel inside a distributed GPL-3.0 work.** It
-builds on 0011 item 6 and puts three calls to the owner: whether the runtime-fetch route (Route C) exists at
-all, whether the source table below and Routes A and B are accepted as the shipped default, and where an ODbL
-seed would live. It adds no code, data or network path.
+builds on 0011 item 6. It adds no code, data or network path.
 
 ## The four rules that decide it
 
@@ -56,6 +68,8 @@ release has no place for them yet.
 
 ## What each source actually allows
 
+The last column says what the licence permits, not what is used. Decision 3 leaves the two ODbL sources out for now.
+
 | Source | Fields | Licence (read at source) | Ship inside the repo or image? |
 |---|---|---|---|
 | **Wikidata** | labels + aliases | **CC0** (structured data namespaces) | **Yes.** No attribution duty, none imposed |
@@ -92,10 +106,10 @@ spelling may come from the library, but never from the reference of an episode i
 rule that only layout may learn from captions applies to **tuning and evaluation**; it does not stop a
 person deriving spellings from their own library outside those sets.
 
-**Route B — ship only what may be shipped.** A seed built from Wikidata, VNDB, JMnedict and
-anime-offline-database covers titles, aliases and name readings for most shows. It is lawful to redistribute,
-cacheable, offline, and needs no runtime dependency. It will miss obscure or very recent characters, which
-is what Route C is for.
+**Route B — ship only what may be shipped.** The seed starts with Wikidata and JMnedict (decision 3): titles,
+aliases and name readings that are lawful to redistribute, work offline and need no runtime dependency. It will
+miss obscure or very recent characters, which is what Route C is for. Adding VNDB and anime-offline-database
+would cover more titles and aliases.
 
 **Route C — fetch the restricted sources at run time, as the user.** AniDB and AniList permit *a person* to
 look things up under their terms. A tool that performs the lookup on that person's behalf, keeps the cache
@@ -124,25 +138,13 @@ is not itself commercial, but the licence promises every recipient the right to 
 purpose; NonCommercial data in the same distribution takes that promise away. Capture the benefit by
 *not distributing the data*, which is cleaner than arguing about whether a personal project is commercial.
 
-## What this means, and what is still being asked of the owner
+## What this means
 
-**This record is a proposal, not a settled rule.** The source table, Route A, Route B and the boundary
-below all describe what the licences permit as I read them, and *which* of them the project adopts is the
-owner's decision — the same class of decision as the glossary repository's licence. Nothing here binds C30,
-C31 or C65 until it is accepted.
-
-- **The glossary repository's licence is settled elsewhere** — 0011 item 6 chose **CC BY-SA 4.0**, with
-  Captionarr staying GPL-3.0. That licence takes contributors' own text and facts drawn from CC0 and CC BY-SA
-  sources under their notices. It does **not** absorb a substantial extraction from an ODbL database into the
-  single release file (that answer is a Derivative Database) and it must never hold AniDB- or AniList-derived
-  records.
-- **The owner's calls, in order of how much they change the product:**
-  1. **Route C at all?** It is the only route that reaches the two richest catalogues, and the only one that
-     makes the product depend on someone else's terms. The safe default is off, documented, attributed, and
-     never cached outside the user's install.
-  2. **Accept Routes A and B** as the shipped default, which sets the source table above as the permitted set.
-  3. **Where an ODbL seed lives**, if Route B ships one: a separate file outside 0011's release format, or
-     nothing from ODbL until 0011 has a place for it.
+- **C30** takes library spellings under the agreement rule above. The order of sources stays as `PRODUCT.md` has it.
+- **C42** covers the consent for online lookups: what is sent, to which service, and how to turn it off.
+- **C65** ships CC0 and CC BY-SA data only. The glossary repository's licence is settled in 0011 item 6: **CC BY-SA
+  4.0**, with Captionarr staying GPL-3.0. That repository must never hold AniDB- or AniList-derived records, nor a
+  substantial extraction from an ODbL database.
 
 ## Risks and limits
 
@@ -151,7 +153,5 @@ that remain are that AniDB's or AniList's terms change (re-read them before C65 
 them) and that a contributor uploads a catalogue extract as if it were their own words — [0011](0011-community-glossary-files.md)'s
 review step is the only defence against that, and it is worth a line in C66's moderation notes.
 
-Documentation only. The source table and Routes A and B are **proposed for the owner's acceptance**; until
-that acceptance they bind nothing in C30, C31, C56, C65 or C66, and reverting this note removes them.
-Route C and the placement of an ODbL seed remain the owner's calls, and the glossary repository licence is
-already fixed in 0011 item 6.
+**Going back.** No code or data depends on this yet. Turning lookups off removes that dependency. A source that has
+shipped in a release cannot be recalled from copies already downloaded, so check its terms before the first release.
