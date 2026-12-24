@@ -17,6 +17,7 @@ between steps and simulate a crash, a full destination or another writer.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import math
 import os
@@ -32,8 +33,8 @@ EMBED_SUFFIXES = (".mkv",)  # a separate video with one subtitle track added
 SUPPORTED_SUFFIXES = SUBTITLE_SUFFIXES + EMBED_SUFFIXES
 COLUMNS = (
     "id, publication, destination, state, prior_digest, intended_digest, "
-    "installed_digest, marker, marker_device, marker_inode, source_ref, intended_size, "
-    "source_prefix, created, updated"
+    "installed_digest, marker, source_ref, source_path, source_blocks, "
+    "created, updated"
 )
 
 
@@ -57,6 +58,38 @@ def digest_file(path):
         return None
 
 
+BLOCK = 1 << 20  # a video is copied, and its beginning recognized, in blocks of this size
+SHORT = 1 << 20  # bytes that may be read while the database is locked: every subtitle, and no video
+
+
+def _digest_ahead(path, known):
+    """The digest of a file, read before the database is locked and kept in ``known`` for :func:`_digest_now`."""
+    try:
+        before = observe.state(path)
+    except FileNotFoundError:
+        return digest_file(path)
+    digest = digest_file(path)
+    if digest is not None and observe.state(path) == before:
+        known[before] = digest
+    return digest
+
+
+def _digest_now(path, known):
+    """The digest of a file while the database is locked, when nobody else can write.
+
+    A long file is not read here. It has to be the one that was read ahead, unchanged; a rename does not matter.
+    Otherwise this fails like a file that cannot be read, so nothing is decided about it."""
+    try:
+        now = observe.state(path)
+    except FileNotFoundError:
+        return digest_file(path)
+    if now[2] <= SHORT:
+        return digest_file(path)
+    if now not in known:
+        raise OSError(errno.EBUSY, "a video changed while it was checked; try again")
+    return known[now]
+
+
 def _write_temp(path, data):
     descriptor = os.open(
         path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666
@@ -71,16 +104,14 @@ def _write_temp(path, data):
         raise
 
 
-def _write_temp_from(path, source, on_created=None):
+def _write_temp_from(path, source):
     """Stage a copy of a file, streaming it so a video is never held in memory."""
     descriptor = os.open(
         path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666
     )
     try:
-        if on_created is not None:
-            on_created(os.fstat(descriptor))
         with os.fdopen(descriptor, "wb") as handle, open(source, "rb") as origin:
-            for block in iter(lambda: origin.read(1 << 20), b""):
+            for block in iter(lambda: origin.read(BLOCK), b""):
                 handle.write(block)
             handle.flush()
             os.fsync(handle.fileno())
@@ -89,100 +120,84 @@ def _write_temp_from(path, source, on_created=None):
         raise
 
 
-def _remove_unfinished_file(path, source):
-    """Delete a half-written staged copy of a file we can still read the start of.
+def _blocks(source):
+    """The digests of all blocks of a file, one after the other."""
+    with open(source, "rb") as handle:
+        return b"".join(hashlib.sha256(block).digest() for block in iter(lambda: handle.read(BLOCK), b""))
 
-    Compared in bounded chunks so two large copies are never both held in memory.
-    """
+
+def _beginning(row, marker, source=None):
+    """The state of a half-written copy when every byte of it was ours, or None. This reads all of it.
+
+    With ``source``, the same video built again, any length can be compared. Recovery has only the digests of the
+    blocks, so a copy that stops inside a block is not proven there."""
+    if not marker or row["source_blocks"] is None:
+        return None
     try:
-        found = os.lstat(path)
-        size = os.stat(source).st_size
-        if not stat.S_ISREG(found.st_mode) or found.st_size >= size:
-            return False
-        remaining = found.st_size
-        with open(path, "rb") as handle, open(source, "rb") as origin:
-            while remaining:
-                take = min(1 << 20, remaining)
-                if handle.read(take) != origin.read(take):
-                    return False
-                remaining -= take
-        _remove(path)
-        return True
+        if not stat.S_ISREG(os.lstat(marker).st_mode):
+            return None
+        before = observe.state(marker)
+        with open(marker, "rb") as handle, open(source or os.devnull, "rb") as whole:
+            for n, block in enumerate(iter(lambda: handle.read(BLOCK), b"")):
+                if source:
+                    ours = block == whole.read(len(block))
+                else:
+                    ours = hashlib.sha256(block).digest() == row["source_blocks"][n * 32 : n * 32 + 32]
+                if not ours:
+                    return None
+        return before
     except OSError:
-        return False
+        return None
 
 
-PREFIX_BYTES = 1 << 16
-
-
-def _marker_prefix_proven(row, marker):
-    """Our marker and a real beginning of the recorded bytes, not just the same inode."""
-    if not _marker_is_owned(row, marker):
+def _remove_beginning(marker, proven):
+    """Delete a half-written copy if it is still the file that :func:`_beginning` proved."""
+    if proven is None or observe.state(marker) != proven:
         return False
-    prefix = row.get("source_prefix")
-    size = row.get("intended_size")
-    if prefix is None or size is None:
-        return False
-    prefix = bytes(prefix)
-    try:
-        found = os.lstat(marker)
-    except OSError:
-        return False
-    if not stat.S_ISREG(found.st_mode) or found.st_size >= size or found.st_size <= 0:
-        return False
-    compare = min(found.st_size, len(prefix))
-    if compare <= 0:
-        return False
-    try:
-        with open(marker, "rb") as handle:
-            remaining = compare
-            offset = 0
-            while remaining:
-                take = min(1 << 20, remaining)
-                chunk = handle.read(take)
-                if len(chunk) != take or chunk != prefix[offset:offset + take]:
-                    return False
-                offset += take
-                remaining -= take
-    except OSError:
-        return False
+    _remove(marker)
     return True
 
 
-def _source_ref_ok(store, row):
-    """The recorded source must still be the observed file for this delivery."""
-    ref = row.get("source_ref")
-    if ref is None:
-        return True
-    place = store.db.execute(
-        "SELECT path FROM sighting WHERE source = ? AND until IS NULL ORDER BY id DESC LIMIT 1",
-        (ref,),
+def _clear_leftovers(store, destination, intended, source, at):
+    """Remove what earlier attempts at the same video left behind and recovery could not prove."""
+    for row in delivery(store, destination=destination):
+        if row["state"] == "unresolved" and row["intended_digest"] == intended and row["marker"]:
+            try:
+                if _remove_beginning(row["marker"], _beginning(row, row["marker"], source)):
+                    _advance(store, row["id"], at, "unresolved", state="abandoned", marker=None)
+            except OSError:
+                pass  # it can go the next time
+
+
+def _source_place(db, row):
+    """Where the source of a staged video has to be, or None when another video was recorded there since."""
+    found = db.execute(
+        "SELECT source FROM sighting WHERE path = ? AND until IS NULL ORDER BY id DESC LIMIT 1", (row["source_path"],)
     ).fetchone()
-    if place is None:
-        return False
-    try:
-        seen = observe.observe(os.fsdecode(place["path"]))
-    except Exception:
-        return False
-    try:
-        return store.is_source(ref, seen)
-    except Exception:
-        return False
+    return os.fsdecode(row["source_path"]) if found and found["source"] == row["source_ref"] else None
 
 
-def _marker_is_owned(row, marker):
-    """True when the file at the marker path is the one we created (recorded device and inode)."""
-    if not marker or row.get("marker_device") is None or row.get("marker_inode") is None:
-        return False
+def _source_ahead(store, row):
+    """The state of the source of a staged video, or None when it is not the recorded one. This reads all of it."""
+    if row["source_ref"] is None:
+        return None
     try:
-        found = os.lstat(marker)
+        place = _source_place(store.db, row)
+        seen = None if place is None else observe.observe(place)
+    except (observe.Unusable, OSError):
+        return None
+    return seen.state if seen is not None and store.is_source(row["source_ref"], seen) else None
+
+
+def _source_still(db, row, state):
+    """Whether the source is the file that had this ``state`` when it was observed. Short enough for a locked database."""
+    if row["source_ref"] is None:
+        return True
+    try:
+        place = _source_place(db, row)
+        return None not in (place, state) and observe.state(place) == state
     except OSError:
         return False
-    return (
-        stat.S_ISREG(found.st_mode)
-        and found.st_dev == row["marker_device"]
-        and found.st_ino == row["marker_inode"]
-    )
 
 
 def _replace(source, destination):
@@ -216,9 +231,9 @@ def _folder(destination):
     return os.path.dirname(os.path.abspath(destination)) or "."
 
 
-def _remove_if_ours(path, expected):
-    """Delete a marker only when its bytes are the ones we staged."""
-    if path and digest_file(path) == expected:
+def _remove_if_ours(path, expected, known=None):
+    """Delete a marker only when its bytes are the ones we staged. ``known`` is for a locked database."""
+    if path and (digest_file(path) if known is None else _digest_now(path, known)) == expected:
         _remove(path)
         return True
     return False
@@ -349,7 +364,7 @@ def _last_verified_digest(db, destination):
     return row["installed_digest"] if row else None
 
 
-def gone_elsewhere(db, destination, item, digest=None):
+def gone_elsewhere(db, destination, item, digest=None, read=None):
     """Our verified deliveries that may have been renamed to ``destination`` with their video, newest first.
 
     Each is the last text we verified at another place for the same item, and it is gone from there. The
@@ -357,7 +372,7 @@ def gone_elsewhere(db, destination, item, digest=None):
     in place somewhere is a copy, and an old place that cannot be read proves nothing. A text that is older
     than our last one at ``destination`` for the same recording is out of date there; the text of another
     cut says nothing about it. ``digest`` limits it to a file
-    that was found: an edit or the text of another item is not ours."""
+    that was found: an edit or the text of another item is not ours. ``read`` replaces :func:`digest_file`."""
     rows = db.execute(
         "SELECT d.id, d.destination, d.installed_digest FROM delivery d "
         "JOIN publication p ON p.id = d.publication "
@@ -373,7 +388,7 @@ def gone_elsewhere(db, destination, item, digest=None):
     in_place = set()
     for row in rows:
         try:
-            there = digest_file(row["destination"]) == row["installed_digest"]
+            there = (read or digest_file)(row["destination"]) == row["installed_digest"]
         except OSError:
             there = True
         if there:
@@ -382,7 +397,7 @@ def gone_elsewhere(db, destination, item, digest=None):
 
 
 def publish(store, *, job, worker, attempt, destination, data=None, now=None, restore_from=None,
-            source=None, source_identity=None):
+            source=None, source_seen=None):
     """Publish bytes or a file as the verified output for a reserved generation.
 
     Give either ``data`` bytes (a sidecar) or ``source``, a regular file copied
@@ -392,6 +407,10 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
     required at the start and again right before the swap. The destination may
     be absent or hold our own last verified bytes, also when they were renamed
     together with their video; anything else is refused untouched.
+
+    ``source_seen`` is ``(source, path, state)`` of the video a file was made
+    from. That video must still be there, unchanged, when the file is installed.
+    Videos are read before the database is locked, never while it is.
     """
     at = time.time() if now is None else float(now)
     if not math.isfinite(at):
@@ -426,8 +445,7 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
             raise StoreError("sidecar data must be bytes")
         data = bytes(data)
         intended = digest_bytes(data)
-        intended_size = None
-        source_prefix = None
+        source_blocks = None
     else:
         if not isinstance(source, (str, os.PathLike)):
             raise StoreError("the source file must be a path")
@@ -446,13 +464,13 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
         intended = digest_file(source)
         if intended is None:
             raise Refused("the source is not a readable regular file")
-        intended_size = os.path.getsize(source)
-        with open(source, "rb") as handle:
-            source_prefix = handle.read(PREFIX_BYTES)
-        if source_identity is not None and type(source_identity) is not int:
-            raise StoreError("the expected source identity must be an integer")
+        source_blocks = _blocks(source)
+        if restore_from is not None:
+            raise Refused("a video is built again, not restored")
     db = store.db
     folder = _folder(destination)
+    ref, seen_at, seen_state = source_seen or (None, None, None)
+    known = {}
 
     if not os.path.isdir(folder):
         raise StoreError("the destination folder is not available")
@@ -460,6 +478,16 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
         raise Refused("the destination is a symbolic link")
     if os.path.isdir(destination):
         raise Refused("the destination is a directory")
+
+    ahead = _reservation(db, job, destination)
+    before = db.execute(f"SELECT {COLUMNS} FROM delivery WHERE publication = ?", (ahead["id"],)).fetchone()
+    present = _digest_ahead(destination, known)
+    proven = None
+    if before is not None and before["marker"]:
+        _digest_ahead(before["marker"], known)
+        proven = _beginning(before, before["marker"], source)
+    if present is not None:
+        gone_elsewhere(db, destination, ahead["item"], present, lambda path: _digest_ahead(path, known))
 
     unproven = None
     with _writing(db):
@@ -470,7 +498,7 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
             f"SELECT {COLUMNS} FROM delivery WHERE publication = ?", (publication_id,)
         ).fetchone()
         if row is None:
-            present = digest_file(destination)
+            present = _digest_now(destination, known)
             if restore_from is not None:
                 from .exports import compatible, moved
 
@@ -491,7 +519,9 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                     raise Refused("the export changed before restoration")
             if present is not None:
                 last = _last_verified_digest(db, destination)
-                if last != present and not gone_elsewhere(db, destination, reserve["item"], present):
+                if last != present and not gone_elsewhere(
+                    db, destination, reserve["item"], present, lambda path: _digest_now(path, known)
+                ):
                     raise Refused("the destination is not ours to replace")
             marker = os.path.join(folder, f".captionarr-{secrets.token_hex(6)}.tmp")
             if data is not None and jobs.get(store, job)["desired_revision"].startswith("export-v1:"):
@@ -503,17 +533,17 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                 )
             delivery_id = db.execute(
                 "INSERT INTO delivery (publication, destination, state, prior_digest, "
-                "intended_digest, marker, source_ref, intended_size, source_prefix, created, updated) "
+                "intended_digest, marker, source_ref, source_path, source_blocks, created, updated) "
                 "VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)",
-                (publication_id, destination, present, intended, marker, source_identity,
-                 intended_size, source_prefix, at, at),
+                (publication_id, destination, present, intended, marker, ref,
+                 None if ref is None else os.fsencode(seen_at), source_blocks, at, at),
             ).lastrowid
         else:
             current = _decode(row)
             if current["state"] == "verified":
                 if intended != current["intended_digest"]:
                     raise Refused("a verified delivery cannot be replaced")
-                present = digest_file(destination)
+                present = _digest_now(destination, known)
                 if present == intended and current["installed_digest"] == intended:
                     return current
                 if present is None:
@@ -526,22 +556,20 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
             if current["intended_digest"] != intended:
                 raise Refused("another payload is pending for this publication")
             delivery_id = current["id"]
-            if current["state"] == "pending" and not _remove_if_ours(current["marker"], intended):
-                if _marker_prefix_proven(current, current["marker"]):
-                    _remove(current["marker"])
-                elif current.get("marker_device") is not None and current.get("source_prefix") is not None:
+            if current["state"] == "pending" and not _remove_if_ours(current["marker"], intended, known):
+                if data is not None:
+                    _remove_unfinished(current["marker"], data)
+                elif os.path.lexists(current["marker"]) and not _remove_beginning(current["marker"], proven):
                     unproven = delivery_id
                     db.execute(
                         "UPDATE delivery SET state = 'unresolved', updated = ? WHERE id = ?",
                         (at, delivery_id),
                     )
-                elif data is not None:
-                    _remove_unfinished(current["marker"], data)
-                else:
-                    _remove_unfinished_file(current["marker"], source)
 
     if unproven is not None:
         raise Refused("the staged copy is not the beginning of the recorded bytes")
+    if source is not None:
+        _clear_leftovers(store, destination, intended, source, at)
     current = _get(store, delivery_id)
     marker = current["marker"]
     try:
@@ -550,11 +578,7 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                 if data is not None:
                     _write_temp(marker, data)
                 else:
-                    def remember(found):
-                        _update(store, delivery_id, at,
-                                marker_device=found.st_dev, marker_inode=found.st_ino)
-
-                    _write_temp_from(marker, source, remember)
+                    _write_temp_from(marker, source)
             except OSError:
                 _advance(store, delivery_id, at, "pending", state="failed", marker=None)
                 raise
@@ -575,11 +599,11 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                 raise Refused("the delivery changed underneath")
             current = moved
         if current["state"] == "staged":
-            staged = digest_file(marker) if marker else None
+            staged = _digest_ahead(marker, known) if marker else None
             if staged != intended:
                 _advance(store, delivery_id, at, "staged", state="unresolved")
                 raise StoreError("the staged copy does not match the intended bytes")
-            present = digest_file(destination)
+            present = _digest_ahead(destination, known)
             if present != current["prior_digest"] and present != intended:
                 _advance(store, delivery_id, at, "staged", state="abandoned", marker=None)
                 _remove_if_ours(marker, intended)
@@ -587,13 +611,13 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
             outcome = None
             with _writing(db):
                 _guard(db, job, worker, attempt, destination, publication_id, at)
-                marker_now = digest_file(marker) if marker else None
-                again = digest_file(destination)
+                marker_now = _digest_now(marker, known) if marker else None
+                again = _digest_now(destination, known)
                 if marker_now != intended:
                     outcome = "marker"
                 elif again != current["prior_digest"] and again != intended:
                     outcome = "destination"
-                elif not _source_ref_ok(store, current):
+                elif not _source_still(db, current, seen_state):
                     outcome = "source"
                 elif again != intended:
                     try:
@@ -602,7 +626,7 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                         outcome = "swapped"
                     except OSError:
                         try:
-                            after = digest_file(destination)
+                            after = _digest_now(destination, known)
                         except OSError:
                             outcome = "unknown"
                         else:
@@ -613,7 +637,7 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                             else:
                                 outcome = "unknown"
                 else:
-                    _remove_if_ours(marker, intended)
+                    _remove_if_ours(marker, intended, known)
                     outcome = "swapped"
             if outcome == "marker":
                 _advance(store, delivery_id, at, "staged", state="unresolved")
@@ -653,7 +677,7 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
     except KeyboardInterrupt:
         raise
 
-def _authorized_to_install(store, db, row, at):
+def _authorized_to_install(db, row, at, seen):
     """Recovery may install staged bytes only for the still-active claim of the newest reservation."""
     latest = _latest_publication(db, row["destination"])
     if latest is None or latest["id"] != row["publication"]:
@@ -671,7 +695,7 @@ def _authorized_to_install(store, db, row, at):
     if (
         job is None
         or not _source_current(db, job)
-        or not _source_ref_ok(store, row)
+        or not _source_still(db, row, seen)
         or job["state"] != "claimed"
         or job["worker"] is None
         or job["attempt"] != publication["attempt"]
@@ -699,9 +723,10 @@ def recover(store, *, now=None):
     installed only while the delivery is the newest reservation of the still
     active claim (same worker, attempt, lease and lane); old bytes alone abandon
     the pending intent; anything else is left untouched and marked unresolved.
-    A staged copy that was only half written is removed when the saved text proves
-    it is ours.
-    Authorization and the swap happen in one write transaction.
+    A staged copy that was only half written is removed when the saved text, or the
+    recorded digests of a video, prove that every byte of it is ours.
+    Authorization and the swap happen in one write transaction. Videos are read
+    before and after it.
     """
     at = time.time() if now is None else float(now)
     if not math.isfinite(at):
@@ -715,7 +740,7 @@ def recover(store, *, now=None):
     ).fetchall()
     actions = []
     for row in rows:
-        current = _decode(row)
+        current, known = _decode(row), {}
         delivery_id = current["id"]
         destination = current["destination"]
         marker = current["marker"]
@@ -728,12 +753,11 @@ def recover(store, *, now=None):
                 _update(store, delivery_id, at, state="unresolved")
                 actions.append({"delivery": delivery_id, "action": "unresolved"})
                 continue
-            present = digest_file(destination)
+            present = _digest_ahead(destination, known)
             marker_present = bool(marker) and (os.path.exists(marker) or os.path.islink(marker))
-            marker_ours = marker_present and digest_file(marker) == intended
+            marker_ours = marker_present and _digest_ahead(marker, known) == intended
             if marker_present and not marker_ours:
-                if _marker_prefix_proven(current, marker):
-                    _remove(marker)
+                if _remove_beginning(marker, _beginning(current, marker)):
                     marker_present = False
                 else:
                     saved = _saved_copy(db, intended)
@@ -756,6 +780,7 @@ def recover(store, *, now=None):
             _update(store, delivery_id, at, state="unresolved")
             actions.append({"delivery": delivery_id, "action": "unresolved"})
         else:
+            seen = _source_ahead(store, current)
             try:
                 outcome = None
                 with _writing(db):
@@ -767,30 +792,19 @@ def recover(store, *, now=None):
                     ):
                         outcome = "changed"
                     else:
-                        marker_now = digest_file(marker) if marker else None
+                        marker_now = _digest_now(marker, known) if marker else None
                         marker_now_present = bool(marker) and (
                             os.path.exists(marker) or os.path.islink(marker)
                         )
-                        now_present = digest_file(destination)
+                        now_present = _digest_now(destination, known)
                         if marker_now_present and marker_now != intended:
-                            fresh_row = _decode(fresh)
-                            if _marker_prefix_proven(fresh_row, marker):
-                                try:
-                                    os.unlink(marker)
-                                except OSError:
-                                    pass
-                                marker_now_present = False
-                            else:
-                                db.execute(
-                                    "UPDATE delivery SET state = 'unresolved', updated = ? "
-                                    "WHERE id = ?",
-                                    (at, delivery_id),
-                                )
-                                outcome = "unresolved"
-                        if outcome is not None:
-                            pass
-                        elif not _authorized_to_install(store, db, current, at):
-                            _remove_if_ours(marker, intended)
+                            db.execute(
+                                "UPDATE delivery SET state = 'unresolved', updated = ? WHERE id = ?",
+                                (at, delivery_id),
+                            )
+                            outcome = "unresolved"
+                        elif not _authorized_to_install(db, current, at, seen):
+                            _remove_if_ours(marker, intended, known)
                             db.execute(
                                 "UPDATE delivery SET state = 'abandoned', marker = NULL, updated = ? "
                                 "WHERE id = ?",
@@ -798,7 +812,7 @@ def recover(store, *, now=None):
                             )
                             outcome = "abandoned"
                         elif now_present == intended:
-                            _remove_if_ours(marker, intended)
+                            _remove_if_ours(marker, intended, known)
                             db.execute(
                                 "UPDATE delivery SET state = 'verified', installed_digest = ?, "
                                 "marker = NULL, updated = ? WHERE id = ?",
@@ -824,7 +838,7 @@ def recover(store, *, now=None):
                                 _sync_dir(_folder(destination))
                             except OSError:
                                 try:
-                                    after = digest_file(destination)
+                                    after = _digest_now(destination, known)
                                 except OSError:
                                     after = None
                                     outcome = "waiting"
@@ -838,7 +852,7 @@ def recover(store, *, now=None):
                                         )
                                         outcome = "verified"
                                     elif after == current["prior_digest"]:
-                                        _remove_if_ours(marker, intended)
+                                        _remove_if_ours(marker, intended, known)
                                         db.execute(
                                             "UPDATE delivery SET state = 'failed', marker = NULL, "
                                             "updated = ? WHERE id = ?",
@@ -853,25 +867,22 @@ def recover(store, *, now=None):
                                         )
                                         outcome = "unresolved"
                             else:
-                                try:
-                                    installed = digest_file(destination)
-                                except OSError:
-                                    installed = None
-                                if installed == intended:
-                                    db.execute(
-                                        "UPDATE delivery SET state = 'verified', "
-                                        "installed_digest = ?, marker = NULL, updated = ? "
-                                        "WHERE id = ?",
-                                        (installed, at, delivery_id),
-                                    )
-                                    outcome = "completed"
-                                else:
-                                    db.execute(
-                                        "UPDATE delivery SET state = 'unresolved', updated = ? "
-                                        "WHERE id = ?",
-                                        (at, delivery_id),
-                                    )
-                                    outcome = "unresolved"
+                                db.execute(
+                                    "UPDATE delivery SET state = 'swapped', marker = NULL, updated = ? "
+                                    "WHERE id = ?",
+                                    (at, delivery_id),
+                                )
+                                outcome = "swapped"
+                if outcome == "swapped":
+                    try:
+                        installed = digest_file(destination)
+                    except OSError:
+                        installed = None
+                    result = {"state": "unresolved"}
+                    if installed == intended:
+                        result = {"state": "verified", "installed_digest": installed}
+                    moved = _advance(store, delivery_id, at, "swapped", **result)
+                    outcome = "changed" if moved is None else "completed" if installed == intended else "unresolved"
                 actions.append({"delivery": delivery_id, "action": outcome})
             except OSError:
                 actions.append({"delivery": delivery_id, "action": "waiting"})

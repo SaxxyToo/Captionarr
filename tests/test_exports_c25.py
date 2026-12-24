@@ -141,7 +141,7 @@ class Exports(Fresh):
         link_before = hashlib.sha256(linked.read_bytes()).hexdigest()
         job, attempt = self.reserve(self.destination)
         result = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                             source=str(self.real), destination=str(self.destination),
+                             source=str(self.real), track=self.track, destination=str(self.destination),
                              ass_data=self.ass_data, now=100.0)
         self.assertEqual(result["state"], "verified")
         self.assertTrue(self.destination.is_file())
@@ -157,7 +157,7 @@ class Exports(Fresh):
         before = self.real.read_bytes()
         with self.assertRaises(publish.Refused):
             embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                        source=str(self.real), destination=str(self.real),
+                        source=str(self.real), track=self.track, destination=str(self.real),
                         ass_data=self.ass_data, now=100.0)
         self.assertEqual(self.real.read_bytes(), before)
 
@@ -168,7 +168,7 @@ class Exports(Fresh):
         job, attempt = self.reserve(self.destination)
         with self.assertRaises(publish.Refused):
             embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                        source=str(self.real), destination=str(self.destination),
+                        source=str(self.real), track=self.track, destination=str(self.destination),
                         ass_data=self.ass_data, now=100.0)
         self.assertEqual(self.destination.read_bytes(), before)
         self.assertEqual(self.real.read_bytes(), source_before)
@@ -177,7 +177,7 @@ class Exports(Fresh):
     def test_a_failure_keeps_the_verified_prior_delivery(self):
         job, attempt = self.reserve(self.destination)
         first = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         self.assertEqual(first["state"], "verified")
         prior = self.destination.read_bytes()
@@ -187,7 +187,7 @@ class Exports(Fresh):
         with mock.patch("captionarr.publish._write_temp_from", side_effect=failed):
             with self.assertRaises(OSError):
                 embed.embed(self.store, job=job2, worker="w-1", attempt=attempt2,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=200.0)
         self.assertEqual(self.destination.read_bytes(), prior)
         verified = self.store.db.execute(
@@ -211,10 +211,8 @@ class Exports(Fresh):
     def test_a_half_written_video_stage_is_removed_and_retry_succeeds(self):
         real_write = publish._write_temp_from
 
-        def stop_halfway(path, source, on_created=None):
+        def stop_halfway(path, source):
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
-            if on_created is not None:
-                on_created(os.fstat(descriptor))
             with os.fdopen(descriptor, "wb") as handle:
                 with open(source, "rb") as origin:
                     handle.write(origin.read(64))
@@ -224,37 +222,37 @@ class Exports(Fresh):
         with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_halfway):
             with self.assertRaises(KeyboardInterrupt):
                 embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         marker = self.store.db.execute(
-            "SELECT marker, state, marker_device, marker_inode FROM delivery "
+            "SELECT marker, state FROM delivery "
             "WHERE destination = ? ORDER BY id DESC LIMIT 1", (str(self.destination),)
         ).fetchone()
         self.assertEqual(marker["state"], "pending")
-        self.assertIsNotNone(marker["marker_inode"])
         self.assertTrue(os.path.exists(marker["marker"]))
         self.assertIs(publish._write_temp_from, real_write)
         result = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                             source=str(self.real), destination=str(self.destination),
+                             source=str(self.real), track=self.track, destination=str(self.destination),
                              ass_data=self.ass_data, now=100.0)
         self.assertEqual(result["state"], "verified")
         self.assertEqual([p.name for p in self.destination.parent.iterdir() if p.name.endswith(".tmp")], [])
 
     def test_recover_removes_our_half_written_video_stage(self):
-        def stop_halfway(path, source, on_created=None):
+        def stop_halfway(path, source):
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
-            if on_created is not None:
-                on_created(os.fstat(descriptor))
             with os.fdopen(descriptor, "wb") as handle:
                 with open(source, "rb") as origin:
                     handle.write(origin.read(32))
             raise KeyboardInterrupt
 
+        shorter = mock.patch.object(publish, "BLOCK", 16)  # so that this copy stops after two whole blocks
+        shorter.start()
+        self.addCleanup(shorter.stop)
         job, attempt = self.reserve(self.destination)
         with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_halfway):
             with self.assertRaises(KeyboardInterrupt):
                 embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         row = self.store.db.execute(
             "SELECT id, marker FROM delivery WHERE destination = ? ORDER BY id DESC LIMIT 1",
@@ -270,11 +268,11 @@ class Exports(Fresh):
         with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         self.assertFalse(self.destination.exists())
         result = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                             source=str(self.real), destination=str(self.destination),
+                             source=str(self.real), track=self.track, destination=str(self.destination),
                              ass_data=self.ass_data, now=100.0)
         self.assertEqual(result["state"], "verified")
         self.assertTrue(self.destination.is_file())
@@ -285,7 +283,7 @@ class Exports(Fresh):
 
         job, attempt = self.reserve(self.destination)
         first = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         self.assertEqual(first["state"], "verified")
         prior = self.destination.read_bytes()
@@ -309,12 +307,12 @@ class Exports(Fresh):
         target = self.root / "x.ass"
         with mock.patch("captionarr.embed.build", side_effect=AssertionError("built too early")):
             with self.assertRaises(publish.Refused):
-                embed.embed(self.store, job=1, worker="w", attempt=1, source=str(self.real),
+                embed.embed(self.store, job=1, worker="w", attempt=1, source=str(self.real), track=self.track,
                             destination=str(target), ass_data=self.ass_data, now=100.0)
 
     def test_embed_bad_path_raises_store_error(self):
         with self.assertRaises(StoreError):
-            embed.embed(self.store, job=1, worker="w", attempt=1, source=123,
+            embed.embed(self.store, job=1, worker="w", attempt=1, source=123, track=self.track,
                         destination=str(self.destination), ass_data=self.ass_data, now=100.0)
 
     def test_a_replaced_source_is_refused_before_building(self):
@@ -324,7 +322,7 @@ class Exports(Fresh):
         job, attempt = self.reserve(self.destination)
         with self.assertRaises(publish.Refused):
             embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                        source=str(self.real), destination=str(self.destination),
+                        source=str(self.real), track=self.track, destination=str(self.destination),
                         ass_data=self.ass_data, now=100.0)
         self.assertFalse(self.destination.exists())
 
@@ -345,7 +343,7 @@ class Exports(Fresh):
         with mock.patch("captionarr.embed.build", side_effect=build_then_change):
             with self.assertRaises(publish.Refused):
                 embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         self.assertFalse(self.destination.exists())
         after_dirs = {p.name for p in pathlib.Path(tempfile.gettempdir()).glob("captionarr-embed-*")}
@@ -385,7 +383,7 @@ class Exports(Fresh):
                         return_value=types.SimpleNamespace(free=10)):
             with self.assertRaises(embed.EmbedError) as caught:
                 embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
             self.assertIn("not enough free space at the destination", str(caught.exception))
 
@@ -398,14 +396,14 @@ class Exports(Fresh):
         self.store.record(self.real, observe.observe(self.real))
         with self.assertRaises(publish.Refused):
             embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                        source=str(self.real), destination=str(self.destination),
+                        source=str(self.real), track=self.track, destination=str(self.destination),
                         ass_data=self.ass_data, now=100.0)
         self.assertFalse(self.destination.exists())
 
     def test_a_source_changed_while_staging_is_refused_and_prior_kept(self):
         job, attempt = self.reserve(self.destination)
         first = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         self.assertEqual(first["state"], "verified")
         prior = self.destination.read_bytes()
@@ -415,14 +413,14 @@ class Exports(Fresh):
         other = self.root / "other.mkv"
         tiny_video(other, color="white", frequency=880)
 
-        def stage_then_change(path, source, on_created=None):
-            real_write(path, source, on_created)
+        def stage_then_change(path, source):
+            real_write(path, source)
             os.replace(other, self.real)
 
         with mock.patch("captionarr.publish._write_temp_from", side_effect=stage_then_change):
             with self.assertRaises(publish.Refused):
                 embed.embed(self.store, job=job2, worker="w-1", attempt=attempt2,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=200.0)
         self.assertEqual(self.destination.read_bytes(), prior)
         self.assertEqual(self.store.db.execute(
@@ -433,15 +431,15 @@ class Exports(Fresh):
         # recovery path
         real_write = publish._write_temp_from
 
-        def stop_after_copy(path, source, on_created=None):
-            real_write(path, source, on_created)
+        def stop_after_copy(path, source):
+            real_write(path, source)
             raise KeyboardInterrupt
 
         job, attempt = self.reserve(self.destination, revision="rev-marker-recover")
         with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_after_copy):
             with self.assertRaises(KeyboardInterrupt):
                 embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
         row = self.store.db.execute(
             "SELECT id, marker FROM delivery WHERE destination = ? ORDER BY id DESC LIMIT 1",
@@ -458,7 +456,7 @@ class Exports(Fresh):
         with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_after_copy):
             with self.assertRaises(KeyboardInterrupt):
                 embed.embed(self.store, job=job2, worker="w-1", attempt=attempt2,
-                            source=str(self.real), destination=str(self.destination),
+                            source=str(self.real), track=self.track, destination=str(self.destination),
                             ass_data=self.ass_data, now=200.0)
         row2 = self.store.db.execute(
             "SELECT id, marker FROM delivery WHERE destination = ? ORDER BY id DESC LIMIT 1",
@@ -467,7 +465,7 @@ class Exports(Fresh):
         pathlib.Path(row2["marker"]).write_bytes(b"unrelated bytes written in place\n")
         with self.assertRaises(publish.Refused):
             embed.embed(self.store, job=job2, worker="w-1", attempt=attempt2,
-                        source=str(self.real), destination=str(self.destination),
+                        source=str(self.real), track=self.track, destination=str(self.destination),
                         ass_data=self.ass_data, now=200.0)
         self.assertEqual(pathlib.Path(row2["marker"]).read_bytes(),
                          b"unrelated bytes written in place\n")
@@ -506,6 +504,243 @@ class Exports(Fresh):
 
         data = _formats.srt([render.Cue(1, 2, ("R&B, AT&T, 3 < 4 <3",), (0,))]).decode("utf-8")
         self.assertIn("R&B, AT&T, 3 < 4 <3", data)
+
+    def embed_it(self, job, attempt, now=100.0):
+        return embed.embed(self.store, job=job, worker="w-1", attempt=attempt, source=str(self.real), track=self.track,
+                           destination=str(self.destination), ass_data=self.ass_data, now=now)
+
+    def last(self):
+        return self.store.db.execute("SELECT * FROM delivery ORDER BY id DESC LIMIT 1").fetchone()
+
+    def test_no_video_is_read_while_the_database_is_locked(self):
+        read, watched = [], []
+
+        def only_unlocked(real):
+            def run(path):
+                if os.path.exists(path):
+                    watched.append(path)
+                    if self.store.db.in_transaction:
+                        read.append(path)
+                return real(path)
+            return run
+
+        with (mock.patch.object(publish, "SHORT", 100),
+              mock.patch.object(publish, "digest_file", only_unlocked(publish.digest_file)),
+              mock.patch.object(observe, "observe", only_unlocked(observe.observe))):
+            job, attempt = self.reserve(self.destination)
+            self.assertEqual(self.embed_it(job, attempt)["state"], "verified")
+            self.assertEqual(self.embed_it(job, attempt)["state"], "verified")
+            jobs.complete(self.store, job_id=job, worker="w-1", attempt=attempt, now=100.5)
+            # A second generation over the first, stopped before the swap and finished by recovery.
+            self.ass_data = self.ass_data.replace(b"Hello", b"Hullo")
+            job, attempt = self.reserve(self.destination, revision="second")
+            with mock.patch.object(publish, "_replace", side_effect=KeyboardInterrupt), \
+                    self.assertRaises(KeyboardInterrupt):
+                self.embed_it(job, attempt)
+            self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], ["completed"])
+        self.assertEqual(read, [])
+        self.assertIn(str(self.real), watched)
+        self.assertEqual(self.last()["installed_digest"], publish.digest_file(self.destination))
+
+    def test_a_video_changed_after_it_was_read_decides_nothing(self):
+        job, attempt = self.reserve(self.destination)
+        real = publish._guard
+
+        def edit_then_guard(*args):
+            row = self.last()
+            if row is not None and row["state"] == "staged":
+                with open(row["marker"], "ab") as handle:
+                    handle.write(b"more")
+            return real(*args)
+
+        with mock.patch.object(publish, "SHORT", 100), mock.patch.object(publish, "_guard", edit_then_guard):
+            with self.assertRaises(OSError):
+                self.embed_it(job, attempt)
+        self.assertEqual(self.last()["state"], "staged")
+        self.assertTrue(os.path.exists(self.last()["marker"]))
+        self.assertFalse(self.destination.exists())
+        self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], ["unresolved"])
+        self.assertTrue(os.path.exists(self.last()["marker"]))
+
+    def test_an_empty_staged_file_of_ours_is_removed(self):
+        def stop_at_once(path, source):
+            open(path, "xb").close()
+            raise KeyboardInterrupt
+
+        for recover in (False, True):
+            with self.subTest(recover=recover):
+                self.destination = self.root / f"embedded-{recover}.mkv"
+                job, attempt = self.reserve(self.destination, revision=f"empty-{recover}")
+                with mock.patch.object(publish, "_write_temp_from", stop_at_once), \
+                        self.assertRaises(KeyboardInterrupt):
+                    self.embed_it(job, attempt)
+                marker = self.last()["marker"]
+                self.assertEqual(os.path.getsize(marker), 0)
+                if recover:
+                    self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], ["abandoned"])
+                else:
+                    self.assertEqual(self.embed_it(job, attempt)["state"], "verified")
+                self.assertFalse(os.path.exists(marker))
+                jobs.cancel(self.store, job_id=job, now=102.0)
+
+    def stop_before_the_swap(self):
+        job, attempt = self.reserve(self.destination)
+        with mock.patch.object(publish, "_replace", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.embed_it(job, attempt)
+
+    def test_the_source_is_checked_where_the_job_read_it(self):
+        copy = self.root / "copy.mkv"
+        shutil.copy(self.real, copy)
+        self.store.record(copy, observe.observe(copy))  # the newest sighting of the same source
+        self.stop_before_the_swap()
+        copy.unlink()  # another copy says nothing about the one that was used
+        self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], ["completed"])
+
+    def test_a_replaced_source_is_not_excused_by_another_copy(self):
+        copy = self.root / "copy.mkv"
+        shutil.copy(self.real, copy)
+        self.store.record(copy, observe.observe(copy))
+        self.stop_before_the_swap()
+        marker = self.last()["marker"]
+        tiny_video(self.real, color="white", frequency=880)
+        self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], ["abandoned"])
+        self.assertFalse(self.destination.exists() or os.path.exists(marker))
+
+    def test_a_video_is_not_restored(self):
+        job, attempt = self.reserve(self.destination)
+        with self.assertRaisesRegex(publish.Refused, "built again"):
+            embed.embed(self.store, job=job, worker="w-1", attempt=attempt, source=str(self.real), track=self.track,
+                        destination=str(self.destination), ass_data=self.ass_data, now=100.0, restore_from=1)
+        self.assertIsNone(self.last())
+
+    def test_a_source_recorded_as_another_video_is_not_used(self):
+        self.stop_before_the_swap()
+        other = self.root / "other.mkv"
+        tiny_video(other, color="white", frequency=880)
+        self.store.record(self.real, observe.observe(other))
+        self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], ["abandoned"])
+        self.assertFalse(self.destination.exists())
+
+    def test_a_retry_after_the_whole_copy_was_written(self):
+        real = publish._write_temp_from
+
+        def stop_after_copy(*args):
+            real(*args)
+            raise KeyboardInterrupt
+
+        job, attempt = self.reserve(self.destination)
+        with mock.patch.object(publish, "SHORT", 100):
+            with mock.patch.object(publish, "_write_temp_from", stop_after_copy), \
+                    self.assertRaises(KeyboardInterrupt):
+                self.embed_it(job, attempt)
+            self.assertEqual(self.last()["state"], "pending")
+            self.assertEqual(self.embed_it(job, attempt)["state"], "verified")
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_recovery_reads_back_what_it_installed(self):
+        self.stop_before_the_swap()
+
+        def damage(marker, destination):
+            os.replace(marker, destination)
+            with open(destination, "ab") as handle:
+                handle.write(b"more")
+
+        with mock.patch.object(publish, "_replace", damage):
+            self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], ["unresolved"])
+        self.assertEqual((self.last()["state"], self.last()["installed_digest"]), ("unresolved", None))
+
+    def leave(self, size, tail=b""):
+        """An interrupted copy: the first ``size`` bytes, and then ``tail`` from somebody else."""
+        def stop(path, source):
+            with open(source, "rb") as origin, open(path, "xb") as handle:
+                handle.write(origin.read(size) + tail)
+            raise KeyboardInterrupt
+
+        self.destination = self.root / f"left-{size}-{len(tail)}-{len(list(self.root.iterdir()))}.mkv"
+        job, attempt = self.reserve(self.destination, revision=self.destination.name)
+        with mock.patch.object(publish, "_write_temp_from", stop), self.assertRaises(KeyboardInterrupt):
+            self.embed_it(job, attempt)
+        return job, attempt, pathlib.Path(self.last()["marker"])
+
+    def test_every_byte_of_a_leftover_has_to_be_ours(self):
+        with mock.patch.object(publish, "BLOCK", 1024):
+            for size, tail, retried, recovered in (
+                (2048, b"", "verified", "abandoned"),
+                (2048, b"somebody's", "unresolved", "unresolved"),
+                (2048, b"x" * 1024, "unresolved", "unresolved"),
+                (2100, b"", "verified", "unresolved"),  # the digests cannot prove a part of a block
+            ):
+                with self.subTest(size=size, tail=len(tail)):
+                    job, attempt, marker = self.leave(size, tail)
+                    left = marker.read_bytes()
+                    if retried == "verified":
+                        self.assertEqual(self.embed_it(job, attempt)["state"], retried)
+                        self.assertFalse(marker.exists())
+                    else:
+                        self.assertRaises(publish.Refused, self.embed_it, job, attempt)
+                        self.assertEqual((self.last()["state"], marker.read_bytes()), (retried, left))
+                    jobs.cancel(self.store, job_id=job, now=101.0)
+
+                    job, attempt, marker = self.leave(size, tail)
+                    self.assertEqual([a["action"] for a in publish.recover(self.store, now=101.0)], [recovered])
+                    self.assertEqual(marker.exists(), recovered == "unresolved")
+                    if marker.exists():
+                        self.assertEqual(marker.read_bytes(), left)
+                    jobs.cancel(self.store, job_id=job, now=102.0)
+
+    def test_the_same_sound_at_another_time_is_another_video(self):
+        job, attempt = self.reserve(self.destination)
+        shifted = self.root / "shifted.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(self.real), "-itsoffset", "0.5",
+                        "-i", str(self.real), "-map", "0:v", "-map", "1:a", "-c", "copy", str(shifted)], check=True)
+        os.replace(shifted, self.real)
+        again = self.store.record(self.real, observe.observe(self.real))
+        self.assertNotEqual(again.source, self.track.source)
+        self.assertEqual(self.store.recordings(again.source)[0], self.recording)
+        with self.assertRaisesRegex(publish.Refused, "validated for"):
+            self.embed_it(job, attempt)
+        self.assertFalse(self.destination.exists())
+
+    def test_the_track_has_to_carry_the_recording_of_the_job(self):
+        other = self.root / "other.mkv"
+        tiny_video(other, color="white", frequency=880)
+        seen = self.store.record(other, observe.observe(other))
+        job, attempt = self.reserve(self.destination)
+        self.real, self.track = other, Track(seen.source, 0)
+        with self.assertRaisesRegex(publish.Refused, "this job's recording"):
+            self.embed_it(job, attempt)
+
+    def test_the_next_publication_removes_what_recovery_could_not_prove(self):
+        for tail in (b"", b"somebody's"):
+            with self.subTest(tail=tail), mock.patch.object(publish, "BLOCK", 1024):
+                job, attempt, marker = self.leave(2100, tail)
+                left = marker.read_bytes()
+                publish.recover(self.store, now=101.0)
+                self.assertEqual((self.last()["state"], marker.exists()), ("unresolved", True))
+                old = self.last()["id"]
+                jobs.cancel(self.store, job_id=job, now=101.0)
+                job, attempt = self.reserve(self.destination, revision=f"next {tail}")
+                self.assertEqual(self.embed_it(job, attempt)["state"], "verified")
+                state = self.store.db.execute("SELECT state FROM delivery WHERE id = ?", (old,)).fetchone()[0]
+                self.assertEqual((state, marker.exists()), ("unresolved", True) if tail else ("abandoned", False))
+                if tail:
+                    self.assertEqual(marker.read_bytes(), left)
+                jobs.cancel(self.store, job_id=job, now=102.0)
+
+    def test_a_leftover_edited_after_it_was_proven_stays(self):
+        job, attempt, marker = self.leave(2048)
+        real = publish._guard
+
+        def edit_then_guard(*args):
+            with open(marker, "ab") as handle:
+                handle.write(b"somebody's")
+            return real(*args)
+
+        with mock.patch.object(publish, "_guard", edit_then_guard), self.assertRaises(publish.Refused):
+            self.embed_it(job, attempt)
+        self.assertEqual(self.last()["state"], "unresolved")
+        self.assertTrue(marker.read_bytes().endswith(b"somebody's"))
 
 
 if __name__ == "__main__":

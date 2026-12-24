@@ -156,29 +156,33 @@ def build(source, ass_data, *, language="eng", title="Captionarr", workspace=Non
         raise
 
 
-def _require_observed(store, path, recording):
-    """The file at this path must be the observed source carrying this job's recording."""
+def _require_observed(store, path, track, recording):
+    """The file at this path must be the source the subtitle was validated for, with this job's performance.
+
+    The same sound in another source is not enough, since it can start at another time there."""
     place = os.fsencode(os.path.abspath(path))
     row = store.db.execute(
         "SELECT source FROM sighting WHERE path = ? AND until IS NULL ORDER BY id DESC LIMIT 1",
         (place,),
     ).fetchone()
-    if row is None:
-        raise publish.Refused("the source video is not the observed video at this path")
-    if recording not in store.recordings(row["source"]):
-        raise publish.Refused("the source video at this path is not this job's recording")
+    if row is None or row["source"] != track.source:
+        raise publish.Refused("the video at this path is not the one the subtitle was validated for")
+    if store._track(track.source, track.position)["recording"] != recording:
+        raise publish.Refused("the validated track is not this job's recording")
     try:
         seen = observe.observe(path)
     except Exception as error:  # unreadable or unprobeable file
         raise publish.Refused("the source video cannot be observed") from error
     if not store.is_source(row["source"], seen):
         raise publish.Refused("the source video is not the observed video at this path")
-    return row["source"]
+    return row["source"], path, seen.state
 
 
-def embed(store, *, job, worker, attempt, source, destination, ass_data, now=None,
+def embed(store, *, job, worker, attempt, source, track, destination, ass_data, now=None,
           language="eng", title="Captionarr", restore_from=None, workspace=None):
-    """Build a separate embedded video and publish it through ``publish.publish``."""
+    """Build a separate embedded video and publish it through ``publish.publish``.
+
+    ``track`` is the ``planner.Track`` that ``validation.check`` accepted this subtitle for."""
     if not isinstance(source, (str, os.PathLike)) or not isinstance(destination, (str, os.PathLike)):
         raise StoreError("source and destination must be paths")
     source_text = os.path.normpath(os.path.abspath(os.fspath(source)))
@@ -194,7 +198,7 @@ def embed(store, *, job, worker, attempt, source, destination, ass_data, now=Non
         except OSError:
             pass
     recording = jobs.get(store, job)["recording"]
-    source_id = _require_observed(store, source_text, recording)
+    found = _require_observed(store, source_text, track, recording)
     if not isinstance(ass_data, (bytes, bytearray)) or not bytes(ass_data):
         raise StoreError("the subtitle must be non-empty bytes")
     folder = os.path.dirname(destination_text)
@@ -207,10 +211,10 @@ def embed(store, *, job, worker, attempt, source, destination, ass_data, now=Non
                              workspace=workspace)
     output_folder = output.parent
     try:
-        if _require_observed(store, source_text, recording) != source_id:
+        if _require_observed(store, source_text, track, recording) != found:
             raise publish.Refused("the source video changed during the build")
         return publish.publish(store, job=job, worker=worker, attempt=attempt,
                                destination=destination_text, source=str(output), now=now,
-                               restore_from=restore_from, source_identity=source_id)
+                               restore_from=restore_from, source_seen=found)
     finally:
         shutil.rmtree(output_folder, ignore_errors=True)
