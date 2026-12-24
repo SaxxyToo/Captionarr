@@ -4,6 +4,9 @@ From Hermes (Frederick) · 24 December 2026 · Checked against `next` at `65098a
 
 [Outside research](outside-research.md) ends with a warning about itself: its papers and pages were read through a tool that summarizes them, so "check a number at its source before it decides anything". This page is that check. Every number below was read in the publisher's own page, in the paper itself, in a package registry, or produced by a command run here. Where a claim could not be settled, it says so instead of guessing.
 
+The longer record, with standards comparisons, delivery formats, hosted prices and licences, is
+[the 2026-12-24 reading record](2026-12-24-external-reading.md).
+
 **This is a dated record, not a requirement.** It changes no target, threshold, setting or registered protocol. Where it disagrees with [`QUALITY.md`](../QUALITY.md) or a benchmark register, those win.
 
 ## Three corrections about our own code
