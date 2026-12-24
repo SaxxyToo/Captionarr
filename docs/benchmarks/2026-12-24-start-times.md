@@ -49,9 +49,19 @@ All three have the same words, and the full layout was worked out again for each
 | 3. Cards over 20 characters a second rise by no more than a tenth | **No, +21.5%** | **No, +12.8%** |
 | 4. No show loses more than 2 points | Yes | Yes |
 
-**Condition 3 can be read in two ways.** By number, as written, C fails. C also makes more cards. As a share of all cards the increase is 7.1%, from 6.19% to 6.64%, and C would pass. B fails both ways. The reading by number stands, because changing it after seeing the result would favour C.
+**Condition 3 can be read in three ways,** because the plan did not say what the tenth is of:
 
-By the plan, the question of an aligner now goes to the owner.
+| Rise in fast cards, A to C | Value | C |
+| --- | ---: | --- |
+| Number of cards | +12.8% | Fails |
+| Share of all cards, relative | +7.1% (6.19% to 6.64%) | Passes |
+| Share of all cards, in points | +0.44 | Passes |
+
+B fails the first two (+21.5% and +18.5%), and condition 2 in any case. The reading by number stands, because changing it after seeing the result would favour C.
+
+**Condition 4:** a show with four or more episodes counts as worse only if the interval over its own episodes also lies below 0. No show came that far. The largest loss is 0.36 points, B in show 3, so these intervals were not needed and not computed.
+
+**Two questions go to the owner:** whether to try an aligner, as the plan says, and whether C should go on in spite of the unclear limit. C is a fixed shift and not an aligner. If it goes on, the plan still asks for the check by ear first, and for a setting that is 0 by default.
 
 ## Per show
 
@@ -71,11 +81,11 @@ Starts within 0.25 s, and the range of the episodes' median start against the ca
 | 10 | 4 | 33.06 | 89.17 | 80.91 | −520 to −420 |
 | 11 | 6 | 53.28 | 70.66 | 77.38 | −270 to −210 |
 
-The captions of show 3 belong to another cut. The measure takes out an offset over 0.5 s, so early starts hardly count there. Neither correction can help a show whose starts are late.
+The captions of show 3 belong to another cut. The measure takes out an offset over 0.5 s, so early starts hardly count there. So B gains nothing there (−0.36). Over A, B gains most in shows 10, 5 and 1. Neither correction can help a show whose starts are late.
 
 ## What it says
 
-- **The sound adds little over a fixed shift.** Every show got X = 10 dB, and B does not beat C. B helps most in shows 1 and 10 and least in show 2. Whether music explains that was not looked at.
+- **The sound adds little over a fixed shift.** Every show got X = 10 dB, and B does not beat C. Compared with C, B does best in show 10 (+8.26 points) and worst in show 2 (−18.37). Whether music explains that was not looked at.
 - **Both choices lie at the edge of what was tried,** 10 dB and 400 ms. A larger shift might agree even more. It was not tried, because more searching on the same shows proves little.
 - **A shift of 400 ms may show subtitles after the voice begins.** The layout shows a card up to 220 ms before its first word. Captions that come late themselves would reward that. Only the check by ear could tell.
 - **For orientation:** DubTitlerr's WhisperX words in the same layout reach 77.52% ([first build](2026-12-24-first-build.md)). Their text differs too.
