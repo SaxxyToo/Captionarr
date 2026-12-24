@@ -507,6 +507,37 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.dest.read_bytes(), b"same\n")
         self.assertEqual(self.leftovers(), [])
 
+    def test_first_publish_uses_the_normal_file_mode(self):
+        probe = self.root / "probe.tmp"
+        with open(probe, "wb"):
+            pass
+        expected = os.stat(probe).st_mode & 0o777
+        os.unlink(probe)
+        job, attempt = self.reserve()
+        self.put(job, attempt, b"new\n")
+        self.assertEqual(os.stat(self.dest).st_mode & 0o777, expected)
+
+    def test_path_spellings_share_one_destination_and_generation_history(self):
+        folder = self.root / "p"
+        folder.mkdir()
+        canonical = str(folder / "ep1.ass")
+        dotted = str(folder) + "/./ep1.ass"
+        job, attempt = self.reserve(dotted, revision="rev-one")
+        first = self.put(job, attempt, b"one\n", destination=canonical)
+        self.assertEqual(first["state"], "verified")
+        self.assertEqual((folder / "ep1.ass").read_bytes(), b"one\n")
+        second_job, second_attempt = self.reserve(canonical, revision="rev-two")
+        self.assertEqual(
+            jobs.request_publication(
+                self.store, job_id=second_job, worker="w-1", attempt=second_attempt,
+                destination=dotted, now=T0,
+            ),
+            2,
+        )
+        second = self.put(second_job, second_attempt, b"two\n", destination=dotted)
+        self.assertEqual(second["state"], "verified")
+        self.assertEqual((folder / "ep1.ass").read_bytes(), b"two\n")
+
 
 if __name__ == "__main__":
     unittest.main()

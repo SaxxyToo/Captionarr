@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 
 from .store import StoreError, _writing
@@ -329,6 +330,7 @@ def request_publication(store, *, job_id, worker, attempt, destination, now=None
     at = _now(now)
     _name(worker, "worker")
     _name(destination, "destination")
+    destination = os.path.normpath(destination)
     db = store.db
     with _writing(db):
         job = _active_claim(db, job_id, worker, attempt, at)
@@ -458,6 +460,8 @@ def publications(store, *, item=None, recording=None, destination=None):
     query = "SELECT job, destination, attempt, generation, worker, requested FROM publication"
     filters = []
     params = []
+    if destination is not None:
+        destination = os.path.normpath(destination)
     for column, value in (("item", item), ("recording", recording), ("destination", destination)):
         if value is not None:
             filters.append(f"{column} = ?")

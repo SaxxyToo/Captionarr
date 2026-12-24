@@ -55,12 +55,16 @@ def digest_file(path):
 
 def _write_temp(path, data):
     descriptor = os.open(
-        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
+        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666
     )
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        _remove(path)
+        raise
 
 
 def _replace(source, destination):
@@ -140,14 +144,17 @@ def delivery(store, *, destination=None, publication=None):
     """Delivery records, oldest first; optionally filtered."""
     query = f"SELECT {COLUMNS} FROM delivery"
     filters, params = [], []
-    for column, value in (("destination", destination), ("publication", publication)):
-        if value is not None:
-            filters.append(f"{column} = ?")
-            params.append(value)
+    if publication is not None:
+        filters.append("publication = ?")
+        params.append(publication)
     if filters:
         query += " WHERE " + " AND ".join(filters)
     query += " ORDER BY id"
-    return [_decode(row) for row in store.db.execute(query, params)]
+    rows = [_decode(row) for row in store.db.execute(query, params)]
+    if destination is not None:
+        wanted = os.path.normpath(os.fspath(destination))
+        rows = [row for row in rows if os.path.normpath(row["destination"]) == wanted]
+    return rows
 
 
 def _reservation(db, job, destination):
@@ -161,13 +168,17 @@ def _reservation(db, job, destination):
     return row
 
 
-def _guard(db, job, worker, attempt, destination, publication_id, at):
-    """The job must hold its active claim and be the newest reservation for the destination."""
-    jobs._active_claim(db, job, worker, attempt, at)
-    latest = db.execute(
+def _latest_publication(db, destination):
+    return db.execute(
         "SELECT id, job, attempt FROM publication WHERE destination = ? ORDER BY id DESC LIMIT 1",
         (destination,),
     ).fetchone()
+
+
+def _guard(db, job, worker, attempt, destination, publication_id, at):
+    """The job must hold its active claim and be the newest reservation for the destination."""
+    jobs._active_claim(db, job, worker, attempt, at)
+    latest = _latest_publication(db, destination)
     if (
         latest is None
         or latest["id"] != publication_id
@@ -208,6 +219,7 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
         raise StoreError("destination must be valid text") from error
     if not destination.lower().endswith(SUBTITLE_SUFFIXES):
         raise Refused("the destination is not a subtitle file")
+    destination = os.path.normpath(destination)
     if not isinstance(data, (bytes, bytearray)):
         raise StoreError("sidecar data must be bytes")
     data = bytes(data)
@@ -266,18 +278,26 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
     try:
         if current["state"] == "pending":
             existed = os.path.exists(marker) or os.path.islink(marker)
-            created_marker = not existed
             try:
                 _write_temp(marker, data)
+                created_marker = not existed
             except OSError:
                 _advance(store, delivery_id, at, "pending", state="failed", marker=None)
-                if not existed:
-                    _remove(marker)
-                    created_marker = False
                 raise
+            mode = None
+            if current["prior_digest"] is not None:
+                try:
+                    mode = os.stat(destination).st_mode & 0o7777
+                except OSError:
+                    mode = None
+            if mode is not None:
+                try:
+                    os.chmod(marker, mode)
+                except OSError:
+                    pass
             moved = _advance(store, delivery_id, at, "pending", state="staged")
             if moved is None:
-                _remove(marker)
+                _remove_if_ours(marker, intended)
                 raise Refused("the delivery changed underneath")
             current = moved
         if current["state"] == "staged":
@@ -290,14 +310,12 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
                 _advance(store, delivery_id, at, "staged", state="abandoned", marker=None)
                 _remove_if_ours(marker, intended)
                 raise Refused("the destination changed since the intent was made")
-            if present == current["prior_digest"] and present is not None:
-                try:
-                    os.chmod(marker, os.stat(destination).st_mode & 0o7777)
-                except OSError:
-                    pass
             with _writing(db):
                 _guard(db, job, worker, attempt, destination, publication_id, at)
-                if present != intended:
+                again = digest_file(destination)
+                if again != current["prior_digest"] and again != intended:
+                    raise Refused("the destination changed since the intent was made")
+                if again != intended:
                     _replace(marker, destination)
                     _sync_dir(folder)
                 else:
@@ -325,17 +343,14 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
         if current["state"] in ("pending", "staged") and (
             created_marker or current["state"] == "staged"
         ):
-            _remove(marker)
+            _remove_if_ours(marker, intended)
             _advance(store, delivery_id, at, current["state"], state="failed", marker=None)
         raise
 
 
 def _authorized_to_install(db, row, at):
     """Recovery may install staged bytes only for the still-active claim of the newest reservation."""
-    latest = db.execute(
-        "SELECT id FROM publication WHERE destination = ? ORDER BY id DESC LIMIT 1",
-        (row["destination"],),
-    ).fetchone()
+    latest = _latest_publication(db, row["destination"])
     if latest is None or latest["id"] != row["publication"]:
         return False
     publication = db.execute(
@@ -361,7 +376,11 @@ def _authorized_to_install(db, row, at):
         "SELECT fence, active_job FROM job_lane WHERE item = ? AND recording = ? AND action = ?",
         (job["item"], job["recording"], job["action"]),
     ).fetchone()
-    return lane is not None and lane["fence"] == job["fence"] and lane["active_job"] == publication["job"]
+    return (
+        lane is not None
+        and lane["fence"] == job["fence"]
+        and lane["active_job"] == publication["job"]
+    )
 
 
 def recover(store, *, now=None):
@@ -370,9 +389,10 @@ def recover(store, *, now=None):
     A missing or unreadable destination folder leaves the row untouched and is
     reported as waiting; other unreadable destinations do not stop later rows.
     New bytes already installed are recorded as verified; staged bytes are
-    installed only while the delivery is the newest reservation of an active
-    job; old bytes alone abandon the pending intent; anything else is left
-    untouched and marked unresolved.
+    installed only while the delivery is the newest reservation of the still
+    active claim (same worker, attempt, lease and lane); old bytes alone abandon
+    the pending intent; anything else is left untouched and marked unresolved.
+    Authorization and the swap happen in one write transaction.
     """
     at = time.time() if now is None else float(now)
     if not math.isfinite(at):
@@ -398,44 +418,79 @@ def recover(store, *, now=None):
                 actions.append({"delivery": delivery_id, "action": "unresolved"})
                 continue
             present = digest_file(destination)
+            marker_present = bool(marker) and (os.path.exists(marker) or os.path.islink(marker))
+            marker_ours = marker_present and digest_file(marker) == intended
         except OSError:
             actions.append({"delivery": delivery_id, "action": "waiting"})
             continue
-        marker_present = bool(marker) and (os.path.exists(marker) or os.path.islink(marker))
-        marker_ours = marker_present and digest_file(marker) == intended
         if present == intended:
-            _remove_if_ours(marker, intended)
+            try:
+                _remove_if_ours(marker, intended)
+            except OSError:
+                pass
             _update(store, delivery_id, at, state="verified", installed_digest=intended, marker=None)
             actions.append({"delivery": delivery_id, "action": "verified"})
-        elif present == current["prior_digest"]:
-            if marker_present and not marker_ours:
-                _update(store, delivery_id, at, state="unresolved")
-                actions.append({"delivery": delivery_id, "action": "unresolved"})
-            elif not _authorized_to_install(db, current, at):
-                _remove_if_ours(marker, intended)
-                _update(store, delivery_id, at, state="abandoned", marker=None)
-                actions.append({"delivery": delivery_id, "action": "abandoned"})
-            elif marker_ours:
-                try:
-                    _replace(marker, destination)
-                    _sync_dir(_folder(destination))
-                except OSError:
-                    _remove_if_ours(marker, intended)
-                    _update(store, delivery_id, at, state="failed", marker=None)
-                    actions.append({"delivery": delivery_id, "action": "failed"})
-                    continue
-                installed = digest_file(destination)
-                if installed == intended:
-                    _update(store, delivery_id, at, state="verified", installed_digest=installed,
-                            marker=None)
-                    actions.append({"delivery": delivery_id, "action": "completed"})
-                else:
-                    _update(store, delivery_id, at, state="unresolved")
-                    actions.append({"delivery": delivery_id, "action": "unresolved"})
-            else:
-                _update(store, delivery_id, at, state="abandoned", marker=None)
-                actions.append({"delivery": delivery_id, "action": "abandoned"})
-        else:
+        elif present != current["prior_digest"]:
             _update(store, delivery_id, at, state="unresolved")
             actions.append({"delivery": delivery_id, "action": "unresolved"})
+        elif marker_present and not marker_ours:
+            _update(store, delivery_id, at, state="unresolved")
+            actions.append({"delivery": delivery_id, "action": "unresolved"})
+        else:
+            try:
+                with _writing(db):
+                    fresh = db.execute(
+                        f"SELECT {COLUMNS} FROM delivery WHERE id = ?", (delivery_id,)
+                    ).fetchone()
+                    if fresh is None or _decode(fresh)["state"] not in (
+                        "pending", "staged", "swapped"
+                    ):
+                        actions.append({"delivery": delivery_id, "action": "changed"})
+                        continue
+                    if not _authorized_to_install(db, current, at):
+                        _remove_if_ours(marker, intended)
+                        db.execute(
+                            "UPDATE delivery SET state = 'abandoned', marker = NULL, updated = ? "
+                            "WHERE id = ?",
+                            (at, delivery_id),
+                        )
+                        actions.append({"delivery": delivery_id, "action": "abandoned"})
+                        continue
+                    if not marker_ours:
+                        db.execute(
+                            "UPDATE delivery SET state = 'abandoned', marker = NULL, updated = ? "
+                            "WHERE id = ?",
+                            (at, delivery_id),
+                        )
+                        actions.append({"delivery": delivery_id, "action": "abandoned"})
+                        continue
+                    try:
+                        _replace(marker, destination)
+                        _sync_dir(_folder(destination))
+                    except OSError:
+                        _remove_if_ours(marker, intended)
+                        db.execute(
+                            "UPDATE delivery SET state = 'failed', marker = NULL, updated = ? "
+                            "WHERE id = ?",
+                            (at, delivery_id),
+                        )
+                        actions.append({"delivery": delivery_id, "action": "failed"})
+                        continue
+                    installed = digest_file(destination)
+                    if installed == intended:
+                        db.execute(
+                            "UPDATE delivery SET state = 'verified', installed_digest = ?, "
+                            "marker = NULL, updated = ? WHERE id = ?",
+                            (installed, at, delivery_id),
+                        )
+                        actions.append({"delivery": delivery_id, "action": "completed"})
+                    else:
+                        db.execute(
+                            "UPDATE delivery SET state = 'unresolved', updated = ? WHERE id = ?",
+                            (at, delivery_id),
+                        )
+                        actions.append({"delivery": delivery_id, "action": "unresolved"})
+            except OSError:
+                actions.append({"delivery": delivery_id, "action": "waiting"})
+                continue
     return actions
