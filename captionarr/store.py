@@ -286,7 +286,8 @@ class Store:
         return row["cut"]
 
     def fits(self, source: int, position: int, other_source: int, other_position: int) -> str:
-        """Whether words heard in one audio stream, and their times, hold for another: ``same``, ``other``, ``unknown``.
+        """Whether words heard in one audio stream, and their times, hold for another: ``same``, ``other`` or
+        ``unknown``.
 
         The same dub is not enough: a gap in the sound or another start moves the times. ``unknown`` only ever means that
         the dubs have no verdict yet, so an answer always ends the question."""
