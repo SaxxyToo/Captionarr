@@ -187,7 +187,7 @@ signal or available capacity changes. Age deferred work when normal admission re
 
 ## Speech and text
 
-Choose a measured model for the hardware with an advanced override. Record the actual prompt dispatched. Start with one primary pass. Combine detected speech, confidence, gaps, abrupt endings, disagreement and translation cues. Retry only supported spans with bounded additional work. Compare channel selection, normalization and isolation to untreated audio before admission. Models can evaluate candidates, flag conflicts, repair supported wording and request another listen. Never grant a language model authority to invent dialogue.
+Choose a measured model for the hardware with an advanced override. A remote speech or text service is admitted only under the [provider contract](PROVIDERS.md): word times or a registered aligner, a declared price, recorded consent, a reserved and reconciled cost, and no silent fallback. Record the actual prompt dispatched. Start with one primary pass. Combine detected speech, confidence, gaps, abrupt endings, disagreement and translation cues. Retry only supported spans with bounded additional work. Compare channel selection, normalization and isolation to untreated audio before admission. Models can evaluate candidates, flag conflicts, repair supported wording and request another listen. Never grant a language model authority to invent dialogue.
 
 Render after repair. Persist speech time separately from screen time. Generate distinct output identities per performance, language and format. Preserve earlier bytes for comparison. The publisher owns writes. Neither the editor nor a worker can publish through a separate path.
 
