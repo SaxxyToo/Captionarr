@@ -175,9 +175,18 @@ def _latest_publication(db, destination):
     ).fetchone()
 
 
+def _source_current(db, job):
+    from .exports import current
+
+    key = job["desired_revision"]
+    return not key.startswith("export-v1:") or current(db, key, job["item"], job["recording"])
+
+
 def _guard(db, job, worker, attempt, destination, publication_id, at):
     """The job must hold its active claim and be the newest reservation for the destination."""
-    jobs._active_claim(db, job, worker, attempt, at)
+    claim = jobs._active_claim(db, job, worker, attempt, at)
+    if not _source_current(db, claim):
+        raise Refused("export source changed")
     latest = _latest_publication(db, destination)
     if (
         latest is None
@@ -197,7 +206,7 @@ def _last_verified_digest(db, destination):
     return row["installed_digest"] if row else None
 
 
-def publish(store, *, job, worker, attempt, destination, data, now=None):
+def publish(store, *, job, worker, attempt, destination, data, now=None, restore_from=None):
     """Publish bytes as the verified sidecar for a reserved generation.
 
     The job's active claim (worker, attempt, lease, lane generation) and the
@@ -245,11 +254,26 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
         ).fetchone()
         if row is None:
             present = digest_file(destination)
+            if restore_from is not None:
+                latest = db.execute(
+                    "SELECT id, installed_digest FROM delivery WHERE destination = ? "
+                    "AND state = 'verified' ORDER BY id DESC LIMIT 1", (destination,)
+                ).fetchone()
+                if (present is not None or latest is None or latest["id"] != restore_from
+                        or latest["installed_digest"] != intended):
+                    raise Refused("the export changed before restoration")
             if present is not None:
                 last = _last_verified_digest(db, destination)
                 if last is None or last != present:
                     raise Refused("the destination is not ours to replace")
             marker = os.path.join(folder, f".captionarr-{secrets.token_hex(6)}.tmp")
+            if jobs.get(store, job)["desired_revision"].startswith("export-v1:"):
+                db.execute(
+                    "INSERT INTO export_copy (digest, data) VALUES (?, ?) "
+                    "ON CONFLICT(digest) DO UPDATE SET data = excluded.data "
+                    "WHERE export_copy.data != excluded.data",
+                    (intended, data),
+                )
             delivery_id = db.execute(
                 "INSERT INTO delivery (publication, destination, state, prior_digest, "
                 "intended_digest, marker, created, updated) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)",
@@ -383,12 +407,13 @@ def _authorized_to_install(db, row, at):
     if publication is None:
         return False
     job = db.execute(
-        "SELECT state, worker, attempt, lease_until, fence, item, recording, action "
+        "SELECT state, worker, attempt, lease_until, fence, item, recording, action, desired_revision "
         "FROM job WHERE id = ?",
         (publication["job"],),
     ).fetchone()
     if (
         job is None
+        or not _source_current(db, job)
         or job["state"] != "claimed"
         or job["worker"] is None
         or job["attempt"] != publication["attempt"]

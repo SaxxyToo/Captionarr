@@ -177,4 +177,10 @@ DELIVERY = (
     ("DROP TABLE delivery",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY)
+# Only a verified delivery can authorize reuse. A digest can serve multiple generations.
+EXPORTS = (
+    ("CREATE TABLE export_copy (digest TEXT PRIMARY KEY, data BLOB NOT NULL) STRICT",),
+    ("DROP TABLE export_copy",),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS)
