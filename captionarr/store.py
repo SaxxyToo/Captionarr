@@ -193,17 +193,24 @@ class Store:
 
     def _source(self, cut: int, seen: Observation) -> int | None:
         """The source of this cut with exactly these audio streams, in this order and at these times."""
-        for row in self._all("SELECT id FROM source WHERE cut = ? ORDER BY id", cut):
-            old = self._tracks(row["id"])
-            if len(old) == len(seen.audio) and all(
-                a["fingerprint"] == b.fingerprint
-                and a["language"] == b.language
-                and _near([a["offset"] * 1000], [(b.start - seen.picture.start) * 1000])
-                and _near(json.loads(a["marks"]), b.marks)
-                for a, b in zip(old, seen.audio, strict=True)
-            ):
-                return row["id"]
-        return None
+        rows = self._all("SELECT id FROM source WHERE cut = ? ORDER BY id", cut)
+        return next((row["id"] for row in rows if self._carries(row["id"], seen)), None)
+
+    def _carries(self, source: int, seen: Observation) -> bool:
+        old = self._tracks(source)
+        return len(old) == len(seen.audio) and all(
+            a["fingerprint"] == b.fingerprint
+            and a["language"] == b.language
+            and _near([a["offset"] * 1000], [(b.start - seen.picture.start) * 1000])
+            and _near(json.loads(a["marks"]), b.marks)
+            for a, b in zip(old, seen.audio, strict=True)
+        )
+
+    def is_source(self, source: int, seen: Observation) -> bool:
+        """Whether ``seen`` is this recorded source: the same picture, and the same audio streams in the same order."""
+        cut = self._one("SELECT fingerprint, marks FROM cut WHERE id = ?", self.cut_of(source))
+        picture = cut["fingerprint"] == seen.picture.fingerprint and _near(json.loads(cut["marks"]), seen.picture.marks)
+        return picture and self._carries(source, seen)
 
     def record(self, path, seen: Observation, item: int | None = None) -> Seen:
         """Notes that ``path`` holds this video now.
@@ -278,10 +285,6 @@ class Store:
     def recordings(self, source: int) -> list[int]:
         """The recording in each audio stream of a source, by position."""
         return [t["recording"] for t in self._tracks(source)]
-
-    def languages(self, source: int) -> list[str | None]:
-        """The language in the file for each audio stream of a source, by position."""
-        return [t["language"] for t in self._tracks(source)]
 
     def cut_of(self, source: int) -> int:
         row = self._one("SELECT cut FROM source WHERE id = ?", source)

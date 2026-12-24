@@ -7,12 +7,16 @@ import subprocess
 import tempfile
 import unittest
 
-from captionarr import selection as sel
-from captionarr.observe import Audio, Observation, Stream, Unusable
-from captionarr.selection import Label, classify, labels, select
+from captionarr.observe import Audio, Observation, Stream, observe
+from captionarr.selection import classify, select
 from captionarr.store import Store, StoreError
 
 PICTURE = Stream("picture", 0.0, 10.0, (10000,))
+
+
+def Label(position, title="", **marks):
+    """What a file says about the stream at ``position``."""
+    return position, {"title": title, **marks}
 
 
 def audio(name, spoken="eng", channels=2):
@@ -28,15 +32,20 @@ class Selecting(unittest.TestCase):
 
     def record(self, *streams, picture=PICTURE):
         tracks = tuple(dataclasses.replace(s, position=n) for n, s in enumerate(streams))
-        self.seen = self.store.record("/synthetic/episode.mkv", Observation(picture, tracks))
+        self.video = Observation(picture, tracks)
+        self.seen = self.store.record("/synthetic/episode.mkv", self.video)
         self.heard = self.store.recordings(self.seen.source)
 
+    def labelled(self, *found):
+        given = dict(found)
+        tracks = tuple(dataclasses.replace(a, **given.get(a.position, {})) for a in self.video.audio)
+        return dataclasses.replace(self.video, audio=tracks)
+
     def select(self, *found):
-        given = {label.position: label for label in found}
-        found = tuple(given.get(n, Label(n)) for n in range(len(self.heard)))
+        video = self.labelled(*found)
         before = list(self.store.db.iterdump())
-        first = select(self.store, self.seen.source, found)
-        self.assertEqual(select(self.store, self.seen.source, found), first)
+        first = select(self.store, self.seen.source, video)
+        self.assertEqual(select(self.store, self.seen.source, video), first)
         self.assertEqual(list(self.store.db.iterdump()), before)
         if first.question:
             self.assertEqual(first.outputs, ())
@@ -131,11 +140,27 @@ class Selecting(unittest.TestCase):
         got = self.select()
         self.assertEqual((self.kinds(got), self.positions(got)), (["dub", "unclear"], [(0,)]))
 
-    def test_labels_of_another_file_are_refused(self):
-        self.record(audio("dub"))
-        for found in ((), (Label(0), Label(1)), (Label(1),)):
+    def test_a_file_that_was_replaced_is_refused(self):
+        talk, dub = audio("talk"), audio("dub")
+        self.record(talk, dub)
+        source = self.seen.source
+        self.assertEqual(self.positions(self.select(Label(0, "Commentary"))), [(1,)])
+        # The same two streams in the other order: these titles would make the commentary the dub.
+        self.record(dub, talk)
+        with self.assertRaises(StoreError):
+            select(self.store, source, self.labelled(Label(1, "Commentary")))
+        self.assertEqual(self.positions(self.select(Label(1, "Commentary"))), [(0,)])
+        late = dataclasses.replace(PICTURE, marks=(12000,))
+        for picture, streams in (
+            (PICTURE, (talk,)),
+            (PICTURE, (talk, dub, dub)),
+            (PICTURE, (talk, audio("dub", "jpn"))),
+            (dataclasses.replace(PICTURE, fingerprint="another"), (talk, dub)),
+            (late, (talk, dub)),
+        ):
+            self.record(*streams, picture=picture)
             with self.assertRaises(StoreError):
-                select(self.store, self.seen.source, found)
+                select(self.store, source, self.video)
 
 
 class Classes(unittest.TestCase):
@@ -143,6 +168,8 @@ class Classes(unittest.TestCase):
         for spoken, label, kind in (
             ("eng", Label(0, "Director's COMMENTARY"), "commentary"),
             (None, Label(0, "Commentaries"), "commentary"),
+            ("eng", Label(0, "English_Commentary_2ch"), "commentary"),
+            ("eng", Label(0, "Director's Comments"), "commentary"),
             ("eng", Label(0, "English", descriptive=True), "descriptive"),
             ("eng", Label(0, "English - Audio Description"), "descriptive"),
             ("eng", Label(0, "Isolated Score"), "unclear"),
@@ -155,8 +182,9 @@ class Classes(unittest.TestCase):
             ("eng", Label(0, "Surround 5.1"), "dub"),
             ("eng", Label(0), "dub"),
         ):
-            with self.subTest(label.title, spoken=spoken):
-                self.assertEqual(classify(spoken, label)[0], kind)
+            with self.subTest(label[1]["title"], spoken=spoken):
+                seen = dataclasses.replace(audio("sound", spoken), **label[1])
+                self.assertEqual(classify(seen)[0], kind)
 
 
 class Reading(unittest.TestCase):
@@ -169,25 +197,15 @@ class Reading(unittest.TestCase):
             maps = [x for n in range(4) for x in ("-map", str(n))]
             run = ["ffmpeg", "-v", "error", "-nostdin", *made, *maps, "-c:v", "ffv1", "-c:a", "flac", *marks]
             subprocess.run([*run, f"file:{video}"], check=True)
-            self.assertEqual(
-                labels(video),
-                (Label(0, "Cast commentary", default=True, comment=True), Label(1, descriptive=True), Label(2)),
-            )
-
-    def test_a_name_with_a_colon_is_a_name(self):
-        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
-            run = ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=d=1", "file:Re:made.mkv"]
-            subprocess.run(run, check=True)
-            self.assertEqual(len(labels("Re:made.mkv")), 1)
-
-    def test_a_file_that_is_no_video_is_refused_without_its_name(self):
-        with tempfile.TemporaryDirectory() as folder:
-            bad = pathlib.Path(folder) / "private-name.mkv"
-            bad.write_bytes(b"not a video")
-            with self.assertRaises(Unusable) as caught:
-                sel.labels(bad)
-            self.assertEqual(caught.exception.reason, "unreadable")
-            self.assertNotIn("private-name", str(caught.exception))
+            seen = observe(video)
+            self.assertEqual([a.title for a in seen.audio], ["Cast commentary", "", ""])
+            marks = [(a.default, a.comment, a.descriptive) for a in seen.audio]
+            self.assertEqual(marks, [(True, True, False), (False, False, True), (False, False, False)])
+            self.assertNotIn("Cast", repr(seen))
+            with contextlib.closing(Store(pathlib.Path(folder) / "state")) as store:
+                source = store.record(video, seen).source
+                self.assertNotIn("Cast", "".join(store.db.iterdump()))
+                self.assertEqual([s.kind for s in select(store, source, seen).streams][:2], ["commentary", "descriptive"])
 
 
 if __name__ == "__main__":

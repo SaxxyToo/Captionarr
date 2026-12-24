@@ -8,31 +8,16 @@ as default never decide; players and release groups set them for other reasons. 
 from __future__ import annotations
 
 import itertools
-import json
-import os
 import re
-import subprocess
 from dataclasses import dataclass
 
-from .languages import language
-from .observe import Unusable
+from .observe import Audio, Observation
 from .store import Store, StoreError
 
-COMMENTARY = re.compile(r"\bcommentar(?:y|ies)\b", re.IGNORECASE)
+COMMENTARY = re.compile(r"(?:\b|_)(?:commentar(?:y|ies)|comments)(?:\b|_)", re.IGNORECASE)
 DESCRIPTIVE = re.compile(r"\b(?:audio descriptions?|descriptive|described video|dvs)\b", re.IGNORECASE)
 NO_SPEECH = re.compile(r"\b(?:isolated (?:score|music)|music only|music (?:and|&) effects|m&e)\b", re.IGNORECASE)
 ENGLISH, JAPANESE = (re.compile(rf"\b{word}\b", re.IGNORECASE) for word in ("english", "japanese"))
-
-
-@dataclass(frozen=True)
-class Label:
-    """What the file says about one audio stream. None of it identifies the sound."""
-
-    position: int
-    title: str = ""
-    default: bool = False
-    comment: bool = False
-    descriptive: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,43 +47,20 @@ class Selection:
     unsure: tuple[tuple[int, int], ...] = ()  # pairs of streams that need a verdict
 
 
-def labels(video) -> tuple[Label, ...]:
-    """Raises :class:`Unusable` for a file that cannot be read. Titles stay with the caller and are never stored."""
-    show = "stream=index:stream_tags=title:stream_disposition=default,comment,visual_impaired,descriptions"
-    args = ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", show, "-of", "json"]
-    done = subprocess.run(
-        [*args, os.path.abspath(video)], capture_output=True, stdin=subprocess.DEVNULL, check=False
-    )
-    if done.returncode:
-        raise Unusable("unreadable", "FFprobe cannot read this file")
-    found = []
-    for n, stream in enumerate(json.loads(done.stdout).get("streams", [])):
-        marks = stream.get("disposition", {})
-        found.append(
-            Label(
-                n,
-                str(stream.get("tags", {}).get("title") or ""),
-                bool(marks.get("default")),
-                bool(marks.get("comment")),
-                bool(marks.get("visual_impaired") or marks.get("descriptions")),
-            )
-        )
-    return tuple(found)
-
-
-def classify(spoken: str | None, label: Label) -> tuple[str, str]:
-    """The class of one stream and a fixed word for the reason. ``spoken`` is the language in its stored form."""
-    if label.comment:
+def classify(audio: Audio) -> tuple[str, str]:
+    """The class of one stream and a fixed word for the reason."""
+    spoken = audio.language
+    if audio.comment:
         return "commentary", "marked"
-    if COMMENTARY.search(label.title):
+    if COMMENTARY.search(audio.title):
         return "commentary", "title"
-    if label.descriptive:
+    if audio.descriptive:
         return "descriptive", "marked"
-    if DESCRIPTIVE.search(label.title):
+    if DESCRIPTIVE.search(audio.title):
         return "descriptive", "title"
-    if NO_SPEECH.search(label.title):
+    if NO_SPEECH.search(audio.title):
         return "unclear", "title_no_speech"
-    english, japanese = bool(ENGLISH.search(label.title)), bool(JAPANESE.search(label.title))
+    english, japanese = bool(ENGLISH.search(audio.title)), bool(JAPANESE.search(audio.title))
     if spoken is None:
         return "unclear", "no_language"
     if (spoken == "eng" and japanese and not english) or (spoken != "eng" and english and not japanese):
@@ -117,16 +79,15 @@ def _outputs(store: Store, source: int, positions) -> tuple[Output, ...]:
     )
 
 
-def select(store: Store, source: int, found: tuple[Label, ...]) -> Selection:
-    """The outputs for a recorded source whose streams are labelled ``found``, or the question that comes first."""
+def select(store: Store, source: int, seen: Observation) -> Selection:
+    """The outputs for a recorded source, or the question that comes first.
+
+    ``seen`` holds the titles and marks, which are not stored. They were read together with the sound, so those of a file
+    that has replaced this source are refused instead of landing on the wrong stream."""
     with store.reading():
-        tracks = store.languages(source)
-        if [label.position for label in found] != list(range(len(tracks))):
-            raise StoreError("the labels do not belong to this source")
-        streams = tuple(
-            Stream(label.position, *classify(spoken, label), label.default)
-            for spoken, label in zip(tracks, found, strict=True)
-        )
+        if not store.is_source(source, seen):
+            raise StoreError("what was seen is not this source")
+        streams = tuple(Stream(a.position, *classify(a), a.default) for a in seen.audio)
 
         def answer(outputs=(), question=None, unsure=()):
             return Selection(streams, tuple(outputs), question, tuple(unsure))
