@@ -212,4 +212,17 @@ DECISIONS = (
     ("DROP TABLE decision",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS)
+VIDEOS = (
+    (
+        "ALTER TABLE delivery ADD COLUMN source_ref INTEGER",
+        "ALTER TABLE delivery ADD COLUMN source_path BLOB",
+        "ALTER TABLE delivery ADD COLUMN source_blocks BLOB",
+    ),
+    (
+        "ALTER TABLE delivery DROP COLUMN source_blocks",
+        "ALTER TABLE delivery DROP COLUMN source_path",
+        "ALTER TABLE delivery DROP COLUMN source_ref",
+    ),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS)
