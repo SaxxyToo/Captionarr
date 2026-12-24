@@ -64,12 +64,15 @@ class Observing(unittest.TestCase):
             shutil.copyfile(FILES["surround"], moved)
             os.utime(moved, (1, 1))
             self.assertEqual(observe(moved), SEEN["surround"])
-            other = pathlib.Path(folder) / "other.mp4"
-            args = ["ffmpeg", "-v", "error", "-nostdin", "-i", moved, "-map", "0:V", "-map", "0:a", "-c", "copy"]
-            subprocess.run([*args, "-strict", "-2", other], check=True)
-            seen = observe(other)
-            self.assertEqual(seen.picture.fingerprint, SEEN["surround"].picture.fingerprint)
-            self.assertEqual([a.fingerprint for a in seen.audio], [a.fingerprint for a in SEEN["surround"].audio])
+            # MP4 cannot hold the picture format of the made-up episodes everywhere, so this pair is made here.
+            first, second = pathlib.Path(folder) / "first.mkv", pathlib.Path(folder) / "second.mp4"
+            made = ["-f", "lavfi", "-i", "testsrc=d=4:s=64x36", "-f", "lavfi", "-i", "sine=d=4"]
+            run = ["ffmpeg", "-v", "error", "-nostdin"]
+            subprocess.run([*run, *made, "-c:v", "mpeg4", "-c:a", "aac", first], check=True)
+            subprocess.run([*run, "-i", first, "-c", "copy", second], check=True)
+            a, b = observe(first), observe(second)
+            self.assertEqual(a.picture.fingerprint, b.picture.fingerprint)
+            self.assertEqual([x.fingerprint for x in a.audio], [x.fingerprint for x in b.audio])
 
     def test_two_mixes_and_two_dubs_sound_different_over_one_picture(self):
         pictures = {SEEN[k].picture.fingerprint for k in ("stereo", "surround", "second-dub")}
