@@ -101,6 +101,10 @@ Model management covers fit, download, verification, pins, local import and remo
 
 Keep original words, personal edits, important revisions, current and rollback exports and unresolved evidence. Expire temporary audio, disposable caches and superseded intermediates using configurable quotas. Expose projected recovery and reclaimed space. Verify scheduled backups of a consistent database and the referenced assets, settings, glossaries and edits. Preview restores in isolation. External backup destinations require explicit configuration.
 
+## Renamed sidecars
+
+A library manager often renames a video and its subtitle together. The publisher treats a file at a new place as its own only if its bytes equal the last verified delivery somewhere else for the same item and recording, and that file is gone from there. It may then be replaced like any other owned sidecar. An edited file, a copy whose original is still in place, the text of another item or dub, and an old place that cannot be read all stay refused.
+
 ## Missing sidecars (C15)
 
 After recording the current video, use `exports.revision(store, video, position, stages)` as the render job's
