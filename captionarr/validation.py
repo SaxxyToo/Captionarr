@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from typing import Mapping
 
-from . import planner, recognition, render, repair
+from . import planner, recognition, render, repair, speech
 from .store import Store, StoreError
 
 
@@ -80,6 +81,10 @@ def check(
             if match != "same":
                 reason = "wrong_stream" if match == "other" else "unverified_stream"
                 return hold(reason, "Confirm the performance and timing or transcribe the selected stream.")
+            # The transcript came from this recording, even when another mix is compatible.
+            audio = store._track(run["source"], run["position"])
+            audio_start = run["offset"]
+            audio_end = audio_start + json.loads(audio["marks"])[-1] / 1000
             words = recognition.words_of(store, transcript)
             readings = repair.readings(store, transcript, decisions)
             doubts = [store._one("SELECT first, last, result FROM decision WHERE id = ?", n) for n in decisions]
@@ -89,6 +94,10 @@ def check(
     if not words:
         return recover("coverage")
     timed = [w for w in words if w.start is not None]
+    # Decoding can differ from packet duration by speech.GAP. No amount of
+    # in-picture dialogue makes a word beyond the decoded sound plausible.
+    if any(w.start < audio_start or w.end > audio_end + speech.GAP for w in timed):
+        return recover("sync")
     # Sound often starts a little before the picture and can go on for seconds after it. The renderer handles both.
     outside = sum(w.end <= 0 or w.start >= duration for w in timed)
     if not timed or outside * OUTSIDE > len(timed):

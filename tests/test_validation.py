@@ -116,6 +116,25 @@ class Validation(Fresh):
         self.assertEqual(self.heard_and_rendered(inside + after).reason, "sync")
         self.assertEqual(self.heard_and_rendered([Word("early", 0, 0.5), Word("yes", 3, 4)], offset=-1).reason, "sync")
 
+    def test_impossible_audio_endpoints_cannot_hide_in_the_picture_share(self):
+        inside = [Word("yes", n * 0.3, n * 0.3 + 0.2) for n in range(49)]
+        for words in (inside + [Word("far", 600, 601)], [Word("long", 19.9, 601)],
+                      [Word("early", -5, 0.1)], [Word("late", 19.9, 20.251)]):
+            with self.subTest(start=words[-1].start):
+                transcript = self.heard(words=words)
+                data = self.rendered(transcript)
+                for attempts, expected in enumerate(("recover", "hold")):
+                    result = self.check(transcript=transcript, data=data, attempts=attempts)
+                    self.assertEqual((result.work, result.reason), (expected, "sync"))
+
+    def test_sound_can_extend_beyond_picture_up_to_its_own_end(self):
+        source = self.store.record(self.root / "long.mkv", video(offset=-0.5, end=24, sound="long")).source
+        inside = [Word("yes", 0.5 + n * 0.3, 0.7 + n * 0.3) for n in range(49)]
+        for end, expected in ((24.25, "publish"), (24.26, "recover")):
+            transcript = self.heard(source=source, words=inside + [Word("end", 23, end)], chunks=None)
+            result = self.check(track=Track(source, 1), transcript=transcript, data=self.rendered(transcript))
+            self.assertEqual(result.work, expected)
+
     def test_review_names_every_open_word_and_no_answered_one(self):
         from tests.test_repair import Made
 
