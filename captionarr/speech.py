@@ -99,7 +99,8 @@ def _pieces(samples: bytes, spans, offset: float) -> list[Piece]:
     else:
         whole = len(samples) // 2
         bounds = [tuple(min(whole, max(0, round((t - offset) * RATE))) for t in span) for span in spans]
-        bounds = [(a, b) for a, b in bounds if a < b]
+        if any(a >= b for a, b in bounds):
+            raise StoreError("a window has no sound in it")  # or it would count as a place where nobody speaks
     return [Piece(a, b, samples[2 * a : 2 * b]) for a, b in bounds]
 
 
@@ -195,15 +196,20 @@ def transcribe(
 ) -> int:
     """The transcript of one audio stream, from the store if the same was asked before.
 
-    ``spans`` limits it to some windows, in seconds from the start of the picture. ``go_on`` is called before every
-    piece and before the transcript is written. It stops the work by raising, for example when :func:`jobs.renew` finds
-    that the claim was lost, paused or cancelled. What was heard until then is kept. ``fresh`` starts from nothing."""
+    ``spans`` limits it to some windows, in seconds from the start of the picture. One that is partly outside the sound
+    is cut to it, and one that is wholly outside is refused.
+
+    ``go_on`` is called before every piece and before the transcript is written. It stops the work by raising, for
+    example when :func:`jobs.renew` finds that the claim was lost, paused or cancelled. What was heard until then is
+    kept. ``fresh`` starts from nothing."""
     if not store.is_source(source, seen):
         raise StoreError("what was seen is not this source")
+    if not 0 <= position < len(seen.audio):
+        raise StoreError("there is no such audio stream")
     if spans is not None:
         spans = [(float(a), float(b)) for a, b in spans]
         times = [t for span in spans for t in span]
-        if times != sorted(times) or any(a == b for a, b in spans):
+        if times != sorted(times):
             raise StoreError("windows have to follow each other")
     asked = _asked(recognizer, seen, position, spans)
     if not fresh and (known := recognition.reusable(store, source, position, asked)):

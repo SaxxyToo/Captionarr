@@ -172,8 +172,8 @@ class Speech(unittest.TestCase):
         self.assertEqual(len(other.heard), whole)
         with mock.patch.object(speech, "PIECE", 7):
             other = Tones()
-            self.hear(other)
-            self.assertGreater(len(other.heard), 0)
+            _, chunks = self.result(self.hear(other))
+            self.assertEqual(len(other.heard), len(chunks))
 
     def test_pieces_of_other_sound_are_not_used(self):
         with self.assertRaises(Stopped):
@@ -235,10 +235,10 @@ class Speech(unittest.TestCase):
             self.assertAlmostEqual(w.start, start, delta=0.12)
 
     def test_samples_that_an_encoder_put_in_front_do_not_move_the_words(self):
-        for late in (0, 2):
-            video, seen = self.make(f"aac{late}.mkv", "a.wav", "-c:a", "aac", late=late)
+        for late, more in ((0, []), (2, []), (0, ["-output_ts_offset", "10"])):  # the last clock does not start at 0
+            video, seen = self.make("aac.mkv", "a.wav", "-c:a", "aac", *more, late=late)
             source = self.store.record(video, seen).source
-            words, _ = self.result(self.hear(Tones(), video, seen, source))
+            words, _ = self.result(self.hear(Tones(), video, seen, source, fresh=True))
             self.assertEqual(len(words), len(TONES))
             for w, (start, _) in zip(words, TONES, strict=True):
                 self.assertAlmostEqual(w.start, start + late, delta=0.021)
@@ -256,11 +256,23 @@ class Speech(unittest.TestCase):
 
     def test_windows_only(self):
         ears = Tones()
-        words, chunks = self.result(self.hear(ears, spans=[(1.2, 2.5), (18.0, 20.0), (23.5, 99.0), (99.0, 100.0)]))
+        words, chunks = self.result(self.hear(ears, spans=[(1.2, 2.5), (18.0, 20.0), (23.5, 99.0)]))
         self.assertEqual([(c.start, round(c.end, 1)) for c in chunks], [(1.2, 2.5), (18.0, 20.0), (23.5, LENGTH)])
         self.assertEqual([round(w.start, 1) for w in words], [1.4, 18.2, 19.1])
         whole = Tones()
         self.assertGreater(len(self.result(self.hear(whole))[0]), 3)  # the windows are not the whole
+
+    def test_a_window_without_sound_is_refused(self):
+        for spans in ([(30, 31)], [(1, 2), (30, 31)], [(-2, -1), (1, 2)], [(LENGTH, LENGTH + 1)]):
+            ears = Tones()
+            with self.subTest(spans), self.assertRaisesRegex(StoreError, "window"):
+                self.hear(ears, spans=spans)
+            self.assertEqual((ears.heard, self.count("run")), ([], 0))
+
+    def test_a_stream_that_is_not_there_is_refused(self):
+        for position in (-1, 1):
+            with self.subTest(position), self.assertRaisesRegex(StoreError, "stream"):
+                speech.transcribe(self.store, self.source, position, self.video, self.seen, Tones())
 
     def test_windows_that_overlap_are_refused(self):
         for spans in ([(1, 3), (2, 4)], [(3, 4), (1, 2)], [(2, 1)], [(1, 1)], [(1, math.nan)], [(0, math.inf)]):
@@ -348,9 +360,10 @@ class Speech(unittest.TestCase):
         for then in (jobs.pause, jobs.cancel):
             with self.subTest(then.__name__):
                 job, ears, asked = self.job(), Tones(language=then.__name__), {"language": then.__name__}
+                before = self.count("transcript")
                 with self.assertRaises(jobs.StaleClaim):
                     self.hear(ears, go_on=self.renewed(job, 4, then))  # before decoding, then before each piece
-                self.assertEqual((len(ears.heard), self.count("transcript")), (2, 0 if then is jobs.pause else 1))
+                self.assertEqual((len(ears.heard), self.count("transcript")), (2, before))
                 if then is jobs.pause:
                     jobs.resume(self.store, job_id=job["id"])
                     job = jobs.claim(self.store, worker="two", lease=60)
