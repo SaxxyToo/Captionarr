@@ -19,6 +19,8 @@ Aim to match professional timing and readability and exceed professional caption
 
 The first column is a set of quality milestones. Before candidate testing, the owner approves the release thresholds and material regression tolerances. No numeric target alone authorizes a release. Keep failures visible, including material omitted from a score.
 
+**The targets apply to the setup with AI repair** (owner decision, 24 December 2026). Working fully offline may mean no repair model, so measure and report that setup separately, by the same rules, and promise no numbers for it. Presentation compliance stays 100% in both. Name the setup beside every result and never pool the two.
+
 **Timing and card breaks have targets** (approved by the owner, 23 December 2026). The goal is that a viewer cannot tell these subtitles from professional ones. The last five rows compare with hidden official dub captions, on shows not used for tuning, and are counted by [caption agreement v1](benchmarks/caption-agreement-v1.md). Presentation compliance is a safety check and says nothing about likeness.
 
 They are a judgment, a clear step above the [predecessor](benchmarks/caption-agreement-v1.md#the-predecessor-by-these-rules), which reached 77.1%, 59.8%, 85.3, 6.4% and 4.4% by the same rules on shows it was tuned on. The captions themselves had 7.1% one-word cards and 3.6% under a second. How closely two professional versions agree is unknown. If that is measured, bring it to the owner before changing a target.
@@ -28,6 +30,8 @@ They are a judgment, a clear step above the [predecessor](benchmarks/caption-agr
 ## Evaluation protocol
 
 1. Register input population, scoring version, reference provenance, normalization, thresholds, hardware, preprocessing, model versions, glossary snapshots and hypothesis. Split development, validation and unseen shows by franchise where practical. Include genres, studios, eras, speech densities, stereo and surround, material with and without translations, originals, multiple dubs and unusual cuts.
+   - **Layout may learn from the official dub captions of development shows:** where cards break, how lines wrap and how long a card stays. Words, names and speakers never may. Captions of validation and unseen shows never train anything.
+   - A score on a show that layout learned from is a development result. Say so beside the number.
 2. Isolate the answer track before probing for names, voices, timings or any other derived inputs. The headline run sees English dub audio and an English translation of the Japanese audio. Score other conditions separately. Keep reference-free production estimates out of gold results.
 3. Count every requested item once as delivered, reused, held, failed, skipped, cancelled or pending. Report eligible pairs and exclusions separately. Compare like for like, including a fresh decode versus text replay. A reset, old stamp or unchanged bytes alone cannot establish a build. Compare historic and new evidence independently.
 4. Publish aggregate and per-show paired changes, sample sizes, uncertainty and exclusions. Require meaningful improvement in the declared objective. Investigate individual regressions, reject material harm and repeat uncertain comparisons. Do not remove outliers after viewing the results. Report disputed reference errors separately and audit by ear on a private set.
