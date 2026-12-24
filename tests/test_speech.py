@@ -85,7 +85,8 @@ class Speech(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = pathlib.Path(folder.name)
-        self.store = Store(self.folder / "state")
+        self.state = self.folder / "state"
+        self.store = Store(self.state)
         self.addCleanup(lambda: self.store.close())
         self.source = self.store.record(self.video, self.seen).source
 
@@ -126,7 +127,7 @@ class Speech(unittest.TestCase):
                 with self.assertRaises(Stopped):
                     self.hear(first)
                 self.store.close()
-                self.store = Store(self.folder / "state")
+                self.store = Store(self.state)
                 runs = self.count("run")
                 transcript = self.hear(second)
                 self.assertEqual(self.count("run"), runs)
@@ -261,6 +262,29 @@ class Speech(unittest.TestCase):
         self.assertEqual([round(w.start, 1) for w in words], [1.4, 18.2, 19.1])
         whole = Tones()
         self.assertGreater(len(self.result(self.hear(whole))[0]), 3)  # the windows are not the whole
+
+    def test_two_workers_that_finish_at_the_same_moment_get_one_transcript(self):
+        finish, first = recognition.finish, []
+
+        def late(*args):  # right before this one is written, a second worker does everything and is done
+            with mock.patch("captionarr.recognition.finish", finish), contextlib.closing(Store(self.state)) as other:
+                first.append(speech.transcribe(other, self.source, 0, self.video, self.seen, Tones()))
+            return finish(*args)
+
+        with mock.patch("captionarr.recognition.finish", late):
+            self.assertEqual([self.hear(Tones())], first)
+        self.assertEqual((self.count("run"), self.count("transcript")), (1, 1))
+        with mock.patch("captionarr.recognition.finish", side_effect=StoreError("other")):
+            with self.assertRaisesRegex(StoreError, "other"):
+                self.hear(Tones(), fresh=True)
+
+    def test_a_recogniser_cannot_hide_a_setting(self):
+        sound = [{"preprocessing": {name: 1}} for name in ("rate", "channel", "gaps")]
+        for changes in ({"settings": {"pieces": "A"}}, *sound):
+            ears = Tones(**changes)
+            with self.subTest(changes), self.assertRaisesRegex(StoreError, "may not name"):
+                self.hear(ears)
+            self.assertEqual((ears.heard, self.count("run")), ([], 0))
 
     def test_a_window_without_sound_is_refused(self):
         for spans in ([(30, 31)], [(1, 2), (30, 31)], [(-2, -1), (1, 2)], [(LENGTH, LENGTH + 1)]):

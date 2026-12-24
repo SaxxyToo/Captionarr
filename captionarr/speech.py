@@ -111,11 +111,10 @@ def _asked(recognizer: Recognizer, seen: Observation, position: int, spans) -> R
         return asked
     channel = "centre" if seen.audio[position].channels >= 6 else "all"
     cut = {"seconds": PIECE, "look": LOOK, "quiet": QUIET} if spans is None else {"spans": [list(s) for s in spans]}
-    return replace(
-        asked,
-        preprocessing={**asked.preprocessing, "rate": RATE, "channel": channel, "gaps": "silence"},
-        settings={**asked.settings, "pieces": cut},
-    )
+    sound, settings = {"rate": RATE, "channel": channel, "gaps": "silence"}, {"pieces": cut}
+    if sound.keys() & asked.preprocessing.keys() or settings.keys() & asked.settings.keys():
+        raise StoreError("a recogniser may not name what is done to the sound")  # one of the two would be lost
+    return replace(asked, preprocessing={**asked.preprocessing, **sound}, settings={**asked.settings, **settings})
 
 
 def _kept(store: Store, run: int) -> dict[int, tuple[int, int, str]]:
@@ -171,15 +170,16 @@ def _keep(store: Store, run: int, n: int, piece: Piece, words: list[list]) -> No
 
 
 def _finish(store: Store, run: int, pieces: list[Piece]) -> int:
-    if done := store._one("SELECT id FROM transcript WHERE run = ?", run):  # by a worker that took over
-        return done["id"]
     words = []
     for r in store._all("SELECT n, first, words FROM piece WHERE run = ? ORDER BY n", run):
         shift = r["first"] / RATE
         for text, start, end, confidence in json.loads(r["words"]):
             times = (None, None) if start is None else (start + shift, end + shift)
             words.append(Word(text, *times, confidence, r["n"]))
-    return recognition.finish(store, run, words, [Chunk(p.first / RATE, p.last / RATE) for p in pieces])
+    try:
+        return recognition.finish(store, run, words, [Chunk(p.first / RATE, p.last / RATE) for p in pieces])
+    except recognition.Finished:  # another worker was faster, with the same pieces
+        return store._one("SELECT id FROM transcript WHERE run = ?", run)["id"]
 
 
 def transcribe(
