@@ -24,7 +24,7 @@ Written for the same reason as the two findings in [outside research](outside-re
 | Whisper's word times are about **150 ms early**, and a duration check would pass them | [FA-Bench](https://arxiv.org/pdf/2609.32396), v2, verbatim: "Whisper about 150 ms early and several commercial ASR APIs over 50 ms late" | The paper **does** name Whisper; outside research notes it does not. Timing work should expect a signed bias, not noise |
 | The aligner released with the second timing paper scores **10.7 ms** mean boundary error on TIMIT, **89%** of boundaries within 20 ms | [model card](https://huggingface.co/Scicom-intl/Where-Words-Begin-and-End-Whisper-Large-V3) | Best measured open aligner. Not usable: see the licence row |
 | That aligner's models are **CC-BY-NC-4.0** | [HF model metadata](https://huggingface.co/api/models/Scicom-intl/Where-Words-Begin-and-End-Whisper-Large-V3), `license: cc-by-nc-4.0` | **Cannot be bundled or distributed** with a GPL-3.0 product offered commercially. Confirms the warning in outside research and closes an open question |
-| Montreal Forced Aligner: **36.5 ms** on real landline calls; the fine-tuned Whisper aligner **16.0 ms**; one promoted LLM aligner **990.1 ms** | [arXiv:2610.17782](https://arxiv.org/abs/2610.17782) abstract, v3 | MFA is MIT and CPU-only, and is the licence-clean choice that still sits inside a 0.25 s budget |
+| Montreal Forced Aligner: **36.5 ms** on real landline calls; the fine-tuned Whisper aligner **16.0 ms**; one promoted LLM aligner **990.1 ms** | [arXiv:2610.17782](https://arxiv.org/abs/2610.17782) abstract, v3 | the MFA **program** is MIT and CPU-only (its acoustic models and pronunciation dictionaries carry their own terms, to check before bundling), which makes it the licence-cleanest candidate that still sits inside a 0.25 s budget |
 | Whisper's own timestamps reach **70.5% / 84.1%** precision at a 200 ms collar (meeting / telephone); force alignment **84.1% / 93.2%** | [WhisperX](https://arxiv.org/abs/2303.00747), Table 2 | This is a *precision* measure at a collar, not a mean error. Do not compare it with the 37 ms vs 148 ms row in outside research: different measures, different corpora |
 
 ## Delivery facts, reproduced here
@@ -72,7 +72,7 @@ The consequence for the C61 contract is not price: it is that consent has to say
 
 ## What this leaves open
 
-The same three questions [issue #113](https://github.com/SaxxyToo/Captionarr/issues/113) puts to the owner: which aligner (the accurate one is not licensable for distribution, so MFA is the licence-clean candidate), where the pass sits in the pipeline, and whether a `sync` hold starts naming realignment as an automatic action once a comparison exists.
+The same three questions [issue #113](https://github.com/SaxxyToo/Captionarr/issues/113) puts to the owner: which aligner (the accurate one is not licensable for distribution, so MFA is the candidate whose *program* licence is clean - its models and dictionaries need their own check), where the pass sits in the pipeline, and whether a `sync` hold starts naming realignment as an automatic action once a comparison exists.
 
 ## How to repeat any row
 

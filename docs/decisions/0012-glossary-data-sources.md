@@ -32,11 +32,25 @@ The conflict is not "NC versus copyleft" in the abstract — it is **bundling**,
 the data is not in the product.
 
 One useful correction to the obvious intuition: **ShareAlike does not infect a collection.** Creative
-Commons' [FAQ](https://creativecommons.org/faq/) states that CC licences *"do not require the collection or the compilation itself to be made available under an SA license, even though each individual work is still under its own license"*. So a
-glossary database may contain CC BY-SA entries without the database becoming BY-SA. NonCommercial is the
-part that cannot be worked around, because it restricts the *use*, not the *expression*. (The separate choice in
-0011 item 6 of CC BY-SA 4.0 applies to the glossary repository itself; it does not turn an aggregation into a
-derivative of its sources.)
+Commons' [FAQ](https://creativecommons.org/faq/) says:
+
+> CC licenses do not require the collection or the compilation itself to be made available under an SA license, even though each individual work is still licensed individually under an SA license and if they were modified by the distributor the modified photo would need to be licensed under the same terms.
+
+So a glossary database may contain CC BY-SA entries without the database becoming BY-SA — because each
+entry keeps **its own** SA licence and only a modified entry must stay under the same terms. NonCommercial
+is the part that cannot be worked around, because it restricts the *use*, not the *expression*. (The
+separate choice in 0011 item 6 of CC BY-SA 4.0 applies to the glossary repository itself; it does not turn
+an aggregation into a derivative of its sources.)
+
+**The same reasoning does not carry to ODbL, and that is the one place this page has to be careful.**
+ODbL 1.0 §4.4(b) makes a database a **Derivative Database** when the whole or a *substantial part* of the
+contents is extracted or re-utilised into a new database, and a Derivative Database must stay under ODbL
+or a compatible licence. §4.5(a) exempts a **Collective Database** — one that incorporates the ODbL
+database without the share-alike reaching the rest, but where ODbL "still applies to this Database … as a
+part of the Collective Database". A CC BY-SA glossary file that absorbed a VNDB or anime-offline-database
+extract would be the first case, not the second. So ODbL sources keep their own separate file (a
+Collective Database), which is why Route B says *separate data files* and why 0011's single JSON Lines
+release has no place for them yet.
 
 ## What each source actually allows
 
@@ -62,6 +76,18 @@ their own (their origin is unknown, #118). Nothing third-party is copied, no dat
 spelling is matched to the exact release rather than to an encyclopaedia's idea of it. This route is free,
 offline, and better matched to the release than any external catalogue — not a claim that it is accurate in
 every case. It should be the default, and the glossary should treat it as a source class of its own.
+
+**Route A carries one hard limit: an evaluated episode never supplies its own spellings.** The reference
+captions are both the best spelling evidence and the thing the scorer compares against, and
+**[`AGENTS.md`](../AGENTS.md), item 2, is exact about this:** "Exclude hidden reference captions before any
+evaluation input is derived." The benchmark rules go further for this case — "A hidden reference must never
+enter prompts, **name selection**, speaker evidence or tuning"
+([`benchmarks/AGENTS.md`](https://github.com/SaxxyToo/Captionarr/blob/next/docs/benchmarks/AGENTS.md) — the
+name-selection words are the ones that bite here). Deriving a glossary for a show from the captions of an
+episode that will be scored would measure the score against its own source, which is not a measurement. The
+rule is: a route-A spelling may come from the library, but never from the reference of an episode in the
+same evaluated set, and the derivation must run before the set is fixed. Only layout may learn from
+captions at all, and only from development shows.
 
 **Route B — ship only what may be shipped.** A seed built from Wikidata, VNDB, JMnedict and
 anime-offline-database covers titles, aliases and name readings for most shows. It is lawful to redistribute,
@@ -95,15 +121,25 @@ is not itself commercial, but the licence promises every recipient the right to 
 purpose; NonCommercial data in the same distribution takes that promise away. Capture the benefit by
 *not distributing the data*, which is cleaner than arguing about whether a personal project is commercial.
 
-## What this means for the remaining open item
+## What this means, and what is still being asked of the owner
 
-- **The glossary repository's licence is settled** in 0011 item 6: **CC BY-SA 4.0**, while Captionarr stays
-  GPL-3.0. That licence accepts contributors' own text and facts drawn from CC0, ODbL and CC BY-SA sources
-  under their notices; it does not need changing for them. The repository must never hold AniDB- or
-  AniList-derived records.
-- **Whether to offer Runtime Route C at all** is the owner's remaining call. It is the only route that reaches
-  the two richest catalogues, and it is also the only one that makes the product depend on someone else's
-  terms. The safe default is: off, documented, attributed, and never cached outside the user's install.
+**This record is a proposal, not a settled rule.** The source table, Route A, Route B and the boundary
+below all describe what the licences permit as I read them, and *which* of them the project adopts is the
+owner's decision — the same class of decision as the glossary repository's licence. Nothing here binds C30,
+C31 or C65 until it is accepted.
+
+- **The glossary repository's licence is settled elsewhere** — 0011 item 6 chose **CC BY-SA 4.0**, with
+  Captionarr staying GPL-3.0. That licence takes contributors' own text and facts drawn from CC0 and CC BY-SA
+  sources under their notices. It does **not** absorb a substantial extraction from an ODbL database into the
+  single release file (that answer is a Derivative Database) and it must never hold AniDB- or AniList-derived
+  records.
+- **The owner's calls, in order of how much they change the product:**
+  1. **Route C at all?** It is the only route that reaches the two richest catalogues, and the only one that
+     makes the product depend on someone else's terms. The safe default is off, documented, attributed, and
+     never cached outside the user's install.
+  2. **Accept Routes A and B** as the shipped default, which sets the source table above as the permitted set.
+  3. **Where an ODbL seed lives**, if Route B ships one: a separate file outside 0011's release format, or
+     nothing from ODbL until 0011 has a place for it.
 
 ## Risks and limits
 

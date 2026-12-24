@@ -56,8 +56,11 @@ extra ones, and nothing scores that. That, and the reference-noise ceiling, are 
 **3. The gap rule is already implemented — the real delta with Netflix is out-time padding.**
 Correction to an earlier draft of this page: `captionarr/render.py::_times` **already chains gaps**. It
 closes any gap between 2 and 12 frames to exactly 2 (`near = layout.frames(12)`), and
-`tests/test_render.py::test_a_short_gap_is_closed_and_a_long_one_stays` asserts it. Netflix's
-"2 frames or ≥ half a second, never 3–11 frames" is therefore satisfied today.
+`tests/test_render.py::test_a_short_gap_is_closed_and_a_long_one_stays` asserts it. That close is
+bounded by the earlier cue's 7 s cap (`LONGEST = 700`), so a cue already at the cap can leave a longer
+gap — 6.72 frames at 24 fps in the counterexample that corrected this paragraph — and Netflix's
+"2 frames or ≥ half a second, never 3–11 frames" is **met in the ordinary case, not guaranteed in every
+one**.
 What genuinely differs: out-times are padded **`LINGER = 0.30 s`** past the last word, where Netflix
 asks for **≥0.5 s** when nothing follows; and there is **no shot-change snapping** at all — that is
 C35 ("optimize display rhythm and test scene boundaries"), already on the roadmap, not a defect.
@@ -98,7 +101,7 @@ Stolcke & Droppo 2017, and the multi-reference literature).
 |---|---|---|---|---|
 | **faster-whisper 1.2.1** (current, Oct 2025; CT2 4.9.4 Dec 2026) | yes (`word_timestamps=True`), same DTW family as Whisper | **70.5–84.1% @200 ms** | MIT | keep as the text engine; owns the timing problem itself |
 | **WhisperX 3.8.6** (May 2026) | no — adds wav2vec2 CTC alignment | **84.1–93.2% @200 ms** | BSD-2 | the reference design for a second stage; heavy dep tree |
-| **MFA 3.4.5** (Nov 2026) | yes, by construction | **36.5 ms** boundary error on landline calls; best classic aligner | MIT | best licence-clean aligner; needs a pronunciation dictionary; subprocess, not a library |
+| **MFA 3.4.5** (Nov 2026) | yes, by construction | **36.5 ms** boundary error on landline calls; best classic aligner | MIT (program); its acoustic models and dictionaries carry their own terms | the closest thing to a licence-clean aligner at program level; needs a pronunciation dictionary; subprocess, not a library |
 | **LoRA-tuned Whisper aligner** (arXiv:2610.17782, released weights) | yes | **11.6 ms TIMIT, 16.0 ms landline, 14.6 ms on 5-min single pass** | **CC-BY-NC-4.0** (model metadata) — cannot be bundled | best accuracy, unusable for a distributed product; CPU cost still unmeasured |
 | **Parakeet-TDT-0.6B-v3** (NeMo) | yes — TDT predicts token durations | no published boundary benchmark | CC-BY-4.0 | the one model that could collapse recognise+align; NeMo on 8 CPU cores unproven |
 | **Moonshine** (tiny/base) | yes, cross-attention derived | no published boundary benchmark | MIT-ish, check | CPU-friendly spike; same mechanism as Whisper, so verify bias first |
@@ -148,9 +151,10 @@ Surround audio beyond 30 s degrades Whisper regardless of engine.
 | Anticipation | in-time within 1–2 frames of audio; never spoil | ≤1.5 s, never pre-empt an effect | "never early" (stricter) |
 
 The single biggest public disagreement is **gaps**: 2 frames (streaming) vs ≥1 s (BBC). Captionarr
-targets a streaming audience, so Netflix is the right reference — and on that, the gap rule is already
-met (see the correction in §1). The two real deltas in this table are the 0.3 s out-time pad and the
-absence of shot-change snapping, which is C35 and therefore planned rather than missing.
+targets a streaming audience, so Netflix is the right reference — and on that, the short-gap close is
+implemented and bounded by the 7 s cap, so the 3–11 frame rule is met in the ordinary case and not in
+every one (see the correction in §1). The two real deltas in this table are the 0.3 s out-time pad and
+the absence of shot-change snapping, which is C35 and therefore planned rather than missing.
 
 ### 3.2 Line breaking is semantic — and Captionarr is already ahead of every tool I surveyed
 
@@ -349,11 +353,11 @@ on held-out shows; the work is proving it, not building it.
 
 | Provider | Word timestamps | Diarization | Price / audio-hour | Trains on your upload by default? |
 |---|---|---|---|---|
-| Deepgram Nova-3 (batch) | yes | **included** | ~$0.26 | **yes — needs `mip_opt_out=true`** |
-| AssemblyAI Universal-2 | yes | included | ~$0.15 | yes, opt-out available |
-| Gemini `gemini-transcribe-1` | yes (batch only; **live has none**) | up to 8 speakers | ~$0.19 blended | free tier yes, **paid no** |
-| ElevenLabs Scribe | yes | yes | see page | explicitly forbids unlicensed content |
-| Speechmatics / Azure / Groq | yes | varies | see page | no by default |
+| [Deepgram](https://deepgram.com/pricing) Nova-3 (batch) | yes | **included** | ~$0.26 ($0.0043/min) | **yes — needs `mip_opt_out=true`** |
+| [AssemblyAI](https://www.assemblyai.com/pricing) Universal-2 | yes | included | ~$0.15 ($0.15/hr list) | yes, opt-out available |
+| [Gemini](https://ai.google.dev/gemini-api/docs/pricing) `gemini-transcribe-1` | yes (batch only; **live has none**) | up to 8 speakers | ~$0.19 blended | free tier yes, **paid no** |
+| [ElevenLabs](https://elevenlabs.io/pricing) Scribe | yes | yes | see page | explicitly forbids unlicensed content |
+| [Speechmatics](https://www.speechmatics.com/pricing) / [Azure](https://azure.microsoft.com/en-us/pricing/details/cognitive-services/speech-services/) / [Groq](https://groq.com/pricing) | yes | varies | see page | no by default |
 | OpenAI `whisper-1` | yes (only model with them) | no | — | no; **removed 26 February 2027** — [OpenAI deprecations](https://developers.openai.com/api/docs/deprecations), linked from [outside research](outside-research.md) |
 
 Design consequence for #108: consent must say **the audio leaves the LAN**, and the provider record
@@ -393,11 +397,12 @@ documented exception.
 
 **Wrong about Captionarr's own code — my first draft, corrected here and in §1:**
 
-- *"Captionarr only enforces the 2-frame minimum; 3–11 frame gaps are a visible bug."* False.
-  `render.py:131,143-145` closes any gap of 3–11 frames to exactly 2, asserted by
-  `tests/test_render.py::test_a_short_gap_is_closed_and_a_long_one_stays`.
+- *"Captionarr only enforces the 2-frame minimum; 3–11 frame gaps are a visible bug."* Mostly false.
+  `render.py:131,143-145` closes a gap of 3–11 frames to two frames, asserted by
+  `tests/test_render.py::test_a_short_gap_is_closed_and_a_long_one_stays` — bounded by the earlier
+  cue's 7 s cap, so a cue at the cap can leave a longer gap, which the test does not cover.
 - *"Timing metrics need tolerance F1, signed bias and a calibrated offset."* Mostly false.
-  `score_captions.py` already applies a median offset above threshold (lines 389-392), reports
+  `score_captions.py` already applies a median offset above threshold (computed at 390–391, applied at 392), reports
   `signed_median_ms` beside median and p95 (515–521, at line 520), and counts hits at `NEAR_MS = 250` (37). Only
   a precision-side boundary F1 is missing.
 - *"Captionarr uses a greedy line wrapper; optimal wrapping is its opening."* False.

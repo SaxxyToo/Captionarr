@@ -46,15 +46,13 @@ one-window-in-ten probe in [outside research](outside-research.md#a-names-prompt
   **head**: `hotwords_tokens[: max_length // 2 - 1]` — 223 tokens, tail silently dropped.
 - Rolling previous context keeps the **tail**: `previous_tokens[-(max_length // 2 - 1):]`.
 - Passing a `prefix` suppresses hotwords entirely (`if hotwords and not prefix`).
-- Both share one ~223-token budget, so a long name list competes 1:1 with transcript history. In
-  whisper.cpp this is the documented mechanism behind names-up/words-down: its own header warns a
-  carried prompt "may reduce conditioning on previous text".
+- Each list is capped **independently** at 223 tokens: hotwords at `hotwords_tokens[: max_length // 2 - 1]` and previous context at `previous_tokens[-(max_length // 2 - 1):]`. These are not two lists competing token for token — a name list longer than 223 loses its own tail and still leaves the previous-context half its own 223. What they do share is the 448-token window that the window's output also needs. In whisper.cpp the trade is different and explicit: a carried prompt does shorten the rolling context, and its header warns it "may reduce conditioning on previous text", which is the mechanism behind names-up/words-down there.
 - Truncation direction differs per engine: faster-whisper hotwords keep the **first** names,
   whisper.cpp and OpenAI prompts keep the **last**. A list ordered for one is wrong for the other.
 
 **The cadence question has an answer in this project's own history**, and it is not "repeat
 everywhere": names in front of every **pause-cut chunk**, replacing a whisper.cpp server, improved word
-error **6.67%→5.58%** and names **80.9%→86.1%** after repair over 55 episodes across 11 shows
+error **6.67%→5.58%** and names **80.9%→86.1%** after repair over 55 episodes
 ([predecessor results](predecessor-results.md), record [#527](https://github.com/SaxxyToo/DubTitlerr/issues/527)).
 The fixed 30-second window comparison is not in the registered row, so its numbers are not quoted here;
 no published study compares the two cadences, and that choice must be registered, not assumed.
@@ -131,9 +129,11 @@ This decides whether a glossary can be seeded or must be typed by hand.
 | **Jikan** (MAL proxy) | `nicknames[]`, `name_kanji` | scraped MAL content | No — and MAL's agreement forbids scraping and even unauthorised alteration; treat as runtime lookup |
 | **VNDB / aninames / anime-offline-database** | `aliases[]`, romaji fields | ODbL / DbCL | **Yes, as separate data files** with attribution |
 
-**Consequence:** a shipped glossary seed can only be built from CC0/ODbL/CC-BY-SA sources. Anything
-from AniDB or AniList must be fetched at run time into the user's own cache, with attribution, and must
-never be committed. That is a licensing boundary for C30/C31, not a preference.
+**Consequence:** a shipped glossary seed can only be built from CC0/ODbL/CC-BY-SA sources, and the ODbL
+ones as their own files. Anything from AniDB or AniList must be fetched at run time into the user's own
+cache, with attribution, and must never be committed. This is a licensing boundary as the licences read,
+proposed in [0012](../decisions/0012-glossary-data-sources.md) — which of these sources the project adopts
+is the owner's decision, not a preference already settled here.
 
 ## 7. What is still unknown
 
