@@ -10,14 +10,15 @@ The scorer reported by C07 does not yet compute this; [issue #107](https://githu
 
 Use it for any registered comparison whose factor can change names: `model`, `settings`, `glossary`, `preprocessing` or `revision`. It compares the two arms of one registered request on the same hidden reference, so both sides see the same occurrences in the same order.
 
-A word error rate cannot answer this question, for three reasons visible in the scorer's own normalization: it mixes names with every other word, so one name is one error among hundreds; it compares lowercased, punctuation-stripped text, so a capitalisation or apostrophe fix is invisible; and it counts an accepted variant as an error whenever the reference chose the other spelling. A fix that matches the reference does lower word error by one, but a fix that uses a different accepted spelling leaves it unchanged, and a fresh mistake cancels it. The rate therefore hides both a swap (one fixed, one broken) and an arm that fixed two and broke two.
+A word error rate cannot answer this question, for three reasons visible in the scorer's own normalization: it mixes names with every other word, so one name is one error among hundreds; it compares lowercased text with punctuation stripped, so a capitalisation fix is invisible and an apostrophe **style** change (curly against straight) is too — though adding or removing an apostrophe changes the word and does move word error, since the scorer reads `Kin'emon` and `Kinemon` as different words; and it counts an accepted variant as an error whenever the reference chose the other spelling. A fix that matches the reference does lower word error by one, but a fix that uses a different accepted spelling leaves it unchanged, and a fresh mistake cancels it. The rate therefore hides both a swap (one fixed, one broken) and an arm that fixed two and broke two.
 
 ## The unit: one reference occurrence
 
 An occurrence is found exactly as [`score_names`](../../tools/score_captions.py) finds it, not by a separate rule of this page. Its identity is the name and its ordinal position, and the registration fixes the set; an arm cannot add one.
 
 - **Matching the reference.** The reference's words are scanned left to right and tried against the alias list **longest span first**, and the first size that matches is taken; the matched words are consumed so one name cannot count twice. Any accepted spelling matches, canonical or alias, so a reference that writes an alias still creates an occurrence of that canonical name.
-- **Carrying it.** The candidate side is the scorer's aligned span: the alignment entries for the reference words from the first to the last of the match, and the candidate words they point at. **Unaligned entries (deletions) are skipped, not treated as failure**, so the span may be shorter or longer in words than the reference's. The occurrence is carried when the joined candidate text of that span equals an accepted spelling of **the same** name.
+- **Carrying it.** The candidate side is the scorer's aligned span: **every candidate word from the first to the last alignment entry of the reference match**, in order. Reference words that align to nothing contribute nothing, and candidate words the arm added **between** those entries are **included**. The span may therefore be shorter or longer in words than the reference's. The occurrence is carried when the joined candidate text equals an accepted spelling of **the same** name.
+- **An added word inside a name breaks the carry.** With `{"Mira Vale": ["Mira"]}`, the candidate `We saw Mira uh Vale today` has a span joining to `Mira uh Vale`, which is no accepted spelling, so the occurrence is not carried — the scorer reports it as not exact. This is recorded because reading the rule as "the words the reference points at" would claim a carry the scorer does not give, and the identity would break.
 - **Unequal lengths are carried.** With `{"Mira Vale": ["Mira"]}`, a reference `We saw Mira Vale today` against a candidate `We saw Mira today` counts one occurrence and carries it, and the reverse does too, because `Mira` is a listed accepted spelling and the span joins to it. This is the scorer's measured behaviour, and the identity below depends on it.
 - **Case and possessives.** Comparison is case-sensitive on the spelling as the list gives it, after the contract's NFKC and whitespace normalization, with a possessive ending stripped. A case-only difference does not carry an occurrence.
 - **Deletions.** An occurrence whose aligned span is empty is not carried. No separate penalty is added: the arm simply lacks it.
@@ -37,9 +38,16 @@ Report every count per show and pooled, with the occurrence denominator and **bo
 | Broken | The baseline carried it and the candidate does not |
 | Kept right | Both arms carry it |
 | Kept wrong | Neither arm carries it |
-| Inserted — baseline | The baseline writes an accepted spelling of a listed name where the reference has no occurrence |
+| Inserted — baseline | A match for a listed name in the baseline that realizes no reference occurrence (rule below) |
 | Inserted — candidate | The same, for the candidate |
 | Net | Fixed minus broken |
+
+**How an insertion is found.** The scorer counts no insertions, so this is a rule of this page and it is written to mirror the scan the reference gets:
+
+1. Scan that arm's words left to right over the accepted spellings, **longest span first**, exactly as the reference is scanned, and consume each match.
+2. A match **realizes an occurrence** when any of its words lies inside the aligned span of a reference occurrence of the same name. The first match to do so takes that occurrence; one reference occurrence can be realized once.
+3. Every other match of a listed name is an **insertion for that arm**. That covers a name the reference never has, a second match of a name whose occurrence was already realized, and a match in silence.
+4. Words outside the list are never insertions; they are the scorer's `outside_list`.
 
 **Insertions are counted in both arms and never enter the net.** An insertion has no reference occurrence, so folding it into the net breaks the identity below and gives absurd results: two identical arms that each insert one name would net −1, and an arm that removes the baseline's invented name would get no credit. Reporting both counts and their difference beside the net gives the credit without touching the identity. An arm that transcribes a sung name the reference omits inserts one.
 
