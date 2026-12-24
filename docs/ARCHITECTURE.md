@@ -54,6 +54,22 @@ A **performance** is the group of recordings that verdicts call the same spoken 
 
 Later records refer to a **recording**, never to a performance number, and ask for the performance when they compare. The planner's source is the cut and the performance of the chosen stream.
 
+### What was asked and what was heard
+
+[`captionarr/recognition.py`](../captionarr/recognition.py) writes a **run** before the recogniser is called and its **transcript** afterwards, whole or not at all. A run without a transcript never finished and is not offered for reuse. The database refuses to change, delete or extend these rows.
+
+| Record | What it holds |
+| --- | --- |
+| `run` | The audio stream of one source, its offset, and the inputs as sent: engine, model and its revision, language, prompt, preprocessing and settings |
+| `transcript` | One production of words. Running again makes another, even with identical words |
+| `chunk` | Where the audio was cut, or not known |
+| `word` | The text as heard, when it was spoken, confidence and chunk. Its number in the transcript is its ID |
+
+- **Recognition identity:** a digest of the sound and every input. One unknown input means no identity, and such a run matches nothing. An empty prompt is known, a missing one is not.
+- **Reuse** needs the same identity, the same recording and the same packet times. A new file name or language tag keeps the words. A gap or another offset does not.
+- **Times** are stored as the recogniser gave them, from the start of the audio stream, and read from the start of the picture. Whoever decodes the audio must keep its gaps, or every time after a gap is wrong.
+- **Private:** the prompt and the words stay in the database. Errors and printed objects never hold them.
+
 Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
 
 ## Planning and scheduling

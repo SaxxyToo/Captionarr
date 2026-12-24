@@ -51,4 +51,52 @@ IDENTITIES = (
     ),
 )
 
-MIGRATIONS = (IDENTITIES,)
+
+def _fixed(table: str, key: str) -> tuple[str, ...]:
+    """Triggers that keep every row of a table as it was written. ``INSERT OR REPLACE`` needs one of its own."""
+    refuse = f"BEGIN SELECT RAISE(ABORT, '{table} never changes'); END"
+    known = f"WHEN EXISTS (SELECT 1 FROM {table} WHERE {key})"
+    return (
+        f"CREATE TRIGGER {table}_no_update BEFORE UPDATE ON {table} {refuse}",
+        f"CREATE TRIGGER {table}_no_delete BEFORE DELETE ON {table} {refuse}",
+        f"CREATE TRIGGER {table}_no_replace BEFORE INSERT ON {table} {known} {refuse}",
+    )
+
+
+# A run is written before the call and a transcript after it, so a run without a transcript never finished.
+WORDS = (
+    (
+        """CREATE TABLE run (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, source INTEGER NOT NULL, position INTEGER NOT NULL,
+            offset REAL NOT NULL, request TEXT NOT NULL, identity TEXT, created REAL NOT NULL,
+            FOREIGN KEY (source, position) REFERENCES track (source, position)
+        ) STRICT""",
+        "CREATE INDEX run_identity ON run (identity)",
+        """CREATE TABLE transcript (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, run INTEGER NOT NULL UNIQUE REFERENCES run (id),
+            chunks INTEGER, words INTEGER NOT NULL, created REAL NOT NULL
+        ) STRICT""",
+        """CREATE TABLE chunk (
+            transcript INTEGER NOT NULL REFERENCES transcript (id), n INTEGER NOT NULL,
+            start REAL NOT NULL, "end" REAL NOT NULL, PRIMARY KEY (transcript, n)
+        ) STRICT""",
+        """CREATE TABLE word (
+            transcript INTEGER NOT NULL REFERENCES transcript (id), n INTEGER NOT NULL, text TEXT NOT NULL,
+            start REAL, "end" REAL, confidence REAL, chunk INTEGER, PRIMARY KEY (transcript, n),
+            FOREIGN KEY (transcript, chunk) REFERENCES chunk (transcript, n)
+        ) STRICT""",
+        *_fixed("run", "id = NEW.id"),
+        *_fixed("transcript", "id = NEW.id OR run = NEW.run"),
+        *_fixed("chunk", "transcript = NEW.transcript AND n = NEW.n"),
+        *_fixed("word", "transcript = NEW.transcript AND n = NEW.n"),
+        """CREATE TRIGGER chunk_no_more BEFORE INSERT ON chunk
+            WHEN NEW.n NOT BETWEEN 0 AND (SELECT coalesce(chunks, 0) FROM transcript WHERE id = NEW.transcript) - 1
+            BEGIN SELECT RAISE(ABORT, 'chunk never changes'); END""",
+        """CREATE TRIGGER word_no_more BEFORE INSERT ON word
+            WHEN NEW.n NOT BETWEEN 0 AND (SELECT words FROM transcript WHERE id = NEW.transcript) - 1
+            BEGIN SELECT RAISE(ABORT, 'word never changes'); END""",
+    ),
+    tuple(f"DROP TABLE {t}" for t in ("word", "chunk", "transcript", "run")),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS)

@@ -364,19 +364,19 @@ class Database(Fresh):
         broken = (*MIGRATIONS, (("ALTER TABLE item ADD COLUMN note TEXT", "DROP TABLE missing"), ()))
         with self.assertRaises(sqlite3.OperationalError):
             st.migrate(self.store.db, self.store.folder, migrations=broken)
-        self.assertEqual((st.version(self.store.db), dump(self.store.db)), (1, before))
+        self.assertEqual((st.version(self.store.db), dump(self.store.db)), (len(MIGRATIONS), before))
         (saved,) = self.copies()
         with contextlib.closing(sqlite3.connect(saved)) as old:
-            self.assertEqual((dump(old), st.version(old)), (before, 1))
+            self.assertEqual((dump(old), st.version(old)), (before, len(MIGRATIONS)))
 
     def test_up_and_down_again_keeps_every_record(self):
         self.fill()
         before = dump(self.store.db)
         more = (*MIGRATIONS, (("CREATE TABLE extra (id INTEGER PRIMARY KEY)",), ("DROP TABLE extra",)))
         st.migrate(self.store.db, self.store.folder, migrations=more)
-        self.assertEqual(st.version(self.store.db), 2)
-        st.migrate(self.store.db, self.store.folder, 1, more)
-        self.assertEqual((st.version(self.store.db), dump(self.store.db)), (1, before))
+        self.assertEqual(st.version(self.store.db), len(MIGRATIONS) + 1)
+        st.migrate(self.store.db, self.store.folder, len(MIGRATIONS), more)
+        self.assertEqual((st.version(self.store.db), dump(self.store.db)), (len(MIGRATIONS), before))
         st.migrate(self.store.db, self.store.folder, 0)
         self.assertEqual(
             self.store.db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall(), []
