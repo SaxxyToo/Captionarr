@@ -83,8 +83,9 @@ class Episode:
 
     def __init__(self, store, video, recognizer, trace, layout):
         self.store, self.video, self.recognizer = store, os.path.abspath(video), recognizer
-        self.trace, self.layout = trace, layout
+        self.trace = trace
         self.seen = observe(self.video)
+        self.layout = layout or (render.Layout(fps=self.seen.fps) if self.seen.fps else render.Layout())
         found = store.record(self.video, self.seen)
         self.source, self.item = found.source, found.item
         self.duration = self.seen.picture.end - self.seen.picture.start
@@ -223,9 +224,10 @@ def playback(video, subtitle, trace) -> None:
         raise Held("not_shown")
 
 
-def run(store, video, recognizer, trace, *, layout=render.Layout(), videos=None) -> str:
+def run(store, video, recognizer, trace, *, layout=None, videos=None) -> str:
     """Makes the subtitles of one video, beside it, and answers "done" or the reason why something is not there.
 
+    An explicit layout overrides the average picture rate. Unknown rates use the default layout.
     ``videos`` is a folder for a second copy of the video with the subtitle inside. A failure leaves what was published
     before. Whether that still belongs to this video is in the trace and in the store, and never assumed."""
     video, result = os.path.abspath(video), "done"

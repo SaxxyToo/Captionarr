@@ -42,11 +42,11 @@ def lines(words):
             (words[n : n + 8] for n in range(0, len(words), 8))]  # fmt: skip
 
 
-def episode(path, words=DUB, text=None, picture="navy"):
+def episode(path, words=DUB, text=None, picture="navy", fps=24):
     with tempfile.TemporaryDirectory() as folder:
         work = pathlib.Path(folder)
         generate._write_audio(work / "dub.wav", words, 2, RATE, SECONDS)
-        args = ["-f", "lavfi", "-i", f"color=c={picture}:s=320x180:r=24:d={SECONDS}", "-i", work / "dub.wav"]
+        args = ["-f", "lavfi", "-i", f"color=c={picture}:s=320x180:r={fps}:d={SECONDS}", "-i", work / "dub.wav"]
         maps = ["-map", "0:v", "-map", "1:a", "-metadata:s:a:0", "language=eng"]
         if text:
             (work / "text.ass").write_text(generate.ass(lines(text)), encoding="utf-8")
@@ -166,6 +166,15 @@ class Demonstration(unittest.TestCase):
                     self.assertEqual(self.go(name, again, videos=True), "done")
                 self.assertEqual((self.work(), self.work("video")), (["skip"], ["skip"]))
                 self.assertEqual([(f.stat().st_ino, f.stat().st_mtime_ns) for f in files], before)
+
+    def test_picture_rate_sets_the_gap_unless_layout_is_explicit(self):
+        episode(self.made / "fast.mkv", fps=30)
+        with mock.patch.object(render, "cues", wraps=render.cues) as cues:
+            self.assertEqual(self.go("fast"), "done")
+            self.assertEqual(cues.call_args.args[1].frames(2), 7)
+            override = render.Layout(fps=25)
+            self.assertEqual(self.go("fast", listener=Listener(broken=True), layout=override), "done")
+            self.assertEqual(cues.call_args.args[1], override)
 
     def test_a_new_layout_uses_the_old_words(self):
         self.go()

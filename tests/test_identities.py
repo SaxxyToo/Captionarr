@@ -15,7 +15,7 @@ from unittest import mock
 from captionarr import store as st
 from captionarr.languages import language
 from captionarr.migrations import MIGRATIONS
-from captionarr.observe import Unusable, _probe, observe
+from captionarr.observe import Unusable, _picture_rate, _probe, observe
 from captionarr.store import Conflict, Store, StoreError
 from tests.fixtures.episodes import generate
 
@@ -60,6 +60,14 @@ class Fresh(unittest.TestCase):
 
 
 class Observing(unittest.TestCase):
+    def test_picture_rate_preserves_fractions_and_handles_unknown_metadata(self):
+        self.assertEqual(_picture_rate({"avg_frame_rate": "30000/1001"}), 30000 / 1001)
+        self.assertIsNone(_picture_rate({}))
+        for rate in ("0/0", "0/1", "-1/1", "N/A", None):
+            with self.subTest(rate=rate):
+                self.assertIsNone(_picture_rate({"avg_frame_rate": rate}))
+
+
     def test_a_name_a_date_and_another_container_change_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             moved = pathlib.Path(folder) / "another name.mkv"

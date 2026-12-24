@@ -56,10 +56,20 @@ class Observation:
     picture: Stream
     audio: tuple[Audio, ...]
     state: tuple = field(default=(), compare=False, repr=False)  # of the file, as from :func:`state`
+    fps: float | None = field(default=None, compare=False)
+
+
+def _picture_rate(stream: dict) -> float | None:
+    """Average picture rate for layout. FFprobe uses 0/0 when the rate is unknown."""
+    try:
+        rate = float(Fraction(stream["avg_frame_rate"]))
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    return rate if rate > 0 else None
 
 
 def _probe(video) -> dict:
-    show = "format=format_name,duration,start_time:stream=codec_type,channels,start_time,duration:stream_tags"
+    show = "format=format_name,duration,start_time:stream=codec_type,channels,avg_frame_rate,start_time,duration:stream_tags"
     show += ":stream_disposition=attached_pic,default,comment,visual_impaired,descriptions"
     args = ["ffprobe", "-v", "error", "-show_entries", show, "-of", "json", video]
     done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
@@ -194,4 +204,5 @@ def observe(video) -> Observation:
                 descriptive=bool(marks.get("visual_impaired") or marks.get("descriptions")),
             )
         )
-    return Observation(picture, tuple(tracks), before)
+    main = next(s for s in pictures if not s.get("disposition", {}).get("attached_pic"))
+    return Observation(picture, tuple(tracks), before, fps=_picture_rate(main))
