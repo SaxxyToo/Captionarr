@@ -1,5 +1,6 @@
 """Black-box tests for the readiness check. Every file here is imaginary."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -38,8 +39,7 @@ class InstallTest(unittest.TestCase):
     def test_an_installation_that_is_there_is_said_to_be_there(self):
         said = self.run_with_library("--model", str(self.model), "--state", str(self.state))
         self.assertEqual(said.returncode, 0, said.stdout + said.stderr)
-        self.assertEqual(said.stdout.count("ok"), 4)
-        self.assertEqual(said.stdout.count("missing"), 0)
+        self.assertEqual([line.split("  ")[0] for line in said.stdout.splitlines()], ["ok"] * 4)
 
     def test_the_two_programs_are_reported_when_one_cannot_be_found(self):
         answer = subprocess.run(
@@ -56,6 +56,37 @@ class InstallTest(unittest.TestCase):
         said = self.run_with_library("--model", str(self.model), "--state", str(self.state))
         self.assertEqual(said.returncode, 1)
         self.assertIn("tokenizer.json", said.stdout)
+
+    def test_a_model_is_held_to_its_own_record(self):
+        files = {one.name: {"size": one.stat().st_size} for one in self.model.iterdir()}
+        record = self.dir / "model.json"
+        record.write_text(json.dumps({"digest": "0", "files": {**files, "vocabulary.json": {"size": 5}}}))
+        said = self.run_with_library("--model", str(self.model))
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("no vocabulary.json", said.stdout)
+        (self.model / "vocabulary.json").write_bytes(b"xxxx")
+        said = self.run_with_library("--model", str(self.model))
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("4 bytes where its record says 5", said.stdout)
+        (self.model / "vocabulary.json").write_bytes(b"xxxxx")
+        said = self.run_with_library("--model", str(self.model))
+        self.assertEqual(said.returncode, 0, said.stdout + said.stderr)
+        self.assertIn("all 4 files there", said.stdout)
+        record.write_text("[]")
+        said = self.run_with_library("--model", str(self.model))
+        self.assertEqual((said.returncode, said.stderr), (1, ""))
+        self.assertIn("record of model cannot be read", said.stdout)
+
+    def test_a_model_without_a_record_is_held_to_the_catalogue(self):
+        self.model.rename(self.dir / "large-v3")
+        said = self.run_with_library("--model", str(self.dir / "large-v3"))
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("no preprocessor_config.json", said.stdout)
+
+    def test_a_model_nobody_knows_is_not_called_complete(self):
+        said = self.run_with_library("--model", str(self.model))
+        self.assertEqual(said.returncode, 0, said.stdout + said.stderr)
+        self.assertIn("only three files were looked at", said.stdout)
 
     def test_an_empty_model_file_is_not_a_model(self):
         (self.model / "model.bin").write_bytes(b"")

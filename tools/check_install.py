@@ -19,7 +19,8 @@ import shutil
 import sys
 from importlib.util import find_spec
 
-NEEDED = ("config.json", "model.bin", "tokenizer.json")
+from provision_model import MODELS, NEEDED, Refused, recorded
+
 PROGRAMS = ("ffmpeg", "ffprobe")
 
 
@@ -29,18 +30,38 @@ def programs() -> list[str]:
 
 
 def model(folder: pathlib.Path | None) -> tuple[bool, str]:
-    """Whether a folder looks like a model the library will load: the three files, each with something in it."""
+    """Whether every file of the model is there, by its record or else by the catalogue. Nothing is hashed.
+
+    A model that nobody recorded and whose name is not in the catalogue can only be asked for the three files that
+    every model has, and the line says so."""
     if folder is None:
         return True, "no model asked for"
     if not folder.is_dir():
         return False, f"there is no model folder at {folder.name}"
-    for name in NEEDED:
-        one = folder / name
-        if not one.is_file():
-            return False, f"the model has no {name}"
-        if one.stat().st_size == 0:
-            return False, f"the model's {name} is empty"
-    return True, f"a model of {sum((folder / n).stat().st_size for n in NEEDED) / 2**20:.0f} MiB"
+    folder = folder.absolute()  # so that "." has a name too
+    record = folder.with_name(f"{folder.name}.json")
+    try:
+        if record.exists():
+            sizes = recorded(record)[1]
+        else:
+            sizes = dict.fromkeys(MODELS.get(folder.name, {}).get("files", ()))
+        total = 0
+        for name in sorted({*NEEDED, *sizes}):
+            one = folder / name
+            if not one.is_file():
+                return False, f"the model has no {name}"
+            size = one.stat().st_size
+            if size == 0:
+                return False, f"the model's {name} is empty"
+            if sizes.get(name) not in (None, size):
+                return False, f"the model's {name} has {size} bytes where its record says {sizes[name]}"
+            total += size
+    except Refused as error:
+        return False, str(error)
+    except OSError:
+        return False, "the model folder cannot be read"
+    looked = f"all {len(sizes)} files there" if sizes else "no record, so only three files were looked at"
+    return True, f"a model of {total / 2**20:.0f} MiB, {looked}"
 
 
 def runtime(asked: bool) -> tuple[bool, str]:

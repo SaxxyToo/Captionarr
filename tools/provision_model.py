@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -82,6 +83,11 @@ class Refused(Exception):
     """What was asked cannot be done as asked. The message says which name or file, and never a private path."""
 
 
+def why(error: Exception) -> str:
+    """What went wrong, without the path that the text of the error may hold."""
+    return getattr(error, "strerror", None) or type(error).__name__
+
+
 def catalogue() -> str:
     """One line per model, with its size and how many files it takes, for a person deciding what to fetch."""
     lines = []
@@ -118,11 +124,14 @@ def fetch(url: str, path: pathlib.Path, size: int, want: str) -> None:
     except urllib.error.HTTPError as error:
         raise Refused(f"{path.name} could not be fetched: the source answered {error.code}") from error
     except urllib.error.URLError as error:
-        raise Refused(f"{path.name} could not be fetched: {error.reason}") from error
+        reason = why(error.reason) if isinstance(error.reason, OSError) else "the source cannot be read"
+        raise Refused(f"{path.name} could not be fetched: {reason}") from error
+    except (http.client.HTTPException, ValueError) as error:  # no HTTP, an answer that breaks off, or a bad address
+        raise Refused(f"{path.name} could not be fetched: {type(error).__name__}") from error
     except OSError as error:
         # A connection cut while reading, a full disk and a timeout all arrive here, and none of them should
         # show a traceback: the message is what is printed, and a traceback carries local paths.
-        raise Refused(f"{path.name} could not be written: {error.strerror or type(error).__name__}") from error
+        raise Refused(f"{path.name} could not be written: {why(error)}") from error
     finally:
         if part.exists():
             part.unlink()
@@ -148,11 +157,52 @@ def digest(folder: pathlib.Path) -> tuple[str, dict]:
     return whole.hexdigest(), each
 
 
+def swap(staging: pathlib.Path, folder: pathlib.Path, fresh: pathlib.Path, record: pathlib.Path) -> None:
+    """Put the new model and its record in place. When a step fails, the old ones are back as they were."""
+    aside, had = folder.with_name(f".{folder.name}.old"), folder.exists()
+    if had:
+        os.replace(folder, aside)
+    try:
+        os.replace(staging, folder)
+        os.replace(fresh, record)
+    except BaseException:
+        if folder.exists():
+            os.replace(folder, staging)
+        if had:
+            os.replace(aside, folder)
+        raise
+    shutil.rmtree(aside, ignore_errors=True)
+
+
+def recover(folder: pathlib.Path, fresh: pathlib.Path) -> None:
+    """After a run that was stopped inside ``swap``: the old model counts until the new record is in place."""
+    aside = folder.with_name(f".{folder.name}.old")
+    if not aside.exists():
+        return
+    if folder.exists() and not fresh.exists():
+        shutil.rmtree(aside)
+        return
+    if folder.exists():
+        shutil.rmtree(folder)
+    os.replace(aside, folder)
+
+
 def provision(name: str, into: pathlib.Path, source: str = SOURCE, force: bool = False) -> str:
     """Fetch one model into ``into/name``, and write its record beside the folder. Returns the digest."""
     if name not in MODELS:
         raise Refused(f"there is no model called {name}; the catalogue holds {', '.join(sorted(MODELS))}")
+    try:
+        return _provision(name, into, source, force)
+    except OSError as error:
+        raise Refused(f"{name} could not be put in place: {why(error)}") from error
+
+
+def _provision(name: str, into: pathlib.Path, source: str, force: bool) -> str:
     spec, folder = MODELS[name], into / name
+    fresh = into / f".{name}.json"  # the new record, until the new model is in place
+    if folder.is_symlink():
+        raise Refused(f"{name} is a link in that place, and only a real folder is written")
+    recover(folder, fresh)
     if folder.exists() and any(folder.iterdir()) and not force:
         raise Refused(f"{name} is already there; say --force to fetch it again over itself")
     into.mkdir(parents=True, exist_ok=True)
@@ -164,22 +214,30 @@ def provision(name: str, into: pathlib.Path, source: str = SOURCE, force: bool =
         for file_name, (size, want) in sorted(spec["files"].items()):
             fetch(address(source, spec, file_name), staging / file_name, size, want)
         whole, each = digest(staging)
-        if folder.exists():
-            shutil.rmtree(folder, ignore_errors=True)
-        os.replace(staging, folder)
+        record = {
+            "name": name,
+            "repo": spec["repo"],
+            "commit": spec["commit"],
+            "source": source,
+            "digest": whole,
+            "files": each,
+        }
+        fresh.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        swap(staging, folder, fresh, into / f"{name}.json")
     finally:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-    record = {
-        "name": name,
-        "repo": spec["repo"],
-        "commit": spec["commit"],
-        "source": source,
-        "digest": whole,
-        "files": each,
-    }
-    (into / f"{name}.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        shutil.rmtree(staging, ignore_errors=True)
+        if not folder.with_name(f".{name}.old").exists():  # else the next run needs it, to know which one counts
+            fresh.unlink(missing_ok=True)
     return whole
+
+
+def recorded(record: pathlib.Path) -> tuple[str, dict[str, int], dict]:
+    """The digest that a record states, the size of each file, and all it says about the files."""
+    try:
+        said = json.loads(record.read_text(encoding="utf-8"))
+        return str(said["digest"]), {str(name): int(one["size"]) for name, one in said["files"].items()}, said["files"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Refused(f"the record of {record.stem} cannot be read, so what it should be is not known") from error
 
 
 def check(name: str, into: pathlib.Path) -> str:
@@ -189,11 +247,7 @@ def check(name: str, into: pathlib.Path) -> str:
         raise Refused(f"{name} has no folder in that place")
     if not record.is_file():
         raise Refused(f"{name} has no record beside it, so what it should be is not known")
-    try:
-        said = json.loads(record.read_text(encoding="utf-8"))
-        want, files = said["digest"], said["files"]
-    except (OSError, ValueError, KeyError) as error:
-        raise Refused(f"the record of {name} cannot be read, so what it should be is not known") from error
+    want, _, files = recorded(record)
     whole, each = digest(folder)
     if whole != want:
         changed = sorted(set(each) ^ set(files)) or [one for one in each if each[one] != files.get(one)]
