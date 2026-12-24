@@ -112,6 +112,33 @@ Deduplicate requests by item, performance, action and desired revision. Record a
 
 Checkpoint transcription chunks and repair batches. Pause at a safe boundary. Cancellation must fence old workers and protect an in-flight delivery. Resume only compatible checkpoints. Use estimates and reservations per episode, day and month across providers. Hold unpriced paid work when a cap cannot be honored. Reconcile unknown charges before retry. Continue independent jobs. A fallback must satisfy consent, approved provider order, budget and quality requirements.
 
+### Quiet windows and playback signals (C60 and C63)
+
+For each competing stage, evaluate the following rules in order before admitting work and at safe checkpoints.
+Keep the queue and checkpoints intact. Never interrupt a publication or release a reservation by guessing that work stopped.
+
+1. Respect pauses, consent, budget, capacity and resource limits first. Priority cannot bypass them.
+2. During an explicit processing quiet window, defer even a new episode. Use the configured local time zone,
+   including the start and excluding the end. A window crossing midnight continues into the next day.
+   Notification quiet hours are independent.
+3. With no player integration, use only the quiet window and normal configured limits. Do not infer activity
+   from a process name or poll for players. With integration enabled, use fresh aggregate playback and
+   transcoding counts. Any transcode takes precedence over direct play. Treat stale, unavailable or
+   inconsistent readings as unknown and display that state.
+4. Apply the table to stages that compete for playback resources. Other work remains eligible under steps 1 and 2.
+   A single slot means one competing stage across the instance, including work already running.
+
+| Playback signal | Ordinary queue | Newly arrived high-priority episode |
+|---|---|---|
+| Not configured or fresh idle | Normal limits | Normal limits |
+| Unknown | At most one slot | At most one slot |
+| Direct play only | Defer | Use one free slot and record `new_episode_during_playback` |
+| Transcoding | Defer | Defer |
+
+Show the decision and reason on the job. Log a priority exception once per admission with the internal job ID,
+stage, time and aggregate playback state. Omit player identities, titles and paths. Reevaluate when a window,
+signal or available capacity changes. Age deferred work when normal admission resumes.
+
 ## Speech and text
 
 Choose a measured model for the hardware with an advanced override. Record the actual prompt dispatched. Start with one primary pass. Combine detected speech, confidence, gaps, abrupt endings, disagreement and translation cues. Retry only supported spans with bounded additional work. Compare channel selection, normalization and isolation to untreated audio before admission. Models can evaluate candidates, flag conflicts, repair supported wording and request another listen. Never grant a language model authority to invent dialogue.
