@@ -24,7 +24,7 @@ BANDS = (300, 420, 580, 790, 1070, 1450, 1950, 2600)  # Hz
 WINDOW = 200  # levels, ten seconds
 SHIFT = 40  # levels to either side. Two mixes may start up to two seconds apart
 LEAST = 12  # windows
-SAME = 0.8
+SAME = 0.8  # of 75 pairs in two languages the highest reached 0.71 (#69)
 BY = "sound"
 LEVEL = re.compile(r"astats\.\d+\.RMS_level=(\S+)")
 SILENT = -70.0  # dB. Quieter differences are noise
@@ -39,7 +39,8 @@ def _levels(video: str, position: int, channels: int, start: float) -> list[list
     chain += "".join(f"[i{k}]bandpass=f={f}:width_type=o:w=0.45[o{k}];" for k, f in enumerate(BANDS))
     chain += "".join(f"[o{k}]" for k in range(n)) + f"amerge=inputs={n},asetnsamples={FRAME}:p=0,"
     chain += "astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=print:file=-"
-    args = ["ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "1", "-threads", "1", "-ss", str(start), "-t", str(LENGTH), "-i", video]
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "1", "-threads", "1"]
+    args += ["-ss", str(start), "-t", str(LENGTH), "-i", video]
     done = subprocess.run(
         [*args, "-filter_complex", chain, "-f", "null", os.devnull],
         capture_output=True, stdin=subprocess.DEVNULL, check=False, text=True,

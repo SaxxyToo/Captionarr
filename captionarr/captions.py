@@ -168,7 +168,8 @@ def beside(store: Store, video) -> tuple[Track, ...]:
 
 def _share(heard, shown, spans, timed: bool) -> tuple[float, float] | None:
     """The words that both have, as a share of the heard ones, and the smaller of that and the share of the shown ones.
-    Each is that of the middle window. ``None`` if too little speech was heard."""
+    Each is the middle value over the windows, so the two may come from different ones. ``None`` if too little speech
+    was heard."""
     of_heard, of_both, words, wide = [], [], 0, NEAR if timed else FAR
     for a, b in spans:
         mine = [w for w in heard if a <= w[0] < b]
