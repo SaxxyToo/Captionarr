@@ -88,6 +88,8 @@ Choose a measured model for the hardware with an advanced override. Record the a
 
 Render after repair. Persist speech time separately from screen time. Generate distinct output identities per performance, language and format. Preserve earlier bytes for comparison. The publisher owns writes. Neither the editor nor a worker can publish through a separate path.
 
+`captionarr/render.py` (C23) is that step. It takes text with the numbers of the transcript words it stands for, groups it into cues in one pass, times them in one pass and returns the ASS bytes. It writes nothing. `render.revision(layout)` names the renderer, its break weights and the layout, and is the `render` stage of an export revision. Another width gives other cues from the same words and speech times. The cue-to-word map comes back with every cue; storing it follows when the editor needs it.
+
 ## Commit, interruption and restore
 
 1. Check the active generation, destination ownership, observed prior digest, free space, validation and explicit approval when editing. Hold on conflicts. A missing verified export may be restored only when compatible and ownership is known.
