@@ -19,7 +19,7 @@ The value was 0 to 600 ms in steps of 50, chosen for each show on the other show
 
 ## Result
 
-56 episodes of 11 shows, pooled.
+60 episodes of 11 shows were requested for the [first build](2026-12-24-first-build.md) and 56 of them scored: 3 could not be packaged and 1 was held. All 56 were eligible here, and none was left out. The numbers are pooled over them.
 
 | Measure | A | C | Difference, 95% interval |
 | --- | ---: | ---: | --- |
@@ -27,12 +27,16 @@ The value was 0 to 600 ms in steps of 50, chosen for each show on the other show
 | **Ends within 0.25 s** | 53.27% | 51.26% | −2.00 (−15.70 to 12.29) |
 | Episodes that do not drift: starts | 47.21% | 68.62% | |
 | Episodes that do not drift: ends | 54.94% | 51.36% | |
+| Episodes that drift, not in the two rows above | 19 | 19 | |
+| Starts left out, own and captions' | 4,508 and 6,867 | 4,508 and 6,867 | |
+| Ends left out, own and captions' | 4,241 and 6,600 | 4,241 and 6,600 | |
 | Cards | 19,523 | 19,523 | |
+| Cards under 1 s | 2.99% | 3.00% | |
 | Card breaks, F1 | 78.62 | 78.62 | |
 | Cards over 20 characters a second | 1,209 | 1,210 | |
 | Time on screen after the last heard word, median and 95th percentile | 0.30 and 0.55 s | 0.60 and 0.85 s | |
 
-Six cards were cut at the end of a video. That explains the one more fast card.
+The starts and ends that are left out are those of the first test, so the shift changed nothing in the matching: 15,015 starts and 15,282 ends are compared in both. Six cards were cut at the end of a video. Nothing else shortens a card, so the one more fast card comes from there. The difference in ends is worked out before rounding.
 
 ## The rule
 
@@ -47,21 +51,32 @@ Six cards were cut at the end of a video. That explains the one more fast card.
 
 ## Per show
 
-| Show | Episodes | Starts, A | Starts, C | Ends, A | Ends, C |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 4 | 39.59 | 68.66 | 50.94 | 68.41 |
-| 2 | 4 | 22.51 | 66.51 | 45.81 | 71.15 |
-| 3 | 8 | 55.84 | 55.84 | 47.48 | 47.48 |
-| 4 | 4 | 49.38 | 65.20 | 45.43 | 69.13 |
-| 5 | 4 | 35.25 | 70.59 | 56.36 | 58.69 |
-| 6 | 3 | 48.73 | 65.69 | 59.76 | 60.29 |
-| 7 | 7 | 40.72 | 72.19 | 33.37 | 62.94 |
-| 8 | 4 | 60.63 | 57.58 | 73.78 | 43.96 |
-| 9 | 8 | 53.19 | 61.40 | 68.38 | 44.61 |
-| 10 | 4 | 33.06 | 66.94 | 70.05 | 38.29 |
-| 11 | 6 | 53.28 | 80.94 | 42.56 | 9.79 |
+The last column is the range of the episodes' median start against the captions, from the first test. A negative number is early.
+
+| Show | Episodes | Starts, A | Starts, C | Ends, A | Ends, C | Median start in A, ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 4 | 39.59 | 68.66 | 50.94 | 68.41 | −390 to −250 |
+| 2 | 4 | 22.51 | 66.51 | 45.81 | 71.15 | −440 to −360 |
+| 3 | 8 | 55.84 | 55.84 | 47.48 | 47.48 | −6,920 to −6,110 |
+| 4 | 4 | 49.38 | 65.20 | 45.43 | 69.13 | −415 to −160 |
+| 5 | 4 | 35.25 | 70.59 | 56.36 | 58.69 | −360 to −320 |
+| 6 | 3 | 48.73 | 65.69 | 59.76 | 60.29 | −450 to −110 |
+| 7 | 7 | 40.72 | 72.19 | 33.37 | 62.94 | −360 to 610 |
+| 8 | 4 | 60.63 | 57.58 | 73.78 | 43.96 | −250 to 60 |
+| 9 | 8 | 53.19 | 61.40 | 68.38 | 44.61 | −450 to −70 |
+| 10 | 4 | 33.06 | 66.94 | 70.05 | 38.29 | −520 to −420 |
+| 11 | 6 | 53.28 | 80.94 | 42.56 | 9.79 | −270 to −210 |
 
 The captions of show 3 belong to another cut. The measure takes out an offset over 0.5 s, and with it the whole shift, so nothing can change there. Without show 3, starts go from 44.71% to 67.31% and ends from 54.33% to 51.96%.
+
+**One episode changes sides under that rule.** The measure takes out an offset only if it is over 0.5 s. One episode of show 10 has a median of −520 ms, so its offset was taken out in A and not in C. No episode changes the other way.
+
+| Without that episode | Starts, A | Starts, C | Ends, A | Ends, C |
+| --- | ---: | ---: | ---: | ---: |
+| The other 55 | 45.82 | 65.75 | 53.46 | 51.35 |
+| Show 10, 3 episodes | 19.19 | 70.62 | 77.88 | 36.29 |
+
+The ends then lose 2.11 points in place of 2.00, and show 10 loses more and not less. So the rule does not explain the loss.
 
 ## What it says
 
@@ -77,6 +92,7 @@ All 56 episodes at one value each. **Nothing may be chosen from this table:** it
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Starts | 46.40 | 50.85 | 55.84 | 59.61 | 62.63 | 64.80 | 65.56 | 64.21 | 61.48 | 58.59 | 53.58 | 47.88 | 45.20 |
 | Ends | 53.27 | 55.42 | 56.59 | 56.78 | 55.84 | 53.98 | 51.26 | 47.56 | 43.74 | 40.32 | 35.60 | 31.00 | 29.41 |
+| Episodes that change sides under the 0.5 s rule | 0 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 2 | 2 | 2 | 4 |
 
 Up to 250 ms, both are above today. That is a question for shows nobody has used, with its own plan, and not a result.
 
