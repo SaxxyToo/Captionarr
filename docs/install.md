@@ -110,6 +110,33 @@ if the folder has a name from there. For any other folder the line says that onl
 The library line appears only when a model is named. An installation without speech is a valid installation and
 should not be told it is broken.
 
+## 4. Prove the whole thing runs
+
+The checks above say the parts are there. This says they work together: one made-up episode, through the whole
+pipeline, with the model just fetched.
+
+```sh
+python3 -m tests.fixtures.episodes.generate /tmp/episodes
+python3 -B tools/demonstrate_episode.py /tmp/episodes/stereo/episode.mkv /tmp/run --model models/small
+```
+
+```console
+{"at": 0.3, "step": "observe", "source": 1, "audio": 2, "seconds": 20}
+{"at": 0.3, "step": "select", "kinds": ["other_language", "dub"], "outputs": 1, "question": null}
+{"at": 3.8, "step": "captions", "verdicts": ["doubtful", "doubtful"], "result": "ask", "reason": "captions_doubtful"}
+{"at": 3.8, "step": "held", "reason": "captions_doubtful"}
+{"at": 3.8, "step": "installed", "output": "subtitle", "current": false, "reason": "nothing"}
+{"at": 3.8, "step": "result", "result": "captions_doubtful"}
+```
+
+That is a success, and it ends in `held` rather than a subtitle on purpose: **the made-up episodes encode each word
+as a tone**, so a real recogniser produces nothing a caption could rest on, and the run correctly refuses to
+publish. What it proves is the wiring — the state folder is created and migrated, both audio tracks are seen, the
+dub is chosen, the sound is decoded and heard by a real model, the words are judged, and the decision is recorded
+with its reason. On this host it takes under four seconds, including loading the model.
+
+A published subtitle needs an episode with real speech, and nothing in this repository has one, by design.
+
 ## Where things live
 
 | Path | Holds | Written to? |
