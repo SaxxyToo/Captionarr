@@ -63,7 +63,7 @@ def digest(path):
 
 
 def probe(video):
-    keys = "stream=index,codec_type,codec_name,channels:stream_tags:stream_disposition=attached_pic"
+    keys = "stream=index,codec_type,codec_name,channels,start_time,duration:stream_tags:stream_disposition=attached_pic"
     out = run(
         "ffprobe",
         "-v",
@@ -90,6 +90,39 @@ def picture_seconds(video, index):
     out = run("ffprobe", "-v", "error", "-select_streams", index, "-show_entries", entries, "-of", "csv=p=0", video)
     ends = [sum(float(x) for x in line.split(",")[:2] if x not in ("", "N/A")) for line in out.decode().split()]
     return max(ends, default=0.0)
+
+
+def seconds(value):
+    """Of a number or of the clock time that Matroska writes. ``None`` when the file does not say."""
+    try:
+        hours, minutes, rest = ["0", "0", *str(value).split(":")][-3:]
+        return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+    except ValueError:
+        return None
+
+
+def tagged_length(stream):
+    """The length in the tags of a Matroska stream. MKVToolNix can add a language to the name of the tag."""
+    tags = stream.get("tags", {})
+    return tags.get("DURATION") or next((v for k, v in tags.items() if k.startswith("DURATION-")), None)
+
+
+def claimed_end(info, picture):
+    """When the picture and the sound should end, by what the file says about each of them.
+
+    The length of the whole file also counts subtitles, and one of those may go on long after the picture. It is used
+    only when a stream does not state its own length, as in a Matroska file that lost its last part with the tags."""
+    whole, start = (seconds(info["format"].get(k)) or 0.0 for k in ("duration", "start_time"))
+    if whole <= 0:
+        raise Refused("the episode does not say how long it is, so half a copy would not be noticed")
+    matroska = "matroska" in info["format"]["format_name"]  # it counts from zero, other files from their own start
+    ends = []
+    for s in (picture, *(s for s in info["streams"] if s["codec_type"] == "audio")):
+        length = seconds(tagged_length(s) if matroska else s.get("duration"))
+        if not length:
+            return whole if matroska else start + whole
+        ends.append(length if matroska else (seconds(s.get("start_time")) or 0.0) + length)
+    return max(ends)
 
 
 def has_picture_captions(video, index):
@@ -264,12 +297,7 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
     pictures = [s for s in info["streams"] if s["codec_type"] == "video" and not s["disposition"]["attached_pic"]]
     if len(pictures) != 1:
         raise Refused("the episode needs exactly one picture stream")
-    start, claimed = (float(info["format"].get(k) or 0) for k in ("start_time", "duration"))
-    if "matroska" in info["format"]["format_name"]:
-        claimed -= start  # Matroska counts from zero, other files from their own start
-    if claimed <= 0:
-        raise Refused("the episode does not say how long it is, so half a copy would not be noticed")
-    if picture_seconds(video, pictures[0]["index"]) - start < claimed - MISSING_SECONDS:
+    if picture_seconds(video, pictures[0]["index"]) < claimed_end(info, pictures[0]) - MISSING_SECONDS:
         raise Refused("the episode is shorter than it claims, so it is not a whole copy")
     if has_picture_captions(video, pictures[0]["index"]):
         raise Refused("captions are hidden inside the picture itself")
