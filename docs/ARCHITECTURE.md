@@ -103,7 +103,7 @@ Keep original words, personal edits, important revisions, current and rollback e
 
 ## Renamed sidecars
 
-A library manager often renames a video and its subtitle together. The publisher treats a file at a new place as its own only if its bytes equal the last verified delivery somewhere else for the same item and recording, and that file is gone from there. It may then be replaced like any other owned sidecar. An edited file, a copy whose original is still in place, the text of another item or dub, and an old place that cannot be read all stay refused.
+A library manager often renames a video and its subtitle together. The publisher treats a file at a new place as its own only if its bytes equal the last verified delivery somewhere else for the same item, and that file is gone from there. The recording may differ, because a better release often brings a new name and new audio at once. It may then be replaced like any other owned sidecar. An edited file, a copy whose original is still in place, the text of another item, and an old place that cannot be read all stay refused.
 
 ## Missing sidecars (C15)
 

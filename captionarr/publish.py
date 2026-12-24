@@ -209,17 +209,18 @@ def _last_verified_digest(db, destination):
 def _moved_here(db, destination, present, reserve):
     """Whether the file at a new place is our own subtitle, renamed together with its video.
 
-    It must be, byte for byte, the last text we verified at another place for the same
-    recording, which belongs to one item only, and it must be gone from there. An edit, a copy that leaves the first file in
-    place, the text of another episode and an old place that cannot be read are not ours.
+    It must be, byte for byte, the last text we verified at another place for the same item,
+    and it must be gone from there. The recording may differ: a better release brings a new
+    name and new audio at once. An edit, a copy that leaves the first file in place, the text
+    of another item and an old place that cannot be read are not ours.
     """
     rows = db.execute(
         "SELECT d.destination FROM delivery d JOIN publication p ON p.id = d.publication "
         "WHERE d.state = 'verified' AND d.installed_digest = ? AND d.destination != ? "
-        "AND p.recording = ? AND d.id = (SELECT max(l.id) FROM delivery l "
+        "AND p.item = ? AND d.id = (SELECT max(l.id) FROM delivery l "
         "JOIN publication q ON q.id = l.publication WHERE l.destination = d.destination "
-        "AND l.state = 'verified' AND q.recording = p.recording)",
-        (present, destination, reserve["recording"]),
+        "AND l.state = 'verified' AND q.item = p.item)",
+        (present, destination, reserve["item"]),
     ).fetchall()
     try:
         return bool(rows) and all(digest_file(row["destination"]) != present for row in rows)

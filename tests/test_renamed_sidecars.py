@@ -86,18 +86,29 @@ class RenamedSidecars(unittest.TestCase):
         self.new.write_bytes(b"first")
         self.refused(self.new, b"first")
 
-    def test_the_same_bytes_under_another_item_or_dub_are_not_ours(self):
+    def seen(self, name, picture, sound):
+        source = self.store.record(
+            f"/synthetic/{name}.mkv",
+            fixtures.Observation(
+                fixtures.Stream(picture, 0.0, 10.0, (10000,)),
+                (fixtures.Audio(sound, 0.0, 10.0, (10000,), position=0, language="eng", channels=2),),
+            ),
+        )
+        return {"item": source.item, "recording": self.store.recordings(source.source)[0]}
+
+    def test_the_same_bytes_under_another_item_are_not_ours(self):
         os.rename(self.old, self.new)
-        for name, picture, sound in (("ep-2", "picture-2", "audio-2"), ("ep-1 dub", "picture-1", "audio-3")):
-            seen = self.store.record(
-                f"/synthetic/{name}.mkv",
-                fixtures.Observation(
-                    fixtures.Stream(picture, 0.0, 10.0, (10000,)),
-                    (fixtures.Audio(sound, 0.0, 10.0, (10000,), position=0, language="eng", channels=2),),
-                ),
-            )
-            with mock.patch.multiple(self.t, item=seen.item, recording=self.store.recordings(seen.source)[0]):
-                self.refused(self.new, b"first")
+        with mock.patch.multiple(self.t, **self.seen("ep-2", "picture-2", "audio-2")):
+            self.refused(self.new, b"first")
+
+    def test_a_better_release_brings_a_new_name_and_new_audio(self):
+        better = self.seen("ep-1", "picture-1", "better-audio")
+        self.assertEqual(better["item"], self.t.item)
+        self.assertNotEqual(better["recording"], self.t.recording)
+        os.rename(self.old, self.new)
+        with mock.patch.multiple(self.t, **better):
+            self.assertEqual(self.deliver(self.new, b"better")["state"], "verified")
+        self.assertEqual(self.new.read_bytes(), b"better")
 
     def test_an_old_place_that_cannot_be_read_is_not_gone(self):
         os.rename(self.old, self.new)
@@ -113,14 +124,7 @@ class RenamedSidecars(unittest.TestCase):
         self.assertEqual(self.new.read_bytes(), b"first")
 
     def test_two_episodes_that_swap_names_keep_their_own(self):
-        seen = self.store.record(
-            "/synthetic/ep-2.mkv",
-            fixtures.Observation(
-                fixtures.Stream("picture-2", 0.0, 10.0, (10000,)),
-                (fixtures.Audio("audio-2", 0.0, 10.0, (10000,), position=0, language="eng", channels=2),),
-            ),
-        )
-        second = {"item": seen.item, "recording": self.store.recordings(seen.source)[0]}
+        second = self.seen("ep-2", "picture-2", "audio-2")
         with mock.patch.multiple(self.t, **second):
             self.deliver(self.new, b"other episode")
         between = self.t.root / "between"
