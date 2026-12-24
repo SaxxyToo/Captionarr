@@ -24,7 +24,7 @@ import secrets
 import stat
 import time
 
-from . import jobs
+from . import backup, jobs
 from .store import StoreError, _writing
 
 SUBTITLE_SUFFIXES = (".ass", ".srt")
@@ -266,6 +266,8 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
     at = time.time() if now is None else float(now)
     if not math.isfinite(at):
         raise ValueError("now must be a finite time")
+    if backup.inactive(store):
+        raise StoreError("this restored copy is not active; activate it first")
     if not isinstance(destination, (str, os.PathLike)):
         raise StoreError("destination must be a path")
     destination = os.fspath(destination)
@@ -499,6 +501,8 @@ def recover(store, *, now=None):
     at = time.time() if now is None else float(now)
     if not math.isfinite(at):
         raise ValueError("now must be a finite time")
+    if backup.inactive(store):
+        raise StoreError("this restored copy is not active; activate it first")
     db = store.db
     rows = db.execute(
         f"SELECT {COLUMNS} FROM delivery WHERE state IN ('pending', 'staged', 'swapped') "

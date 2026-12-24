@@ -115,7 +115,7 @@ def migrate(db, folder: pathlib.Path, target: int | None = None, migrations=MIGR
 
 class Store:
     def __init__(self, folder):
-        self.folder = pathlib.Path(folder)
+        self.folder = pathlib.Path(folder).resolve()
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / "assets").mkdir(exist_ok=True)
         self.db = _connect(self.folder / "state.db")
