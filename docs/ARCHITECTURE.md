@@ -103,7 +103,7 @@ Keep original words, personal edits, important revisions, current and rollback e
 
 ## Renamed sidecars
 
-A library manager often renames a video and its subtitle together. The publisher treats a file at a new place as its own only if its bytes equal the last verified delivery somewhere else for the same item, and that file is gone from there. The recording may differ, because a better release often brings a new name and new audio at once. It must also be newer than our last delivery at this place for the same item, so an older text never comes back as the current one. It may then be replaced like any other owned sidecar. An edited file, a copy whose original is still in place, the text of another item, and an old place that cannot be read all stay refused.
+A library manager often renames a video and its subtitle together. The publisher treats a file at a new place as its own only if its bytes equal the last verified delivery somewhere else for the same item, and that file is gone from there. The recording may differ, because a better release often brings a new name and new audio at once. It must also be newer than our last delivery of the same recording at this place, so an older text never comes back as the current one. It may then be replaced like any other owned sidecar. An edited file, a copy whose original is still in place, the text of another item, and an old place that cannot be read all stay refused.
 
 `exports.inspect` follows the same rename, and asks one thing more: the video must be gone from its old place too. A file with our text under another name, while the video stayed, is somebody's copy. A renamed subtitle is then `skip`, or `restore` if it was lost after the rename, under the rules of the next section.
 
