@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,10 @@ class CheckCommand(unittest.TestCase):
             "tests/test_demo.py",
             f"import unittest\nclass Example(unittest.TestCase):\n    def test_one(self):\n        {body}\n",
         )
+
+    def test_reports_the_sqlite_runtime_even_when_a_check_fails(self):
+        self.put("README.md", "[Missing](missing.md)")
+        self.check(False, f"SQLite runtime {sqlite3.sqlite_version}")
 
     def test_docs_only_reports_what_ran(self):
         self.check(True, "documentation only", path="")
