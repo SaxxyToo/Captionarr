@@ -16,9 +16,10 @@ import hashlib
 import json
 import math
 import time
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 
-from .store import Store, StoreError, _near, _writing
+from .store import Store, StoreError, _writing
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,7 @@ def _checked(request: Request) -> dict:
         kind = dict if name in ("preprocessing", "settings") else str
         if value is not None and not isinstance(value, kind):
             raise StoreError(f"the {name} of a request has the wrong form")
-        if value == "" and name in ("engine", "model", "revision"):
+        if name in ("engine", "model", "revision") and value is not None and not value.strip():
             raise StoreError(f"the {name} of a request is empty; say None if it is not known")
     try:
         _json(values).encode()
@@ -74,7 +75,7 @@ def _checked(request: Request) -> dict:
 
 def _track(store: Store, source: int, position: int):
     row = store._one(
-        "SELECT t.offset, t.marks, t.recording, r.fingerprint FROM track t JOIN recording r ON r.id = t.recording"
+        "SELECT t.offset, r.fingerprint FROM track t JOIN recording r ON r.id = t.recording"
         " WHERE t.source = ? AND t.position = ?",
         *(source, position),
     )
@@ -108,10 +109,11 @@ def _span(start, end) -> bool:
     return _number(start) and _number(end) and start <= end
 
 
-def finish(store: Store, run: int, words: list[Word], chunks: list[Chunk] | None = None) -> int:
+def finish(store: Store, run: int, words: Iterable[Word], chunks: Iterable[Chunk] | None = None) -> int:
     """Keeps what was heard, and returns the transcript. ``chunks`` is ``None`` when nobody knows where they were cut.
 
     All times are seconds from the start of the audio stream, as a recogniser reports them."""
+    words, chunks = list(words), None if chunks is None else list(chunks)
     if not all(_span(c.start, c.end) for c in chunks or ()):
         raise StoreError("a chunk has impossible times")
     for w in words:
@@ -182,22 +184,13 @@ def chunks_of(store: Store, transcript: int) -> list[Chunk] | None:
 
 
 def reusable(store: Store, source: int, position: int, request: Request) -> list[int]:
-    """Transcripts whose words and times fit this audio stream and that were asked the same thing, newest first.
-
-    The same recording in another file counts only if it also plays at the same times: a gap would shift the words."""
-    here = _track(store, source, position)
-    identity = _identity(here["fingerprint"], _checked(request))
+    """Transcripts that were asked the same thing and that :meth:`Store.fits` accepts for this stream, newest first."""
+    identity = _identity(_track(store, source, position)["fingerprint"], _checked(request))
     if identity is None:
         return []
     rows = store._all(
-        "SELECT t.id, r.offset, k.marks FROM transcript t JOIN run r ON r.id = t.run"
-        " JOIN track k ON k.source = r.source AND k.position = r.position"
-        " WHERE r.identity = ? AND k.recording = ? ORDER BY t.id DESC",
-        *(identity, here["recording"]),
+        "SELECT t.id, r.source, r.position FROM transcript t JOIN run r ON r.id = t.run WHERE r.identity = ?"
+        " ORDER BY t.id DESC",
+        identity,
     )
-    return [
-        r["id"]
-        for r in rows
-        if _near([r["offset"] * 1000], [here["offset"] * 1000])
-        and _near(json.loads(r["marks"]), json.loads(here["marks"]))
-    ]
+    return [r["id"] for r in rows if store.fits(r["source"], r["position"], source, position) == "same"]

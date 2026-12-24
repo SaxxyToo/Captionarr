@@ -292,15 +292,15 @@ class Store:
         The same dub is not enough: a gap in the sound or another start moves the times. ``unknown`` only ever means that
         the dubs have no verdict yet, so an answer always ends the question."""
         a, b = self._track(source, position), self._track(other_source, other_position)
+        start = _near([a["offset"] * 1000], [b["offset"] * 1000])
+        mine, theirs = json.loads(a["marks"]), json.loads(b["marks"])
+        if a["recording"] == b["recording"]:  # also under a picture that was encoded again
+            return "same" if start and _near(mine, theirs) else "other"
         if self.cut_of(source) != self.cut_of(other_source):
             return "other"
         performance = self.compare(a["recording"], b["recording"])
         if performance != "same":
             return performance
-        start = _near([a["offset"] * 1000], [b["offset"] * 1000])
-        mine, theirs = json.loads(a["marks"]), json.loads(b["marks"])
-        if a["recording"] == b["recording"]:
-            return "same" if start and _near(mine, theirs) else "other"
         # Another mix has other packets, so only its start and end can be compared.
         return "same" if start and abs(mine[-1] - theirs[-1]) <= MIX_END else "other"
 
