@@ -508,14 +508,34 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.leftovers(), [])
 
     def test_first_publish_uses_the_normal_file_mode(self):
-        probe = self.root / "probe.tmp"
-        with open(probe, "wb"):
-            pass
-        expected = os.stat(probe).st_mode & 0o777
-        os.unlink(probe)
+        previous = os.umask(0o022)
+        self.addCleanup(os.umask, previous)
         job, attempt = self.reserve()
         self.put(job, attempt, b"new\n")
-        self.assertEqual(os.stat(self.dest).st_mode & 0o777, expected)
+        self.assertEqual(os.stat(self.dest).st_mode & 0o777, 0o644)
+
+    def test_an_edit_just_before_the_swap_lock_is_refused_and_kept(self):
+        self.seed(b"prior\n")
+        job, attempt = self.reserve(revision="rev-next")
+        real = publish._writing
+
+        def entering(db):
+            rows = publish.delivery(self.store, destination=str(self.dest))
+            if (
+                db is self.store.db
+                and self.dest.exists()
+                and self.leftovers()
+                and rows
+                and rows[-1]["state"] == "staged"
+            ):
+                self.dest.write_bytes(b"outside\n")
+            return real(db)
+
+        with mock.patch.object(publish, "_writing", side_effect=entering):
+            with self.assertRaises(publish.Refused):
+                self.put(job, attempt, b"new\n")
+        self.assertEqual(self.dest.read_bytes(), b"outside\n")
+        self.assertEqual(self.delivery()["state"], "staged")
 
     def test_path_spellings_share_one_destination_and_generation_history(self):
         folder = self.root / "p"
