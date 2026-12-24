@@ -406,6 +406,124 @@ class Backup(unittest.TestCase):
             with self.assertRaises(StoreError):
                 backup.snapshot(self.store, self.archive)
 
+    def test_a_restored_copy_with_a_valid_claim_cannot_publish(self):
+        destination = str(self.root / "ep-1.eng.ass")
+        job = jobs.enqueue(self.store, item=self.item, recording=self.recording, action="render",
+                           desired_revision="rev-1", now=10.0)
+        claimed = jobs.claim(self.store, worker="w-1", now=10.0, lease=60.0)
+        jobs.request_publication(self.store, job_id=job["id"], worker="w-1",
+                                 attempt=claimed["attempt"], destination=destination, now=10.0)
+        backup.snapshot(self.store, self.archive)
+        target = self.root / "restored-claim"
+        backup.apply(self.archive, target)
+        with Store(target) as restored:
+            def put():
+                return publish.publish(restored, job=job["id"], worker="w-1",
+                                       attempt=claimed["attempt"], destination=destination,
+                                       data=b"text", now=11.0)
+
+            with self.assertRaisesRegex(StoreError, "not active"):
+                put()
+            self.assertFalse(os.path.exists(destination))
+            # The same call works once activated, so only the marker refused it.
+            backup.activate(target)
+            self.assertEqual(put()["state"], "verified")
+
+    def test_an_archive_from_newer_code_is_refused(self):
+        newer = len(MIGRATIONS) + 1
+        self.store.db.execute(f"PRAGMA user_version = {newer}")
+        backup.snapshot(self.store, self.archive)
+        report = backup.validate(self.archive)
+        self.assertEqual((report["problems"], report["schema"]), (["schema_newer"], newer))
+        with self.assertRaises(StoreError):
+            backup.apply(self.archive, self.root / "target")
+        self.assertFalse((self.root / "target").exists())
+
+    def test_a_manifest_that_describes_another_database_is_refused(self):
+        backup.snapshot(self.store, self.archive)
+        path = self.archive / "manifest.json"
+        original = json.loads(path.read_text())
+        for field, value in (("schema", 1), ("tables", ["item"])):
+            with self.subTest(field=field):
+                data = json.loads(json.dumps(original))
+                data["database"][field] = value
+                path.write_text(json.dumps(data))
+                self.assertEqual(backup.validate(self.archive)["problems"], ["manifest_mismatch"])
+
+    def test_a_snapshot_never_goes_into_a_folder_in_use(self):
+        self.archive.mkdir()
+        (self.archive / "mine.txt").write_bytes(b"mine")
+        with self.assertRaisesRegex(StoreError, "new or empty"):
+            backup.snapshot(self.store, self.archive)
+        self.assertEqual([p.name for p in self.archive.iterdir()], ["mine.txt"])
+
+    def test_asset_paths_outside_the_archive_are_refused(self):
+        backup.snapshot(self.store, self.archive)
+        path = self.archive / "manifest.json"
+        original = json.loads(path.read_text())
+        outside = self.root / "outside.txt"
+        outside.write_bytes(b"asset one\n")
+        for name in ("../../outside.txt", str(outside), "sub/../one.txt", ""):
+            with self.subTest(name=name):
+                data = json.loads(json.dumps(original))
+                data["assets"][0]["path"] = name
+                path.write_text(json.dumps(data))
+                self.assertIn("asset_path", backup.validate(self.archive)["problems"])
+
+    def test_a_target_inside_the_archive_is_refused_by_its_own_rule(self):
+        backup.snapshot(self.store, self.archive)
+        before = sorted(self.archive.rglob("*"))
+        # An archive has the shape of a store. Hide that, so only the archive rule can refuse.
+        with mock.patch.object(backup, "_is_store_folder", return_value=False):
+            with self.assertRaisesRegex(StoreError, "separate from the archive"):
+                backup.apply(self.archive, self.archive / "assets" / "inside")
+        self.assertEqual(sorted(self.archive.rglob("*")), before)
+
+    def test_bytes_changed_after_validation_are_not_restored(self):
+        real = backup._validate
+        for name in ("assets/one.txt", "state.db"):
+            with self.subTest(name=name):
+                archive = self.root / ("archive-" + name.replace("/", "-"))
+                backup.snapshot(self.store, archive)
+
+                def changing(path):
+                    result = real(path)
+                    with open(archive / name, "ab") as handle:
+                        handle.write(b"changed")
+                    return result
+
+                target = self.root / "target"
+                with mock.patch.object(backup, "_validate", changing):
+                    with self.assertRaisesRegex(StoreError, "not match the manifest"):
+                        backup.apply(archive, target)
+                self.assertFalse(target.exists())
+                self.assertEqual(list(self.root.glob(".captionarr-restore-*")), [])
+
+    def test_the_folders_holding_the_result_are_flushed_after_the_last_change(self):
+        events = []
+        real_dir, real_replace = backup._fsync_dir, os.replace
+
+        def flushed(path):
+            events.append(("flush", pathlib.Path(path).name))
+            real_dir(path)
+
+        def replaced(source, target):
+            events.append(("rename", pathlib.Path(target).name))
+            real_replace(source, target)
+
+        with mock.patch.object(backup, "_fsync_dir", flushed), \
+                mock.patch.object(backup.os, "replace", replaced):
+            backup.snapshot(self.store, self.archive)
+            after = events[events.index(("rename", "manifest.json")):]
+            self.assertIn(("flush", "archive"), after)
+            self.assertIn(("flush", self.root.name), after)
+            events.clear()
+            backup.apply(self.archive, self.root / "target")
+        rename = events.index(("rename", "target"))
+        self.assertTrue(any(kind == "flush" and name.startswith(".captionarr-restore-")
+                            for kind, name in events[:rename]))
+        self.assertIn(("flush", self.root.name), events[rename:])
+
 
 if __name__ == "__main__":
     unittest.main()
