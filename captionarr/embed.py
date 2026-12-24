@@ -19,11 +19,16 @@ import shutil
 import subprocess
 import tempfile
 
-from . import publish
+from . import observe, publish
+from .store import StoreError
 
 
 class EmbedError(Exception):
     """The embedded video could not be built or verified."""
+
+
+# Subtitle codecs Matroska can store without re-encoding; anything else is held before muxing.
+MATROSKA_COPY_SUBTITLES = {"ass", "ssa", "subrip", "webvtt", "dvd_subtitle", "hdmv_pgs_subtitle"}
 
 
 def _run(args):
@@ -60,11 +65,25 @@ def _check_source(streams):
     return video, audio
 
 
-def build(source, ass_data, *, language="eng", title="Captionarr"):
+def _workspace(workspace):
+    root = workspace or os.environ.get("CAPTIONARR_EMBED_WORKSPACE") or tempfile.gettempdir()
+    if not os.path.isdir(root):
+        raise EmbedError("the embed workspace is not a directory")
+    return root
+
+
+def needed_space(source_size, subtitle_size):
+    """A conservative estimate for the output copy plus muxing overhead."""
+    return source_size + subtitle_size + (1 << 20)
+
+
+def build(source, ass_data, *, language="eng", title="Captionarr", workspace=None):
     """Return (output path, probe streams) for a separate video with the subtitle embedded.
 
     The caller owns the returned temporary directory; use :func:`embed` for the
-    full build-verify-publish path which cleans it up.
+    full build-verify-publish path which cleans it up. ``workspace`` (or
+    ``CAPTIONARR_EMBED_WORKSPACE``) chooses the temporary folder; the system
+    temporary folder is the fallback.
     """
     if not isinstance(ass_data, (bytes, bytearray)) or not bytes(ass_data):
         raise EmbedError("the subtitle must be non-empty bytes")
@@ -73,12 +92,22 @@ def build(source, ass_data, *, language="eng", title="Captionarr"):
     source = pathlib.Path(source)
     if not source.is_absolute() or source.is_symlink() or not source.is_file():
         raise EmbedError("the source video must be an absolute regular file")
+    root = _workspace(workspace)
+    if shutil.disk_usage(root).free < needed_space(source.stat().st_size, len(ass_data)):
+        raise EmbedError("not enough free space in the embed workspace")
     source_streams = _probe(source)
     video, audio = _check_source(source_streams)
     existing_subtitles = [s for s in source_streams if s.get("codec_type") == "subtitle"]
     new_index = len(existing_subtitles)
+    for track in existing_subtitles:
+        codec = track.get("codec_name")
+        if codec not in MATROSKA_COPY_SUBTITLES:
+            raise EmbedError(
+                "the source has a subtitle track that cannot be copied into Matroska "
+                f"({codec}); convert or remove it first"
+            )
 
-    folder = pathlib.Path(tempfile.mkdtemp(prefix="captionarr-embed-"))
+    folder = pathlib.Path(tempfile.mkdtemp(prefix="captionarr-embed-", dir=root))
     try:
         subtitle_file = folder / "subtitle.ass"
         subtitle_file.write_bytes(ass_data)
@@ -86,7 +115,7 @@ def build(source, ass_data, *, language="eng", title="Captionarr"):
         done = _run([
             "ffmpeg", "-v", "error", "-nostdin", "-y",
             "-i", str(source), "-i", str(subtitle_file),
-            "-map", "0", "-map", "1:0", "-c", "copy",
+            "-map", "0", "-map", "1:0", "-c", "copy", "-fflags", "+bitexact",
             "-metadata:s:s:%d" % new_index, f"language={language}",
             "-metadata:s:s:%d" % new_index, f"title={title}",
             "-f", "matroska", str(output),
@@ -127,13 +156,32 @@ def build(source, ass_data, *, language="eng", title="Captionarr"):
         raise
 
 
+def _require_observed(store, path):
+    """The file at this path must still be the source observed in the store."""
+    place = os.fsencode(os.path.abspath(path))
+    row = store.db.execute(
+        "SELECT source FROM sighting WHERE path = ? AND until IS NULL ORDER BY id DESC LIMIT 1",
+        (place,),
+    ).fetchone()
+    if row is None:
+        raise publish.Refused("the source video is not the observed video at this path")
+    try:
+        seen = observe.observe(path)
+    except Exception as error:  # unreadable or unprobeable file
+        raise publish.Refused("the source video cannot be observed") from error
+    if not store.is_source(row["source"], seen):
+        raise publish.Refused("the source video is not the observed video at this path")
+
+
 def embed(store, *, job, worker, attempt, source, destination, ass_data, now=None,
-          language="eng", title="Captionarr", restore_from=None):
+          language="eng", title="Captionarr", restore_from=None, workspace=None):
     """Build a separate embedded video and publish it through ``publish.publish``."""
     if not isinstance(source, (str, os.PathLike)) or not isinstance(destination, (str, os.PathLike)):
         raise StoreError("source and destination must be paths")
     source_text = os.path.normpath(os.path.abspath(os.fspath(source)))
     destination_text = os.path.normpath(os.path.abspath(os.fspath(destination)))
+    if not destination_text.lower().endswith(publish.EMBED_SUFFIXES):
+        raise publish.Refused("the embedded video destination must be an .mkv file")
     if source_text == destination_text:
         raise publish.Refused("the destination is the source video")
     if os.path.exists(destination_text) and os.path.exists(source_text):
@@ -142,11 +190,22 @@ def embed(store, *, job, worker, attempt, source, destination, ass_data, now=Non
                 raise publish.Refused("the destination is the source video")
         except OSError:
             pass
-    output, _streams = build(source_text, ass_data, language=language, title=title)
-    folder = output.parent
+    _require_observed(store, source_text)
+    if not isinstance(ass_data, (bytes, bytearray)) or not bytes(ass_data):
+        raise StoreError("the subtitle must be non-empty bytes")
+    folder = os.path.dirname(destination_text)
+    if not os.path.isdir(folder):
+        raise StoreError("the destination folder is not available")
+    need = needed_space(os.path.getsize(source_text), len(ass_data))
+    if shutil.disk_usage(folder).free < need:
+        raise EmbedError("not enough free space at the destination")
+    output, _streams = build(source_text, ass_data, language=language, title=title,
+                             workspace=workspace)
+    output_folder = output.parent
     try:
+        _require_observed(store, source_text)
         return publish.publish(store, job=job, worker=worker, attempt=attempt,
                                destination=destination_text, source=str(output), now=now,
                                restore_from=restore_from)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(output_folder, ignore_errors=True)

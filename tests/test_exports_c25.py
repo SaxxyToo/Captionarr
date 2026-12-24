@@ -7,13 +7,15 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from unittest import mock
 
-from captionarr import embed, formats, jobs, planner, publish, recognition, render, validation
+from captionarr import embed, formats, jobs, observe, planner, publish, recognition, render, validation
 from captionarr.planner import Track
+from captionarr.store import StoreError
 from captionarr.recognition import Chunk, Word
-from tests.test_recognition import ASKED, Fresh, video
+from tests.test_recognition import ASKED, Fresh
 from tests.test_validation import planned
 
 WORDS = [Word("Hello", 0.1, 0.4, 0.9, 0), Word("world.", 0.5, 0.9, 0.9, 0)]
@@ -26,11 +28,11 @@ ASS_HEADER = (b"[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n"
               b"MarginL, MarginR, MarginV, Effect, Text\n")
 
 
-def tiny_video(path):
+def tiny_video(path, color="black", frequency=440):
     done = subprocess.run([
         "ffmpeg", "-v", "error", "-nostdin", "-y",
-        "-f", "lavfi", "-i", "color=c=black:s=64x48:r=10:d=2",
-        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=2",
+        "-f", "lavfi", "-i", f"color=c={color}:s=64x48:r=10:d=2",
+        "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=8000:duration=2",
         "-c:v", "mpeg4", "-q:v", "5", "-c:a", "pcm_s16le", "-shortest",
         "-f", "matroska", str(path),
     ], capture_output=True, text=True, check=False)
@@ -52,6 +54,8 @@ class Srt(unittest.TestCase):
             "2\n00:00:01,000 --> 00:00:02,500\nTwo\nlines\n",
         )
         self.assertEqual(formats.srt(cues), data)
+        escaped = formats.srt([render.Cue(1, 2, ("<i>sigh</i> & more",), (0,))]).decode("utf-8")
+        self.assertIn("&lt;i&gt;sigh&lt;/i&gt; &amp; more", escaped)
 
     def test_srt_refuses_bad_times_and_embedded_line_breaks(self):
         with self.assertRaises(formats.FormatError):
@@ -67,10 +71,10 @@ class Exports(Fresh):
         super().setUp()
         self.real = self.root / "real.mkv"
         tiny_video(self.real)
-        self.seen = self.store.record(self.real, video())
-        self.track = Track(self.seen.source, 1)
-        self.transcript = self.heard(source=self.seen.source, words=WORDS,
-                                     chunks=[Chunk(0.0, 2.0)])
+        self.seen = self.store.record(self.real, observe.observe(self.real))
+        self.track = Track(self.seen.source, 0)
+        run = recognition.begin(self.store, self.seen.source, 0, ASKED)
+        self.transcript = recognition.finish(self.store, run, WORDS, [Chunk(0.0, 2.0)])
         self.words = recognition.words_of(self.store, self.transcript)
         shown = render.shown(self.words)
         self.cues = render.cues(shown, duration=2)
@@ -192,6 +196,198 @@ class Exports(Fresh):
         ).fetchall()
         self.assertEqual(len(verified), 1)
         self.assertEqual(verified[0]["installed_digest"], publish.digest_bytes(prior))
+
+
+    def test_deterministic_build_and_same_attempt_retry_after_staging_stop(self):
+        first, _ = embed.build(self.real, self.ass_data)
+        second, _ = embed.build(self.real, self.ass_data)
+        try:
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            self.assertEqual(publish.digest_file(first), publish.digest_file(second))
+        finally:
+            shutil.rmtree(first.parent, True)
+            shutil.rmtree(second.parent, True)
+
+    def test_a_half_written_video_stage_is_removed_and_retry_succeeds(self):
+        real_write = publish._write_temp_from
+
+        def stop_halfway(path, source, on_created=None):
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            if on_created is not None:
+                on_created(os.fstat(descriptor))
+            with os.fdopen(descriptor, "wb") as handle:
+                with open(source, "rb") as origin:
+                    handle.write(origin.read(64))
+            raise KeyboardInterrupt
+
+        job, attempt = self.reserve(self.destination)
+        with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_halfway):
+            with self.assertRaises(KeyboardInterrupt):
+                embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+        marker = self.store.db.execute(
+            "SELECT marker, state, marker_device, marker_inode FROM delivery "
+            "WHERE destination = ? ORDER BY id DESC LIMIT 1", (str(self.destination),)
+        ).fetchone()
+        self.assertEqual(marker["state"], "pending")
+        self.assertIsNotNone(marker["marker_inode"])
+        self.assertTrue(os.path.exists(marker["marker"]))
+        self.assertIs(publish._write_temp_from, real_write)
+        result = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                             source=str(self.real), destination=str(self.destination),
+                             ass_data=self.ass_data, now=100.0)
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual([p.name for p in self.destination.parent.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_recover_removes_our_half_written_video_stage(self):
+        def stop_halfway(path, source, on_created=None):
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            if on_created is not None:
+                on_created(os.fstat(descriptor))
+            with os.fdopen(descriptor, "wb") as handle:
+                with open(source, "rb") as origin:
+                    handle.write(origin.read(32))
+            raise KeyboardInterrupt
+
+        job, attempt = self.reserve(self.destination)
+        with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_halfway):
+            with self.assertRaises(KeyboardInterrupt):
+                embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+        row = self.store.db.execute(
+            "SELECT id, marker FROM delivery WHERE destination = ? ORDER BY id DESC LIMIT 1",
+            (str(self.destination),),
+        ).fetchone()
+        actions = publish.recover(self.store, now=100.1)
+        self.assertEqual(actions, [{"delivery": row["id"], "action": "abandoned"}])
+        self.assertFalse(os.path.exists(row["marker"]))
+        self.assertFalse(self.destination.exists())
+
+    def test_a_retry_after_a_stop_before_the_swap_completes(self):
+        job, attempt = self.reserve(self.destination)
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+        self.assertFalse(self.destination.exists())
+        result = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                             source=str(self.real), destination=str(self.destination),
+                             ass_data=self.ass_data, now=100.0)
+        self.assertEqual(result["state"], "verified")
+        self.assertTrue(self.destination.is_file())
+        self.assertEqual([p.name for p in self.destination.parent.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_payload_and_suffix_must_agree(self):
+        from captionarr import formats as _formats
+
+        job, attempt = self.reserve(self.destination)
+        first = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+        self.assertEqual(first["state"], "verified")
+        prior = self.destination.read_bytes()
+        jobs.complete(self.store, job_id=job, worker="w-1", attempt=attempt, now=100.5)
+        second_job, second_attempt = self.reserve(self.destination, revision="embed-v1-test-2")
+        with self.assertRaises(publish.Refused):
+            publish.publish(self.store, job=second_job, worker="w-1", attempt=second_attempt,
+                            destination=str(self.destination), data=self.srt_data, now=200.0)
+        self.assertEqual(self.destination.read_bytes(), prior)
+        self.assertEqual(self.store.db.execute(
+            "SELECT COUNT(*) FROM delivery WHERE destination = ? AND state = 'verified'",
+            (str(self.destination),)).fetchone()[0], 1)
+        subtitle_target = self.root / "x.ass"
+        self.assertFalse(subtitle_target.exists())
+        with self.assertRaises(publish.Refused):
+            publish.publish(self.store, job=second_job, worker="w-1", attempt=second_attempt,
+                            destination=str(subtitle_target), source=str(self.real), now=200.0)
+        self.assertFalse(subtitle_target.exists())
+
+    def test_embed_refuses_non_mkv_before_building(self):
+        target = self.root / "x.ass"
+        with mock.patch("captionarr.embed.build", side_effect=AssertionError("built too early")):
+            with self.assertRaises(publish.Refused):
+                embed.embed(self.store, job=1, worker="w", attempt=1, source=str(self.real),
+                            destination=str(target), ass_data=self.ass_data, now=100.0)
+
+    def test_embed_bad_path_raises_store_error(self):
+        with self.assertRaises(StoreError):
+            embed.embed(self.store, job=1, worker="w", attempt=1, source=123,
+                        destination=str(self.destination), ass_data=self.ass_data, now=100.0)
+
+    def test_a_replaced_source_is_refused_before_building(self):
+        other = self.root / "other.mkv"
+        tiny_video(other, color="white", frequency=880)
+        os.replace(other, self.real)
+        job, attempt = self.reserve(self.destination)
+        with self.assertRaises(publish.Refused):
+            embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                        source=str(self.real), destination=str(self.destination),
+                        ass_data=self.ass_data, now=100.0)
+        self.assertFalse(self.destination.exists())
+
+    def test_a_source_changed_during_the_build_is_refused(self):
+        job, attempt = self.reserve(self.destination)
+        real_build = embed.build
+        other = self.root / "other.mkv"
+        tiny_video(other, color="white", frequency=880)
+        before_dirs = {p.name for p in pathlib.Path(tempfile.gettempdir()).glob("captionarr-embed-*")}
+
+        def build_then_change(source, ass_data, **kwargs):
+            output = real_build(source, ass_data, **kwargs)
+            replacement = self.root / "replacement.mkv"
+            shutil.copyfile(other, replacement)
+            os.replace(replacement, self.real)
+            return output
+
+        with mock.patch("captionarr.embed.build", side_effect=build_then_change):
+            with self.assertRaises(publish.Refused):
+                embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+        self.assertFalse(self.destination.exists())
+        after_dirs = {p.name for p in pathlib.Path(tempfile.gettempdir()).glob("captionarr-embed-*")}
+        self.assertEqual(after_dirs, before_dirs)
+
+    def test_an_mp4_with_a_text_subtitle_is_held_with_a_clear_reason(self):
+        mp4 = self.root / "source.mp4"
+        srt = self.root / "source.srt"
+        srt.write_text("1\n00:00:00,100 --> 00:00:00,500\nHi\n", encoding="utf-8")
+        done = subprocess.run([
+            "ffmpeg", "-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=64x48:r=10:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=2",
+            "-i", str(srt), "-map", "0", "-map", "1", "-map", "2",
+            "-c:v", "mpeg4", "-c:a", "aac", "-c:s", "mov_text", "-shortest", str(mp4),
+        ], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        with self.assertRaises(embed.EmbedError) as caught:
+            embed.build(mp4, self.ass_data)
+        self.assertIn("cannot be copied into Matroska (mov_text)", str(caught.exception))
+
+    def test_workspace_setting_and_free_space_are_honoured(self):
+        workspace = self.root / "work"
+        workspace.mkdir()
+        output, _ = embed.build(self.real, self.ass_data, workspace=str(workspace))
+        try:
+            self.assertEqual(output.parent.parent, workspace)
+        finally:
+            shutil.rmtree(output.parent, True)
+        with mock.patch("captionarr.embed.shutil.disk_usage",
+                        return_value=types.SimpleNamespace(free=10)):
+            with self.assertRaises(embed.EmbedError) as caught:
+                embed.build(self.real, self.ass_data, workspace=str(workspace))
+            self.assertIn("not enough free space", str(caught.exception))
+        job, attempt = self.reserve(self.destination)
+        with mock.patch("captionarr.embed.shutil.disk_usage",
+                        return_value=types.SimpleNamespace(free=10)):
+            with self.assertRaises(embed.EmbedError) as caught:
+                embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+            self.assertIn("not enough free space at the destination", str(caught.exception))
 
 
 if __name__ == "__main__":

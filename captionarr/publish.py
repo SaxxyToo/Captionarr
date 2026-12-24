@@ -32,7 +32,7 @@ EMBED_SUFFIXES = (".mkv",)  # a separate video with one subtitle track added
 SUPPORTED_SUFFIXES = SUBTITLE_SUFFIXES + EMBED_SUFFIXES
 COLUMNS = (
     "id, publication, destination, state, prior_digest, intended_digest, "
-    "installed_digest, marker, created, updated"
+    "installed_digest, marker, marker_device, marker_inode, created, updated"
 )
 
 
@@ -70,12 +70,14 @@ def _write_temp(path, data):
         raise
 
 
-def _write_temp_from(path, source):
+def _write_temp_from(path, source, on_created=None):
     """Stage a copy of a file, streaming it so a video is never held in memory."""
     descriptor = os.open(
         path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666
     )
     try:
+        if on_created is not None:
+            on_created(os.fstat(descriptor))
         with os.fdopen(descriptor, "wb") as handle, open(source, "rb") as origin:
             for block in iter(lambda: origin.read(1 << 20), b""):
                 handle.write(block)
@@ -87,19 +89,41 @@ def _write_temp_from(path, source):
 
 
 def _remove_unfinished_file(path, source):
-    """Delete a half-written staged copy of a file we can still read the start of."""
+    """Delete a half-written staged copy of a file we can still read the start of.
+
+    Compared in bounded chunks so two large copies are never both held in memory.
+    """
     try:
         found = os.lstat(path)
         size = os.stat(source).st_size
         if not stat.S_ISREG(found.st_mode) or found.st_size >= size:
             return False
+        remaining = found.st_size
         with open(path, "rb") as handle, open(source, "rb") as origin:
-            if handle.read(found.st_size) == origin.read(found.st_size):
-                _remove(path)
-                return True
+            while remaining:
+                take = min(1 << 20, remaining)
+                if handle.read(take) != origin.read(take):
+                    return False
+                remaining -= take
+        _remove(path)
+        return True
     except OSError:
         return False
-    return False
+
+
+def _marker_is_owned(row, marker):
+    """True when the file at the marker path is the one we created (recorded device and inode)."""
+    if not marker or row.get("marker_device") is None or row.get("marker_inode") is None:
+        return False
+    try:
+        found = os.lstat(marker)
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(found.st_mode)
+        and found.st_dev == row["marker_device"]
+        and found.st_ino == row["marker_inode"]
+    )
 
 
 def _replace(source, destination):
@@ -324,13 +348,20 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
         destination.encode("utf-8")
     except UnicodeEncodeError as error:
         raise StoreError("destination must be valid text") from error
-    if not destination.lower().endswith(SUPPORTED_SUFFIXES):
+    lowered = destination.lower()
+    is_subtitle = lowered.endswith(SUBTITLE_SUFFIXES)
+    is_embed = lowered.endswith(EMBED_SUFFIXES)
+    if not (is_subtitle or is_embed):
         raise Refused("the destination is not a supported subtitle or video file")
+    if (data is None) == (source is None):
+        raise StoreError("provide either sidecar data or a source file")
+    if is_embed and source is None:
+        raise Refused("an .mkv destination needs a file source, not sidecar data")
+    if is_subtitle and source is not None:
+        raise Refused("a subtitle destination needs sidecar data, not a file source")
     if not os.path.isabs(destination):
         raise Refused("the destination must be an absolute path")
     destination = os.path.normpath(destination)
-    if (data is None) == (source is None):
-        raise StoreError("provide either sidecar data or a source file")
     if data is not None:
         if not isinstance(data, (bytes, bytearray)):
             raise StoreError("sidecar data must be bytes")
@@ -427,7 +458,9 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                 raise Refused("another payload is pending for this publication")
             delivery_id = current["id"]
             if current["state"] == "pending" and not _remove_if_ours(current["marker"], intended):
-                if data is not None:
+                if _marker_is_owned(current, current["marker"]):
+                    _remove(current["marker"])
+                elif data is not None:
                     _remove_unfinished(current["marker"], data)
                 else:
                     _remove_unfinished_file(current["marker"], source)
@@ -440,7 +473,11 @@ def publish(store, *, job, worker, attempt, destination, data=None, now=None, re
                 if data is not None:
                     _write_temp(marker, data)
                 else:
-                    _write_temp_from(marker, source)
+                    def remember(found):
+                        _update(store, delivery_id, at,
+                                marker_device=found.st_dev, marker_inode=found.st_ino)
+
+                    _write_temp_from(marker, source, remember)
             except OSError:
                 _advance(store, delivery_id, at, "pending", state="failed", marker=None)
                 raise
@@ -611,9 +648,13 @@ def recover(store, *, now=None):
             marker_present = bool(marker) and (os.path.exists(marker) or os.path.islink(marker))
             marker_ours = marker_present and digest_file(marker) == intended
             if marker_present and not marker_ours:
-                saved = _saved_copy(db, intended)
-                if saved is not None and _remove_unfinished(marker, saved):
+                if _marker_is_owned(current, marker):
+                    _remove(marker)
                     marker_present = False
+                else:
+                    saved = _saved_copy(db, intended)
+                    if saved is not None and _remove_unfinished(marker, saved):
+                        marker_present = False
         except OSError:
             actions.append({"delivery": delivery_id, "action": "waiting"})
             continue
@@ -648,11 +689,22 @@ def recover(store, *, now=None):
                         )
                         now_present = digest_file(destination)
                         if marker_now_present and marker_now != intended:
-                            db.execute(
-                                "UPDATE delivery SET state = 'unresolved', updated = ? WHERE id = ?",
-                                (at, delivery_id),
-                            )
-                            outcome = "unresolved"
+                            fresh_row = _decode(fresh)
+                            if _marker_is_owned(fresh_row, marker):
+                                try:
+                                    os.unlink(marker)
+                                except OSError:
+                                    pass
+                                marker_now_present = False
+                            else:
+                                db.execute(
+                                    "UPDATE delivery SET state = 'unresolved', updated = ? "
+                                    "WHERE id = ?",
+                                    (at, delivery_id),
+                                )
+                                outcome = "unresolved"
+                        if outcome is not None:
+                            pass
                         elif not _authorized_to_install(db, current, at):
                             _remove_if_ours(marker, intended)
                             db.execute(

@@ -212,4 +212,15 @@ DECISIONS = (
     ("DROP TABLE decision",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS)
+MARKER = (
+    (
+        "ALTER TABLE delivery ADD COLUMN marker_device INTEGER",
+        "ALTER TABLE delivery ADD COLUMN marker_inode INTEGER",
+    ),
+    (
+        "ALTER TABLE delivery DROP COLUMN marker_inode",
+        "ALTER TABLE delivery DROP COLUMN marker_device",
+    ),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, MARKER)
