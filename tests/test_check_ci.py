@@ -1,6 +1,7 @@
 """Exercise the CI command against a disposable checkout with no network setup."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -256,15 +257,17 @@ class CheckCommand(unittest.TestCase):
         self.suite()
         self.git("init", "-q")
         self.check(False, "cannot read base revision", base="--all")
+
     def test_media_files_outside_the_allowlist_fail(self):
         (self.root / "episode.mkv").write_bytes(b"\x1a\x45\xdf\xa3synthetic")
         self.check(False, "media file not allowed: episode.mkv")
 
     def test_the_committed_tone_pair_is_allowed(self):
+        source = Path(__file__).resolve().parents[1] / "tests/fixtures/media"
         media = self.root / "tests/fixtures/media"
         media.mkdir(parents=True)
-        (media / "tone.wav").write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
-        (media / "tone.ass").write_text("[Script Info]\n", encoding="utf-8")
+        shutil.copyfile(source / "tone.wav", media / "tone.wav")
+        shutil.copyfile(source / "tone.ass", media / "tone.ass")
         self.suite()
         self.check(True, "1 run, 0 skipped")
 
@@ -279,3 +282,37 @@ class CheckCommand(unittest.TestCase):
         (self.root / "notes.txt").write_bytes(b"\x1a\x45\xdf\xa3not really text")
         self.check(False, "media signature in a non-media file: notes.txt")
 
+    def test_typescript_files_are_not_media(self):
+        self.put("web/src/app.ts", "export const value = 1\n")
+        self.put("web/src/app.d.ts", "export type Value = string\n")
+        self.suite()
+        self.check(True, "1 run, 0 skipped")
+
+    def test_mpeg_transport_stream_by_signature_is_rejected(self):
+        packet = b"\x47" + b"\x00" * 187
+        (self.root / "clip.txt").write_bytes(packet * 3)
+        self.check(False, "media signature in a non-media file: clip.txt")
+
+    def test_subtitle_text_under_another_name_is_rejected(self):
+        (self.root / "dump.txt").write_text("[Script Info]\nTitle: leaked\n", encoding="utf-8")
+        self.check(False, "media file not allowed: dump.txt (subtitle text)")
+        (self.root / "dump.txt").write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n",
+                                             encoding="utf-8")
+        self.check(False, "media file not allowed: dump.txt (subtitle text)")
+        (self.root / "dump.txt").write_text(
+            "1\n00:00:01,000 --> 00:00:02,000\nPrivate line\n", encoding="utf-8"
+        )
+        self.check(False, "media file not allowed: dump.txt (subtitle text)")
+
+    def test_more_media_suffixes_are_rejected(self):
+        for name in ("track.ac3", "mix.eac3", "captions.ssa", "disc.mks", "book.m4b"):
+            with self.subTest(name=name):
+                (self.root / name).write_bytes(b"placeholder")
+                self.check(False, f"media file not allowed: {name}")
+                (self.root / name).unlink()
+
+    def test_an_allowlisted_fixture_with_changed_bytes_is_rejected(self):
+        media = self.root / "tests/fixtures/media"
+        media.mkdir(parents=True)
+        (media / "tone.wav").write_bytes(b"RIFF\x00\x00\x00\x00WAVEchanged")
+        self.check(False, "allowlisted media fixture changed: tests/fixtures/media/tone.wav")

@@ -1,5 +1,6 @@
 """#77: the committed synthetic audio and ASS pair, and the CI media guard."""
 
+import hashlib
 import json
 import os
 import pathlib
@@ -28,6 +29,10 @@ class MediaFixtures(unittest.TestCase):
         self.assertEqual(len(frames), 4000)
         self.assertNotEqual(frames, b"\x00" * 4000)
         self.assertEqual(WAV.stat().st_size, 4044)
+        self.assertEqual(
+            hashlib.sha256(WAV.read_bytes()).hexdigest(),
+            "f9bbe28bc5af66266961c931e2cd7ae4b6c3f863428ef2b1ade242690c42d327",
+        )
 
     def test_the_tone_ass_is_a_tiny_synthetic_subtitle_file(self):
         text = ASS.read_text(encoding="utf-8")
@@ -35,6 +40,10 @@ class MediaFixtures(unittest.TestCase):
         self.assertIn("[Events]", text)
         self.assertIn("Synthetic tone fixture.", text)
         self.assertLess(ASS.stat().st_size, 1024)
+        self.assertEqual(
+            hashlib.sha256(ASS.read_bytes()).hexdigest(),
+            "dd72ef43d16d14bff0ae390cb4e9c4a40c461e0004765ca6935fa69e1d05f8ef",
+        )
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name",
              "-of", "json", str(ASS)],
