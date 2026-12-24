@@ -7,10 +7,12 @@ import re
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 
-from captionarr import breaks, recognition, render
+from captionarr import breaks, recognition, render, repair
 from captionarr.recognition import Chunk, Request, Word
 from captionarr.render import Layout, RenderError, Shown, ass, cues, shown
+from captionarr.repair import Reading
 from captionarr.store import Store
 from tests.test_recognition import video
 
@@ -174,6 +176,42 @@ class Times(unittest.TestCase):
         with self.assertRaises(RenderError):
             shown([Word("lost", None, None)])
         self.assertEqual(cues(shown([])), [])
+
+    def test_a_reading_keeps_the_numbers_and_times_of_its_words(self):
+        words = [Word(" " + w.text, w.start, w.end) for w in spoken("Tell Zif Corl, then hide the zy fur now.")]
+        plain = shown(words, {1: "a", 2: "b"})
+        got = shown(words, {1: "a", 2: "b"}, [Reading(7, 7, "Zy Fur"), Reading(1, 2, "Zyphquorl,"), Reading(6, 6, "a")])
+        self.assertEqual(" ".join(one.text for one in got), "Tell Zyphquorl, then hide the a Zy Fur now.")
+        self.assertEqual([one.words for one in got], [(0,), (1, 2), (3,), (4,), (5,), (6,), (7,), (8,)])
+        self.assertEqual((got[1].start, got[1].end, got[1].voice), (words[1].start, words[2].end, "a"))
+        self.assertEqual((got[6].start, got[6].end), (words[7].start, words[7].end))
+        same = shown(words, {1: "a", 2: "b"}, [Reading(1, 2, "Ziff Coral,")])
+        self.assertEqual([replace(x, text="") for x in same], [replace(x, text="") for x in plain])
+        self.assertEqual([x.text for x in same[1:3]], ["Ziff", "Coral,"])
+        crossed = shown([Word("Zif", 0, 2), Word("Corl", 1, 1.5)], None, [Reading(0, 1, "Zyphquorl")])
+        self.assertEqual((crossed[0].start, crossed[0].end), (0, 2))
+
+    def test_from_heard_words_to_a_file_with_the_chosen_name(self):
+        class Chooser:
+            name = "made-up 1"
+
+            def choose(self, question):
+                return repair.Answer(0, "a known name")
+
+        with tempfile.TemporaryDirectory() as folder, Store(folder) as store:
+            seen = store.record("/synthetic/ep-1.mkv", video(), store.add_item("ep-1"))
+            run = recognition.begin(store, seen.source, 1, Request("made-up 1.0", "m", "r", "en", "", {}, {}))
+            heard = recognition.finish(store, run, spoken("Tell Zif Corl, okay? Gonna be f-fine."))
+            doubt = repair.Doubt(1, 2, "a name", (repair.Candidate("Zyphquorl", "glossary"),))
+            words, files = recognition.words_of(store, heard), {}
+            for chooser in (Chooser(), None):
+                chosen = repair.readings(store, heard, repair.settle(store, heard, [doubt], chooser))
+                made = cues(shown(words, readings=chosen))
+                self.assertEqual([n for cue in made for n in cue.words], list(range(len(words))))
+                files[chooser is None] = " ".join(text_of(made))
+                self.assertIn(files[chooser is None].split()[1].encode(), ass(made))
+        self.assertEqual(files[False], "Tell Zyphquorl, okay? Gonna be f-fine.")
+        self.assertEqual(files[True], "Tell Zif Corl, okay? Gonna be f-fine.")
 
     def test_random_speech_always_gives_a_valid_file(self):
         """In order, never two at once, nothing lost, inside the video, however crowded or odd the times."""

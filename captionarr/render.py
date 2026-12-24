@@ -13,11 +13,12 @@ import hashlib
 import itertools
 import json
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 
 from . import breaks
 from .recognition import Word
+from .repair import Reading
 
 VERSION = 1  # raise it when the same words and layout give another file
 
@@ -72,10 +73,13 @@ def revision(layout: Layout = Layout()) -> str:
     return f"ass-{VERSION}-" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def shown(words: Sequence[Word], voices: Mapping[int, object] | None = None) -> list[Shown]:
-    """The words of a transcript as heard, without corrections. ``voices`` says who speaks, by word number.
+def shown(
+    words: Sequence[Word], voices: Mapping[int, object] | None = None, readings: Iterable[Reading] = ()
+) -> list[Shown]:
+    """The words of a transcript as heard, or as :func:`repair.readings` says. ``voices`` says who speaks, by number.
 
-    Words without a time share out the time between their neighbours."""
+    Words without a time share out the time between their neighbours. A reading of as many words takes the time of each.
+    One of more or fewer words is kept together, over the time of all the heard ones."""
     voices = voices or {}
     if words and all(w.start is None for w in words):
         raise RenderError("no word has a time, so nothing can be placed")
@@ -96,6 +100,14 @@ def shown(words: Sequence[Word], voices: Mapping[int, object] | None = None) -> 
         for n, (start, end) in zip(range(i, z), spans, strict=True):
             out.append(Shown(" ".join(words[n].text.split()), start, end, (n,), voices.get(n)))
         i = z
+    for one in sorted(readings, key=lambda r: r.first, reverse=True):  # from the end, so earlier places stay right
+        heard, parts = out[one.first : one.last + 1], one.text.split()
+        if len(parts) == len(heard):
+            read = [replace(h, text=part) for h, part in zip(heard, parts, strict=True)]
+        else:
+            numbers = tuple(n for h in heard for n in h.words)
+            read = [Shown(one.text, heard[0].start, max(h.end for h in heard), numbers, heard[0].voice)]
+        out[one.first : one.last + 1] = read
     return out
 
 

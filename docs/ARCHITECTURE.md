@@ -142,7 +142,7 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | No chooser, or one that is away | Everything stays as heard and the subtitle is still made. A chooser that was away is asked again next time |
 | No candidate | No question. A stammer, a repeated word or informal spelling is never touched |
 | Marks | Quotes, commas and full stops around the words stay |
-| `decision` | One row for each question: everything that was shown, who chose, the result, the text and the explanation. It never changes. The same chooser is not asked again once it has answered. If two workers ask at the same moment, the first stored answer counts for both |
+| `decision` | One row for each question: everything that was shown, who chose, the result, the text and the explanation. It never changes. A chooser is not asked again once it chose or kept. If two workers ask at the same moment, the first stored choice or keep counts for both. A refused answer, or none, is asked again |
 
 `repair.readings()` names the ranges that are to be read differently. The heard words and their times stay as they are, and every range still points to them. A word that was never heard cannot be repaired here. That needs a second listen.
 
@@ -191,7 +191,7 @@ Choose a measured model for the hardware with an advanced override. Record the a
 
 Render after repair. Persist speech time separately from screen time. Generate distinct output identities per performance, language and format. Preserve earlier bytes for comparison. The publisher owns writes. Neither the editor nor a worker can publish through a separate path.
 
-`captionarr/render.py` (C23) is that step. It takes text with the numbers of the transcript words it stands for, groups it into cues in one pass, times them in one pass and returns the ASS bytes. It writes nothing. `render.revision(layout)` names the renderer, its break weights and the layout, and is the `render` stage of an export revision. Another width gives other cues from the same words and speech times. The cue-to-word map comes back with every cue; storing it follows when the editor needs it.
+`captionarr/render.py` (C23) is that step. It takes the heard words, with the readings that the repair step chose, and keeps the numbers and times of the transcript words that each piece of text stands for. It groups the text into cues in one pass, times them in one pass and returns the ASS bytes. It writes nothing. `render.revision(layout)` names the renderer, its break weights and the layout, and is the `render` stage of an export revision. Another width gives other cues from the same words and speech times. The cue-to-word map comes back with every cue; storing it follows when the editor needs it.
 
 ## Commit, interruption and restore
 
