@@ -256,3 +256,26 @@ class CheckCommand(unittest.TestCase):
         self.suite()
         self.git("init", "-q")
         self.check(False, "cannot read base revision", base="--all")
+    def test_media_files_outside_the_allowlist_fail(self):
+        (self.root / "episode.mkv").write_bytes(b"\x1a\x45\xdf\xa3synthetic")
+        self.check(False, "media file not allowed: episode.mkv")
+
+    def test_the_committed_tone_pair_is_allowed(self):
+        media = self.root / "tests/fixtures/media"
+        media.mkdir(parents=True)
+        (media / "tone.wav").write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
+        (media / "tone.ass").write_text("[Script Info]\n", encoding="utf-8")
+        self.suite()
+        self.check(True, "1 run, 0 skipped")
+
+    def test_another_subtitle_file_is_rejected(self):
+        (self.root / "extras").mkdir()
+        (self.root / "extras" / "show.srt").write_text(
+            "1\n00:00:01,000 --> 00:00:02,000\nNot a committed fixture\n", encoding="utf-8"
+        )
+        self.check(False, "media file not allowed: extras/show.srt")
+
+    def test_a_media_signature_in_a_text_named_file_is_rejected(self):
+        (self.root / "notes.txt").write_bytes(b"\x1a\x45\xdf\xa3not really text")
+        self.check(False, "media signature in a non-media file: notes.txt")
+

@@ -16,6 +16,16 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 TOOL_EXEMPTIONS = {"__init__", "check_ci"}
+MEDIA_SUFFIXES = {
+    ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts",
+    ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus",
+    ".ass", ".srt", ".vtt", ".sup", ".idx", ".sub",
+}
+ALLOWED_MEDIA = {
+    "tests/fixtures/media/tone.wav",
+    "tests/fixtures/media/tone.ass",
+}
+SKIPPED_DIRS = {".git", "__pycache__", ".venv", "node_modules"}
 REMOVAL_LINE = re.compile(r"^\s*Removes?\s+test:\s+`?(tests/[\w./-]+\.py)`?\.?\s*$", re.I)
 
 
@@ -88,6 +98,46 @@ def check_links():
                     errors += 1
     print(f"Markdown: {count} internal links, {errors} failures", flush=True)
     return not errors
+
+
+def media_signature(path):
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(16)
+    except OSError:
+        return False
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return True
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return True
+    if head[:4] == b"RIFF" and head[8:12] in (b"WAVE", b"AVI "):
+        return True
+    return head[:4] in (b"fLaC", b"OggS")
+
+
+def media_problems(root=ROOT):
+    root = Path(root).resolve()
+    bad = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIPPED_DIRS)
+        for name in sorted(files):
+            path = Path(base) / name
+            if path.is_symlink():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if path.suffix.lower() in MEDIA_SUFFIXES:
+                if relative not in ALLOWED_MEDIA:
+                    bad.append(f"media file not allowed: {relative}")
+            elif relative not in ALLOWED_MEDIA and media_signature(path):
+                bad.append(f"media signature in a non-media file: {relative}")
+    return bad
+
+
+def check_media():
+    problems = media_problems()
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return not problems
 
 
 def modules(suite):
@@ -267,7 +317,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     base = args.base or os.environ.get("CHECK_CI_BASE") or None
-    return 0 if check_links() and run_tests(base) else 1
+    return 0 if check_links() and check_media() and run_tests(base) else 1
 
 
 if __name__ == "__main__":
