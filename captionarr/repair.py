@@ -94,7 +94,9 @@ def _ends(word: Word) -> bool:
 
 
 def _text(words: Sequence[Word]) -> str:
-    return " ".join("".join(w.text if w.text[:1].isspace() else " " + w.text for w in words).split())
+    """As it is shown, so split words are whole."""
+    pairs = zip(words, recognition.joined(words), strict=True)
+    return " ".join("".join(w.text if joins else " " + w.text for w, joins in pairs).split())
 
 
 def _question(words: Sequence[Word], doubt: Doubt, lines: Sequence[Line]) -> Question:

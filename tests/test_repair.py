@@ -72,6 +72,13 @@ class Repair(Fresh):
         self.settle(chooser, Doubt(2, 2, "", NAME.candidates))
         self.assertEqual((chooser.shown[0].before, chooser.shown[0].after), ("", "left."))
 
+    def test_a_split_word_is_shown_whole(self):
+        said = [Word(text, n, n + 0.5) for n, text in enumerate((" A", " five", "-star", " inn", " at", " 9", " a", ".m."))]
+        self.transcript, chooser = self.heard(words=said), Made(Answer(None, ""))
+        same = Doubt(1, 2, "", (Candidate("five-star", "hearing"),))
+        self.settle(chooser, same, Doubt(3, 3, "", NAME.candidates))
+        self.assertEqual([(q.before, q.heard, q.after) for q in chooser.shown], [("A five-star", "inn", "at 9 a.m.")])
+
     def test_few_translated_lines_are_shown(self):
         chooser = Made(Answer(None, ""))
         self.settle(chooser, translation=[MEANT] * 5)

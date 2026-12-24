@@ -191,6 +191,48 @@ class Times(unittest.TestCase):
         crossed = shown([Word("Zif", 0, 2), Word("Corl", 1, 1.5)], None, [Reading(0, 1, "Zyphquorl")])
         self.assertEqual((crossed[0].start, crossed[0].end), (0, 2))
 
+    def test_a_word_the_recogniser_split_is_shown_whole(self):
+        said = " We met at 11| a|.m.| in a five|-star| hotel| with a 32|-year|-old| guard,| 3|.5| miles| off.".split("|")
+        words = [Word(text, n * 0.3, n * 0.3 + 0.25) for n, text in enumerate(said)]
+        whole = "We met at 11 a.m. in a five-star hotel with a 32-year-old guard, 3.5 miles off."
+        for width in (42, 32, 20):
+            made = cues(shown(words), Layout(width=width))
+            self.assertEqual(text_of(made), whole.split())
+            self.assertEqual([n for cue in made for n in cue.words], list(range(len(words))))
+        self.assertEqual([one.text for one in shown(words)], [text.strip() for text in said])  # each keeps its time
+
+    def test_a_new_word_is_never_joined(self):
+        for first, second in ((" Wait.", "-No."), (" so", "Then"), (" so", " -no"), (" so", "-"), (" so", '"Go')):
+            with self.subTest(second=second):
+                words = [Word(" Oh", 0, 0.2), Word(first, 0.2, 0.4), Word(second, 0.4, 0.6)]
+                self.assertEqual(" ".join(text_of(cues(shown(words)))), f"Oh {first.strip()} {second.strip()}")
+        unmarked = [Word("so", 0, 0.2), Word("-no", 0.2, 0.4)]  # nothing here says where a word starts
+        self.assertEqual(text_of(cues(shown(unmarked))), ["so", "-no"])
+        two = [Word(" five", 0, 0.2), Word("-star", 0.2, 0.4)]
+        self.assertEqual(text_of(cues(shown(two))), ["five-star"])
+        self.assertEqual(text_of(cues(shown(two, {0: "a", 1: "b"}))), ["five", "-star"])  # two people speak
+
+    def test_a_long_chain_still_fits_a_line_and_a_subtitle(self):
+        for each in (0.1, 0.9):
+            words = [Word("-da" if n else " Da", n * each, n * each + each) for n in range(40)]
+            made = cues(shown(words))
+            self.assertEqual([n for cue in made for n in cue.words], list(range(40)))
+            self.assertLessEqual(max(len(line) for cue in made for line in cue.lines), 42)
+            self.assertLessEqual(max(cue.end - cue.start for cue in made), 700)
+            self.assertNotIn(" ", "".join(line for cue in made for line in cue.lines))
+
+    def test_a_reading_of_a_split_word(self):
+        words = [Word(t, n, n + 0.5) for n, t in enumerate((" a", " five", "-star", " inn"))]
+        for reading, expected in (
+            (Reading(2, 2, "-stair"), "a five-stair inn"),
+            (Reading(2, 2, "stars"), "a five stars inn"),
+            (Reading(1, 1, "nine"), "a nine-star inn"),
+            (Reading(1, 2, "Fy Vestar"), "a Fy Vestar inn"),
+            (Reading(1, 2, "Fyvestar"), "a Fyvestar inn"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(" ".join(text_of(cues(shown(words, readings=[reading])))), expected)
+
     def test_from_heard_words_to_a_file_with_the_chosen_name(self):
         class Chooser:
             name = "made-up 1"
