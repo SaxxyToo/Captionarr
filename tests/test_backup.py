@@ -45,8 +45,8 @@ class Backup(unittest.TestCase):
                 result[path.relative_to(self.store.folder).as_posix()] = backup.digest_file(path)
         return result
 
-    def add_verified_export(self, data=b"export bytes\n"):
-        stages = planner.Stages("asr", "words", "edits", "layout")
+    def add_verified_export(self, data=b"export bytes\n", label="layout"):
+        stages = planner.Stages("asr", "words", "edits", label)
         key = exports.revision(self.store, "/synthetic/ep-1.mkv", 0, stages)
         folder = self.root / "exports"
         folder.mkdir(exist_ok=True)
@@ -60,6 +60,8 @@ class Backup(unittest.TestCase):
                                  attempt=claimed["attempt"], destination=destination, data=data,
                                  now=10.0)
         self.assertEqual(result["state"], "verified")
+        jobs.complete(self.store, job_id=job["id"], worker="w-1", attempt=claimed["attempt"],
+                      now=10.0)
         return destination
 
     def add_pending_delivery(self):
@@ -523,6 +525,46 @@ class Backup(unittest.TestCase):
         self.assertTrue(any(kind == "flush" and name.startswith(".captionarr-restore-")
                             for kind, name in events[:rename]))
         self.assertIn(("flush", self.root.name), events[rename:])
+
+    def test_two_export_generations_and_an_interrupted_intent_restore_in_isolation(self):
+        first = b"export generation one\n"
+        second = b"export generation two, edited\n"
+        self.add_verified_export(first, label="layout")
+        self.add_verified_export(second, label="layout-two")
+        pending = self.add_pending_delivery()
+        self.assertFalse(pathlib.Path(pending).exists())
+        backup.snapshot(self.store, self.archive)
+        archive = sqlite3.connect(self.archive / "state.db")
+        copies = archive.execute("SELECT digest, data FROM export_copy ORDER BY digest").fetchall()
+        states = archive.execute(
+            "SELECT state, intended_digest FROM delivery ORDER BY id"
+        ).fetchall()
+        archive.close()
+        self.assertEqual({bytes(row[1]) for row in copies}, {first, second})
+        self.assertEqual(len({row[0] for row in copies}), 2)
+        self.assertEqual([row[0] for row in states], ["verified", "verified", "staged"])
+
+        self.store.db.execute("DELETE FROM export_copy")
+        self.store.db.execute("DELETE FROM delivery")
+        target = self.root / "isolated-generations"
+        backup.apply(self.archive, target)
+        restored = sqlite3.connect(target / "state.db")
+        try:
+            self.assertEqual(
+                restored.execute("SELECT digest, data FROM export_copy ORDER BY digest").fetchall(),
+                copies,
+            )
+            self.assertEqual(
+                restored.execute("SELECT state, intended_digest FROM delivery ORDER BY id").fetchall(),
+                states,
+            )
+        finally:
+            restored.close()
+        store = Store(target)
+        self.addCleanup(store.close)
+        with self.assertRaises(StoreError):
+            publish.recover(store, now=30.0)
+        self.assertFalse(pathlib.Path(pending).exists())
 
 
 if __name__ == "__main__":
