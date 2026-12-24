@@ -159,7 +159,8 @@ class Exports(unittest.TestCase):
         job, attempt = self.t.reserve(revision=key or self.key)
 
         def partial(path, data):
-            fixtures.pathlib.Path(path).write_bytes(data[:1])
+            # Not the beginning of our text, so recovery must leave it.
+            fixtures.pathlib.Path(path).write_bytes(b"?")
             raise KeyboardInterrupt
 
         with mock.patch.object(publish, "_write_temp", partial), self.assertRaises(KeyboardInterrupt):
@@ -180,7 +181,7 @@ class Exports(unittest.TestCase):
         self.assertEqual(self.inspect().work, "restore")
         self.restore()
         self.assertEqual(self.inspect().work, "skip")
-        self.assertEqual(marker.read_bytes(), b"o")
+        self.assertEqual(marker.read_bytes(), b"?")
 
     def test_new_verification_supersedes_old_conflict(self):
         self.interrupt_staging()

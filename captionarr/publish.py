@@ -21,6 +21,7 @@ import hashlib
 import math
 import os
 import secrets
+import stat
 import time
 
 from . import jobs
@@ -104,6 +105,31 @@ def _remove_if_ours(path, expected):
         _remove(path)
         return True
     return False
+
+
+def _remove_unfinished(path, data):
+    """Delete a staged copy that a stopped process left behind half-written.
+
+    Only a regular file that is the beginning of our own text goes, so nothing can be lost.
+    Anything else at that name stays.
+    """
+    try:
+        found = os.lstat(path)
+        if not stat.S_ISREG(found.st_mode) or found.st_size >= len(data):
+            return False
+        with open(path, "rb") as handle:
+            if not data.startswith(handle.read(len(data))):
+                return False
+    except FileNotFoundError:
+        return False
+    _remove(path)
+    return True
+
+
+def _saved_copy(db, digest):
+    """The text we meant to publish, saved with the intent, or None."""
+    row = db.execute("SELECT data FROM export_copy WHERE digest = ?", (digest,)).fetchone()
+    return row["data"] if row and digest_bytes(row["data"]) == digest else None
 
 
 def _decode(row):
@@ -320,6 +346,8 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
             if current["intended_digest"] != intended:
                 raise Refused("another payload is pending for this publication")
             delivery_id = current["id"]
+            if current["state"] == "pending" and not _remove_if_ours(current["marker"], intended):
+                _remove_unfinished(current["marker"], data)
 
     current = _get(store, delivery_id)
     marker = current["marker"]
@@ -464,6 +492,8 @@ def recover(store, *, now=None):
     installed only while the delivery is the newest reservation of the still
     active claim (same worker, attempt, lease and lane); old bytes alone abandon
     the pending intent; anything else is left untouched and marked unresolved.
+    A staged copy that was only half written is removed when the saved text proves
+    it is ours.
     Authorization and the swap happen in one write transaction.
     """
     at = time.time() if now is None else float(now)
@@ -492,6 +522,10 @@ def recover(store, *, now=None):
             present = digest_file(destination)
             marker_present = bool(marker) and (os.path.exists(marker) or os.path.islink(marker))
             marker_ours = marker_present and digest_file(marker) == intended
+            if marker_present and not marker_ours:
+                saved = _saved_copy(db, intended)
+                if saved is not None and _remove_unfinished(marker, saved):
+                    marker_present = False
         except OSError:
             actions.append({"delivery": delivery_id, "action": "waiting"})
             continue
