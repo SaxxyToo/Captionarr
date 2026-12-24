@@ -99,6 +99,17 @@ class Judging(unittest.TestCase):
         both = sorted(DUB + [(t + 0.01, ["note"] * LINE * 2) for t, _ in DUB], key=lambda x: x[0])
         self.assertNotEqual(self.outcome(track(both))[0], "skip")
 
+    def test_a_recognizer_that_missed_much_is_a_question(self):
+        heard = [w for n, w in enumerate(HEARD) if n // LINE % 5 not in (1, 3)]
+        got = self.judge(track(DUB), heard=heard)
+        self.assertEqual((got.action, got.verdicts[0].reason), ("ask", "heard_less"))
+
+    def test_a_short_video_needs_enough_words(self):
+        spans = captions.windows(300)
+        for words, reason in ((90, "too_little_speech"), (110, "words")):
+            got = judge(HEARD[:words], [track(alike(0.0)[: words // LINE + 1])], spans)
+            self.assertEqual(got.verdicts[0].reason, reason)
+
     def test_captions_of_another_dub_do_not_cause_a_skip(self):
         self.assertEqual(self.outcome(track(alike(0.0)))[0], "process")
 

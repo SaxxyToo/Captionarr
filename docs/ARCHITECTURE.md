@@ -78,9 +78,9 @@ Later records refer to a **recording**, never to a performance number, and ask f
 
 - **Tracks:** the subtitle streams and files that are English or do not say. Picture-based ones cannot be compared. Files that Captionarr published, by their bytes, and tracks with the mark of a generator never count.
 - **Score of a window:** the smaller of two shares, heard words found in the track and words of the track that were heard. Only runs of at least 4 words count, within 3 seconds.
-- **Score of a track:** the middle one of 12 windows of 30 seconds, so songs may spoil a few. Up to 0.74 is clearly different, from 0.80 it matches. Between them, and with too little speech, it is a question.
+- **Score of a track:** the middle one of 12 windows of 30 seconds, so songs may spoil a few. From 0.80 it matches. Up to 0.74 is clearly different, but only if few of the heard words are in the track. If they are there and much of the shown text was not heard, the recognizer missed speech. That is a question, and so are values between the limits and too little speech.
 - **Captions for another cut** have the right words at other times. They are a question, because they do not fit this video.
-- **Origin of the limits:** 65 development episodes with 217 text tracks. [The measurement](https://github.com/SaxxyToo/Captionarr/issues/69) is on the issue. Other shows have to confirm them.
+- **Origin of the limits:** 65 development episodes with 217 text tracks. [The measurement](https://github.com/SaxxyToo/Captionarr/issues/69) is on the issue. On 44 other episodes, all originally English, the first version of the rule missed or doubted 8 of 44 official captions, and matched none of the captions of another episode.
 
 Nothing is stored here. Keeping the user's choice is a later task.
 
