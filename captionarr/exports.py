@@ -119,15 +119,10 @@ def _delivered(store, destination, key):
     if not stream:
         return here, here
     item = db.execute("SELECT item FROM recording WHERE id = ?", (stream["recording"],)).fetchone()[0]
-    try:
-        present = publish.digest_file(destination)
-    except OSError:
-        return here, here
-    found = [here] if here and present in (None, here["installed_digest"]) else []
-    if not found or not compatible(store, here["desired_revision"], key):
-        found += [read("d.id = ?", one) for one in moved(store, destination, item, present)]
-    fitting = [row for row in found if compatible(store, row["desired_revision"], key)]
-    return here, (fitting or found or [here])[0]
+    # Whatever was renamed to this place is newer than the last delivery here, so the newest one comes first.
+    found = [read("d.id = ?", one) for one in moved(store, destination, item)] + [here]
+    fitting = [row for row in found if row and compatible(store, row["desired_revision"], key)]
+    return here, (fitting or found)[0]
 
 
 def _check(store, destination, key):
@@ -173,7 +168,7 @@ def _check(store, destination, key):
             if not stat.S_ISREG(mode):
                 return _hold("not_regular"), None
             if publish.digest_file(destination) != row["installed_digest"]:
-                return _hold("changed_outside"), None
+                return _hold("changed_outside" if row["destination"] == destination else "origin_unknown"), None
             return planner.Decision("skip", "current", "current", "none"), None
     except OSError:
         return _hold("unverifiable"), None

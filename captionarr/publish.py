@@ -237,16 +237,19 @@ def gone_elsewhere(db, destination, item, digest=None):
 
     Each is the last text we verified at another place for the same item, and it is gone from there. The
     recording may differ: a better release brings a new name and new audio at once. A text that is still
-    in place somewhere is a copy, and an old place that cannot be read proves nothing. ``digest`` limits
-    it to a file that was found: an edit or the text of another item is not ours."""
+    in place somewhere is a copy, and an old place that cannot be read proves nothing. A text that is older
+    than our last one at ``destination`` for this item is out of date there. ``digest`` limits it to a file
+    that was found: an edit or the text of another item is not ours."""
     rows = db.execute(
         "SELECT d.id, d.destination, d.installed_digest FROM delivery d "
         "JOIN publication p ON p.id = d.publication "
         "WHERE d.state = 'verified' AND d.destination != ? AND p.item = ? "
         "AND (? IS NULL OR d.installed_digest = ?) AND d.id = (SELECT max(l.id) FROM delivery l "
         "JOIN publication q ON q.id = l.publication WHERE l.destination = d.destination "
-        "AND l.state = 'verified' AND q.item = p.item) ORDER BY d.id DESC",
-        (destination, item, digest, digest),
+        "AND l.state = 'verified' AND q.item = p.item) "
+        "AND d.id > (SELECT coalesce(max(h.id), 0) FROM delivery h JOIN publication r ON r.id = h.publication "
+        "WHERE h.destination = ? AND h.state = 'verified' AND r.item = p.item) ORDER BY d.id DESC",
+        (destination, item, digest, digest, destination),
     ).fetchall()
     in_place = set()
     for row in rows:
