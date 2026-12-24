@@ -1,14 +1,18 @@
 """C21: the faster-whisper adapter, with a stand-in for the library. Nothing is loaded, heard or downloaded."""
 
+import contextlib
 import pathlib
 import struct
+import sys
 import tempfile
 import types
 import unittest
 from unittest import mock
 
-from captionarr import whisper
-from captionarr.whisper import Missing, Whisper
+from captionarr import recognition, speech, whisper
+from captionarr.store import Store
+from captionarr.whisper import Changed, Missing, Whisper
+from tests import test_speech
 
 SAMPLES = bytes(range(256)) * 250  # two seconds
 
@@ -95,6 +99,9 @@ class Adapter(unittest.TestCase):
         (other / ".cache").write_text("x")
         self.assertEqual(Whisper(other).request(), first)
         self.assertNotIn("private place", repr(first))
+        files = whisper._files
+        with mock.patch("captionarr.whisper._files", lambda f: dict(reversed(files(f).items()))):
+            self.assertEqual(Whisper(other).request(), first)  # in whatever order the disk lists them
         for change in (
             lambda: (other / "model.bin").write_text("new"),
             lambda: (other / "extra.json").write_text(""),
@@ -125,6 +132,69 @@ class Adapter(unittest.TestCase):
             Whisper(self.folder / "nowhere").request()
         self.assertNotIn("private place", str(caught.exception))
         self.assertNotIn("load", [c[0] for c in self.calls])
+
+    def test_a_model_that_changes_between_two_pieces_stops_the_run(self):
+        ears = Whisper(self.folder)
+        list(ears.hear(SAMPLES))
+        for change in (lambda p: p.write_text("another model"), pathlib.Path.unlink):
+            for name in whisper.NEEDED:
+                with self.subTest(name):
+                    change(self.folder / name)
+                    self.calls.clear()
+                    with self.assertRaises((Changed, Missing)) as caught:
+                        list(ears.hear(SAMPLES))
+                    self.assertNotIn("private place", str(caught.exception))
+                    self.assertEqual(self.calls, [])  # not even loaded
+                    (self.folder / name).write_text(name)
+        self.assertEqual(len(list(ears.hear(SAMPLES))), 1)  # the same bytes are the same model
+        with mock.patch("captionarr.whisper._digest", side_effect=AssertionError("read again")):
+            list(ears.hear(SAMPLES))
+
+    def test_a_model_that_changes_while_it_is_read_or_loaded_is_refused(self):
+        def replace(*_, **__):
+            (self.folder / "model.bin").write_text("another model")
+            return mock.DEFAULT
+
+        ears = Whisper(self.folder)
+        ears.request()
+        with mock.patch.object(self, "transcribe", side_effect=AssertionError("heard")):
+            library = sys.modules["faster_whisper"]
+            with mock.patch.object(library, "WhisperModel", side_effect=replace), self.assertRaises(Changed):
+                list(ears.hear(SAMPLES))
+        real = whisper.hashlib.file_digest
+        with mock.patch("hashlib.file_digest", side_effect=lambda *a: (replace(), real(*a))[1]):
+            with self.assertRaises(Changed):
+                Whisper(self.folder).request()
+
+    def test_words_of_two_models_never_share_a_run(self):
+        root = self.folder.parent
+        test_speech.sound(root / "a.wav")
+        video, seen = test_speech.Speech.make.__func__(types.SimpleNamespace(root=root), "a.mkv", "a.wav")
+        spans, model = [(1, 2), (4, 5)], self.folder / "model.bin"
+
+        def transcribe(sound, **how):  # hears the name of the model, and is replaced after the first piece
+            heard.append(model.read_text())
+            if len(heard) == 1:
+                model.write_text("another model")
+            return iter([types.SimpleNamespace(words=[word(heard[-1], 0.1, 0.5)])]), None
+
+        heard, self.transcribe = [], transcribe
+        with contextlib.closing(Store(root / "state")) as store:
+            source, ears = store.record(video, seen).source, Whisper(self.folder)
+
+            def kept():
+                return [r[0] for r in store.db.execute("SELECT count(*) FROM piece UNION ALL SELECT count(*) FROM run")]
+
+            def go(ears):
+                return speech.transcribe(store, source, 0, video, seen, ears, spans=spans)
+
+            with self.assertRaises(Changed):
+                go(ears)
+            self.assertEqual((heard, kept()), (["model.bin"], [1, 1]))
+            model.write_text("model.bin")
+            words = recognition.words_of(store, go(ears))
+            self.assertEqual([w.text for w in words], ["model.bin"] * 2)
+            self.assertEqual((len(heard), kept()), (2, [2, 1]))  # the first piece was not heard again
 
     def test_a_library_that_is_not_installed_is_named(self):
         for name in ("ctranslate2", "faster_whisper"):

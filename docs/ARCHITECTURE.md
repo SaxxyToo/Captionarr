@@ -126,7 +126,7 @@ Nothing is stored here. Keeping the user's choice is a later task.
 
 [`captionarr/whisper.py`](../captionarr/whisper.py) is the first recogniser: faster-whisper on this computer, as an optional install with [`requirements-speech.txt`](../requirements-speech.txt).
 
-- **The model is a local folder** and nothing is ever downloaded. A missing file is named before anything is loaded. The revision is a digest of the names and bytes of its files, so the same model in another folder is the same model.
+- **The model is a local folder** and nothing is ever downloaded. A missing file is named before anything is loaded. The revision is a digest of the names and bytes of its files, so the same model in another folder is the same model. Before and after every load the files are checked against the request. If they changed, the run stops before the piece is kept, and goes on when the same bytes are back.
 - **The processor or graphics card, the way of calculating and the seed** are part of the request, because each can change the words. If the library would calculate in another way than asked, the run stops.
 - **Every piece is heard for itself,** by a freshly loaded model with the same seed. A hard passage is decoded by chance, and that chance goes on inside a loaded model. With one model for all pieces, a run that went on differed by a few words from one that never stopped.
 

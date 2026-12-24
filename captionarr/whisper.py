@@ -33,19 +33,33 @@ def _library(name: str):
         raise Missing(f"{name} is not installed; see requirements-speech.txt") from error
 
 
-def _digest(folder: pathlib.Path) -> str:
-    """Which model this is: the names and bytes of its files, never where they are."""
+class Changed(Exception):
+    """The files of the model are not those that the request names. Words of two models must never share a run."""
+
+
+def _files(folder: pathlib.Path) -> dict[str, tuple]:
+    """The files of a model, each with what changes when somebody replaces it or writes to it."""
     try:
-        files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
-        if missing := [name for name in NEEDED if name not in {p.name for p in files}]:
-            raise Missing(f"the speech model has no {missing[0]}")
-        whole = hashlib.sha256()
-        for path in files:
-            with open(path, "rb") as f:
-                whole.update(f"{path.name}\0{hashlib.file_digest(f, 'sha256').hexdigest()}\n".encode())
+        found = {p.name: p.stat() for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")}
     except OSError as error:
         raise Missing("the folder of the speech model cannot be read") from error
-    return whole.hexdigest()
+    if missing := [name for name in NEEDED if name not in found]:
+        raise Missing(f"the speech model has no {missing[0]}")
+    return {name: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for name, s in found.items()}
+
+
+def _digest(folder: pathlib.Path) -> tuple[str, dict[str, tuple]]:
+    """Which model this is: the names and bytes of its files, never where they are. With the files as they were read."""
+    files, whole = _files(folder), hashlib.sha256()
+    try:
+        for name in sorted(files):
+            with open(folder / name, "rb") as f:
+                whole.update(f"{name}\0{hashlib.file_digest(f, 'sha256').hexdigest()}\n".encode())
+    except OSError as error:
+        raise Missing("the folder of the speech model cannot be read") from error
+    if _files(folder) != files:
+        raise Changed("the speech model changed while it was read")
+    return whole.hexdigest(), files
 
 
 class Whisper:
@@ -63,7 +77,8 @@ class Whisper:
     def _request(self) -> Request:
         versions = f"faster-whisper {_library('faster_whisper').__version__}, ctranslate2 {self._runtime.__version__}"
         how = {**SETTINGS, "device": self.device, "compute": self.compute, "seed": SEED}
-        return Request(versions, "whisper", _digest(self.folder), self.language, self.prompt, {}, how)
+        revision, self._read = _digest(self.folder)
+        return Request(versions, "whisper", revision, self.language, self.prompt, {}, how)
 
     def request(self) -> Request:
         return self._request
@@ -71,11 +86,18 @@ class Whisper:
     def _model(self):
         """A model that was never used. The chance goes on inside a loaded one and cannot be set back, so with the same
         one the words of a piece would depend on the pieces before it. Loading takes about a second."""
-        self.request()  # every file is there, so the library has no reason to go online
+        asked, files = self.request(), _files(self.folder)  # all are there, so the library need not go online
+        if files != self._read:  # touched, copied back or replaced: only the bytes can tell
+            revision, files = _digest(self.folder)
+            if revision != asked.revision:
+                raise Changed("the speech model is not the one that was asked")
+            self._read = files
         self._runtime.set_random_seed(SEED)
         model = _library("faster_whisper").WhisperModel(
             os.path.abspath(self.folder), device=self.device, compute_type=self.compute, local_files_only=True
         )
+        if _files(self.folder) != files:
+            raise Changed("the speech model changed while it was loaded")
         if model.model.compute_type != self.compute:  # it changes to another one with no more than a warning
             raise Missing(f"the model runs with {model.model.compute_type} here, not with {self.compute}")
         return model
