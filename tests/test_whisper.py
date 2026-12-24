@@ -1,0 +1,216 @@
+"""C21: the faster-whisper adapter, with a stand-in for the library. Nothing is loaded, heard or downloaded."""
+
+import contextlib
+import pathlib
+import struct
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+from captionarr import recognition, speech, whisper
+from captionarr.store import Store
+from captionarr.whisper import Changed, Missing, Whisper
+from tests import test_speech
+
+SAMPLES = bytes(range(256)) * 250  # two seconds
+
+
+class Numbers(list):
+    """As much of numpy as the adapter needs."""
+
+    def astype(self, kind):
+        return Numbers(map({"float32": float}[kind], self))
+
+    def __truediv__(self, by):
+        return Numbers(x / by for x in self)
+
+
+def frombuffer(data, kind):
+    return Numbers(x for (x,) in struct.iter_unpack(kind.replace("i2", "h"), data))
+
+
+def word(text, start, end, probability=0.5):
+    return types.SimpleNamespace(word=text, start=start, end=end, probability=probability)
+
+
+class Adapter(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name) / "private place"
+        self.fill(self.folder)
+        self.runtime = types.SimpleNamespace(
+            __version__="4", get_cuda_device_count=lambda: 1, set_random_seed=lambda n: self.calls.append(("seed", n))
+        )
+        self.calls, self.words, self.real = [], [word(" Hello", 0.1, 0.5)], None
+        library = types.SimpleNamespace(__version__="1", WhisperModel=self.load)
+        numpy = types.SimpleNamespace(frombuffer=frombuffer)
+        patch = mock.patch.dict("sys.modules", {"ctranslate2": self.runtime, "faster_whisper": library, "numpy": numpy})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def fill(self, folder):
+        folder.mkdir()
+        for name in whisper.NEEDED:
+            (folder / name).write_text(name)
+
+    def load(self, folder, **how):
+        self.calls.append(("load", folder, how))
+        real = types.SimpleNamespace(compute_type=self.real or how["compute_type"])
+        return types.SimpleNamespace(model=real, transcribe=self.transcribe)
+
+    def transcribe(self, sound, **how):
+        self.calls.append(("hear", sound, how))
+        silent = types.SimpleNamespace(words=None)
+        return iter([silent, types.SimpleNamespace(words=self.words)]), None
+
+    def test_the_samples_and_every_setting_reach_the_model(self):
+        ears = Whisper(self.folder, prompt="Names: Zyph")
+        heard = [list(ears.hear(SAMPLES)) for _ in range(2)]
+        self.assertEqual((heard[0][0].text, heard[0][0].start, heard[0][0].confidence), (" Hello", 0.1, 0.5))
+        # a model that was used before would decode a hard passage in another way
+        self.assertEqual([c[0] for c in self.calls], ["seed", "load", "hear"] * 2)
+        self.assertEqual(self.calls[0], ("seed", whisper.SEED))
+        _, sent, how = self.calls[-1]
+        self.assertEqual(len(sent), len(SAMPLES) // 2)
+        self.assertEqual(sent[:2], [0x0100 / 32768, 0x0302 / 32768])
+        self.assertEqual(min(sent), int.from_bytes(b"\x80\x81", "little", signed=True) / 32768)
+        asked = ears.request()
+        self.assertEqual((how.pop("language"), how.pop("initial_prompt")), (asked.language, asked.prompt))
+        self.assertTrue(how.pop("word_timestamps"))
+        loaded = {"device": "cuda", "compute": "float16", "seed": whisper.SEED}
+        self.assertEqual({**how, **loaded}, asked.settings)  # what is sent is what is kept, and nothing else
+        _, folder, how = next(c for c in self.calls if c[0] == "load")
+        self.assertTrue(how["local_files_only"])
+        self.assertEqual(folder, str(self.folder))
+        self.assertEqual((how["device"], how["compute_type"]), (asked.settings["device"], asked.settings["compute"]))
+
+    def test_empty_means_none(self):
+        list(Whisper(self.folder, language="").hear(SAMPLES))
+        self.assertEqual((self.calls[-1][2]["language"], self.calls[-1][2]["initial_prompt"]), (None, None))
+
+    def test_the_same_files_anywhere_are_the_same_model(self):
+        first = Whisper(self.folder).request()
+        self.assertEqual(self.calls, [])  # asking does not load it
+        other = self.folder.parent / "elsewhere"
+        self.fill(other)
+        (other / ".cache").write_text("x")
+        self.assertEqual(Whisper(other).request(), first)
+        self.assertNotIn("private place", repr(first))
+        files = whisper._files
+        with mock.patch("captionarr.whisper._files", lambda f: dict(reversed(files(f).items()))):
+            self.assertEqual(Whisper(other).request(), first)  # in whatever order the disk lists them
+        for change in (
+            lambda: (other / "model.bin").write_text("new"),
+            lambda: (other / "extra.json").write_text(""),
+            lambda: (other / "extra.json").rename(other / "extra.txt"),
+        ):
+            before = Whisper(other).request().revision
+            change()
+            self.assertNotEqual(Whisper(other).request().revision, before)
+
+    def test_the_device_is_part_of_the_question(self):
+        self.assertEqual(Whisper(self.folder).request().settings["compute"], "float16")
+        self.runtime.get_cuda_device_count = lambda: 0
+        settings = Whisper(self.folder).request().settings
+        self.assertEqual((settings["device"], settings["compute"]), ("cpu", "int8_float32"))
+        self.assertEqual(Whisper(self.folder, device="cuda", compute="int8").request().settings["compute"], "int8")
+        with self.assertRaises(ValueError):
+            Whisper(self.folder, device="toaster")
+
+    def test_a_missing_file_is_named_before_anything_is_loaded(self):
+        for name in ("config.json", "model.bin", "tokenizer.json"):
+            with self.subTest(name):
+                (self.folder / name).rename(self.folder / "away")
+                with self.assertRaisesRegex(Missing, name) as caught:
+                    list(Whisper(self.folder).hear(SAMPLES))
+                self.assertNotIn("private place", str(caught.exception))
+                (self.folder / "away").rename(self.folder / name)
+        with self.assertRaises(Missing) as caught:
+            Whisper(self.folder / "nowhere").request()
+        self.assertNotIn("private place", str(caught.exception))
+        self.assertNotIn("load", [c[0] for c in self.calls])
+
+    def test_a_model_that_changes_between_two_pieces_stops_the_run(self):
+        ears = Whisper(self.folder)
+        list(ears.hear(SAMPLES))
+        for change in (lambda p: p.write_text("another model"), pathlib.Path.unlink):
+            for name in whisper.NEEDED:
+                with self.subTest(name):
+                    change(self.folder / name)
+                    self.calls.clear()
+                    with self.assertRaises((Changed, Missing)) as caught:
+                        list(ears.hear(SAMPLES))
+                    self.assertNotIn("private place", str(caught.exception))
+                    self.assertEqual(self.calls, [])  # not even loaded
+                    (self.folder / name).write_text(name)
+        self.assertEqual(len(list(ears.hear(SAMPLES))), 1)  # the same bytes are the same model
+        with mock.patch("captionarr.whisper._digest", side_effect=AssertionError("read again")):
+            list(ears.hear(SAMPLES))
+
+    def test_a_model_that_changes_while_it_is_read_or_loaded_is_refused(self):
+        def replace(*_, **__):
+            (self.folder / "model.bin").write_text("another model")
+            return mock.DEFAULT
+
+        ears = Whisper(self.folder)
+        ears.request()
+        with mock.patch.object(self, "transcribe", side_effect=AssertionError("heard")):
+            library = sys.modules["faster_whisper"]
+            with mock.patch.object(library, "WhisperModel", side_effect=replace), self.assertRaises(Changed):
+                list(ears.hear(SAMPLES))
+        real = whisper.hashlib.file_digest
+        with mock.patch("hashlib.file_digest", side_effect=lambda *a: (replace(), real(*a))[1]):
+            with self.assertRaises(Changed):
+                Whisper(self.folder).request()
+
+    def test_words_of_two_models_never_share_a_run(self):
+        root = self.folder.parent
+        test_speech.sound(root / "a.wav")
+        video, seen = test_speech.Speech.make.__func__(types.SimpleNamespace(root=root), "a.mkv", "a.wav")
+        spans, model = [(1, 2), (4, 5)], self.folder / "model.bin"
+
+        def transcribe(sound, **how):  # hears the name of the model, and is replaced after the first piece
+            heard.append(model.read_text())
+            if len(heard) == 1:
+                model.write_text("another model")
+            return iter([types.SimpleNamespace(words=[word(heard[-1], 0.1, 0.5)])]), None
+
+        heard, self.transcribe = [], transcribe
+        with contextlib.closing(Store(root / "state")) as store:
+            source, ears = store.record(video, seen).source, Whisper(self.folder)
+
+            def kept():
+                return [r[0] for r in store.db.execute("SELECT count(*) FROM piece UNION ALL SELECT count(*) FROM run")]
+
+            def go(ears):
+                return speech.transcribe(store, source, 0, video, seen, ears, spans=spans)
+
+            with self.assertRaises(Changed):
+                go(ears)
+            self.assertEqual((heard, kept()), (["model.bin"], [1, 1]))
+            model.write_text("model.bin")
+            words = recognition.words_of(store, go(ears))
+            self.assertEqual([w.text for w in words], ["model.bin"] * 2)
+            self.assertEqual((len(heard), kept()), (2, [2, 1]))  # the first piece was not heard again
+
+    def test_a_library_that_is_not_installed_is_named(self):
+        for name in ("ctranslate2", "faster_whisper"):
+            with mock.patch.dict("sys.modules", {name: None}), self.assertRaisesRegex(Missing, name):
+                Whisper(self.folder).request()
+
+    def test_another_way_to_calculate_is_not_accepted_in_silence(self):
+        self.real = "float32"
+        with self.assertRaisesRegex(Missing, "float32 here, not with float16"):
+            list(Whisper(self.folder).hear(SAMPLES))
+
+    def test_times_stay_inside_the_sound(self):
+        self.words = [word(" a", -0.1, 0.2), word(" b", 1.9, 1.8), word(" ", 1, 1), word(" c", 2.5, 2.9, 1.0000001)]
+        heard = [(w.start, w.end, w.confidence) for w in Whisper(self.folder).hear(SAMPLES)]
+        self.assertEqual(heard, [(0.0, 0.2, 0.5), (1.9, 1.9, 0.5), (2.0, 2.9, 1.0)])
+
+
+if __name__ == "__main__":
+    unittest.main()
