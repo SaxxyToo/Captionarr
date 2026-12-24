@@ -78,18 +78,21 @@ appended to a file that already has one can take or lose the default flag depend
 clear dispositions explicitly rather than inherit them.
 
 **5. There is a published, licence-clean metric that already scores what caption agreement v1
-scores by hand — and the ≤3% WER target is below the human floor.**
+scores by hand — and the reference-based word comparison has a human floor that the by-ear target does
+not.**
 **SubER** (IWSLT 2022; `pip install subtitle-edit-rate`; Apache-2.0 — licence read directly) is an
 edit distance with shifts over words *and* cue breaks, constrained by cue timings: one number
 covering text, segmentation and timing, correlating better with professional post-editing effort
 than WER (Spearman −0.692 vs −0.676) or BLEU. It is the ranking metric of the IWSLT subtitling
 track and is used in industry caption pipelines.
-Separately: professional transcribers disagree with a careful verbatim reference at **4.1–5.9%
-WER** (and 9.6–11.3% for quick/telephone transcription); two independent professional references
-of the same audio can differ by ~20%. **A ≤3% verbatim WER target is not reachable against a
-single reference** — it needs adjudicated or multi-reference scoring, or it needs to be restated
-as SubER/name/punctuation targets with the residual attributed to reference noise (measured;
-Stolcke & Droppo 2017, and the multi-reference literature).
+Separately, for the **automatic** comparison: professional transcribers disagree with a careful verbatim
+reference at **4.1–5.9% WER** (9.6–11.3% for quick or telephone transcription), and two independent
+professional references of the same audio can differ by ~20%. That is a floor on reference-based scoring,
+not on the by-ear target: [`QUALITY.md`](../QUALITY.md#metric-definitions) judges the ≤3% word target **by
+ear against the audio**, and says the two methods must never be compared with each other. The consequence
+is therefore for the automatic panel — a reference-based word number carries a floor no amount of
+recogniser improvement removes, and a residual gap there should be attributed with adjudicated or
+multi-reference scoring (measured; Stolcke & Droppo 2017, and the multi-reference literature).
 
 ---
 
@@ -253,8 +256,9 @@ song cues, never a global pre-stage.
   `--default-track-flag`, `--forced-display-flag`, `--hearing-impaired-flag`, `--original-flag`,
   `--track-name`, `--sub-charset`.
 - **mkvmerge treats unset language as English and unset default as true** — a generated track
-  becomes the default unless you clear it. Combined with FFmpeg's auto-default, "just add a track"
-  reliably changes what viewers see first.
+  becomes the default unless you clear it. FFmpeg is not one rule either: its default flag depends on
+  container and codec (§5.1), so "just add a track" can change what viewers see first in one container
+  and not in another. Clear the disposition explicitly instead of relying on either default.
 - An `.mks` sidecar carrying ASS **and attached fonts** is supported by Jellyfin and avoids touching
   the video — worth considering for the "separate embedded video" export.
 

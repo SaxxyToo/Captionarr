@@ -16,6 +16,6 @@ Accepted direction from the December 2026 owner interview. The choices below gui
 
 **Proposed — awaiting the owner's decision**
 
-- [Glossary spellings: what may be looked up, cached and shipped](0012-glossary-data-sources.md) — proposed 24 December 2026; the runtime-fetch route (Route C) is the remaining owner question.
+- [Glossary spellings: what may be looked up, cached and shipped](0012-glossary-data-sources.md) — proposed 24 December 2026; three owner calls remain: whether runtime fetch (Route C) exists at all, whether Routes A and B are accepted as the shipped default, and where an ODbL seed lives.
 
 To supersede a record, add a dated proposal with status, context, considered options, measurements, risks, tradeoffs, reversal plan, approver and link to the prior record. Preserve the history. Changes to strategy or protected decisions go to the owner.

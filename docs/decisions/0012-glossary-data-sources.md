@@ -1,13 +1,14 @@
 # 0012 · Where glossary spellings may come from, and what may be shipped
 
-Proposed 24 December 2026, for the owner's decision · **the remaining open item at the end is the owner's**
+Proposed 24 December 2026, for the owner's decision · **three calls remain, listed at the end**
 
 **Context.** [Decision 0011](0011-community-glossary-files.md) fixes the release file format, and its item 6
 already records the owner's licence choice for the glossary repository: **CC BY-SA 4.0** (24 December 2026),
 with Captionarr staying GPL-3.0. This note answers the prior question 0011 left to the sources — **which
 sources a glossary may be built from, and which of them may travel inside a distributed GPL-3.0 work.** It
-builds on 0011 item 6, leaves the runtime-fetch route (Route C) open for the owner, and adds no code, data or
-network path.
+builds on 0011 item 6 and puts three calls to the owner: whether the runtime-fetch route (Route C) exists at
+all, whether the source table below and Routes A and B are accepted as the shipped default, and where an ODbL
+seed would live. It adds no code, data or network path.
 
 ## The four rules that decide it
 
@@ -27,7 +28,8 @@ network path.
    rights of the compilation's users beyond what the individual works permit."*
 
 **Put together:** shipping NonCommercial data inside a GPL-3.0 product restricts a downstream user's
-GPL rights the moment they use that data commercially. That is exactly what §5 excludes and §10 forbids.
+GPL rights the moment they use that data commercially. That is what §5's aggregation clause excludes and
+§10 forbids — a reading of those clauses, put here so it can be argued with, not a ruling.
 The conflict is not "NC versus copyleft" in the abstract — it is **bundling**, and it dissolves the moment
 the data is not in the product.
 
@@ -79,15 +81,16 @@ every case. It should be the default, and the glossary should treat it as a sour
 
 **Route A carries one hard limit: an evaluated episode never supplies its own spellings.** The reference
 captions are both the best spelling evidence and the thing the scorer compares against, and
-**[`AGENTS.md`](../AGENTS.md), item 2, is exact about this:** "Exclude hidden reference captions before any
+**[the root `AGENTS.md`](../../AGENTS.md), item 2, is exact about this:** "Exclude hidden reference captions before any
 evaluation input is derived." The benchmark rules go further for this case — "A hidden reference must never
 enter prompts, **name selection**, speaker evidence or tuning"
 ([`benchmarks/AGENTS.md`](https://github.com/SaxxyToo/Captionarr/blob/next/docs/benchmarks/AGENTS.md) — the
 name-selection words are the ones that bite here). Deriving a glossary for a show from the captions of an
 episode that will be scored would measure the score against its own source, which is not a measurement. The
-rule is: a route-A spelling may come from the library, but never from the reference of an episode in the
-same evaluated set, and the derivation must run before the set is fixed. Only layout may learn from
-captions at all, and only from development shows.
+rule is: **fix the evaluated set first, leave its references out, then derive the spellings** — a route-A
+spelling may come from the library, but never from the reference of an episode in that set. The benchmark
+rule that only layout may learn from captions applies to **tuning and evaluation**; it does not stop a
+person deriving spellings from their own library outside those sets.
 
 **Route B — ship only what may be shipped.** A seed built from Wikidata, VNDB, JMnedict and
 anime-offline-database covers titles, aliases and name readings for most shows. It is lawful to redistribute,
@@ -148,6 +151,7 @@ that remain are that AniDB's or AniList's terms change (re-read them before C65 
 them) and that a contributor uploads a catalogue extract as if it were their own words — [0011](0011-community-glossary-files.md)'s
 review step is the only defence against that, and it is worth a line in C66's moderation notes.
 
-Documentation only. The boundary is a rule for future work (C30, C31, C56, C65, C66) and is reversible by
-reverting this note. It settles nothing about Route C, which remains the owner's choice; the glossary
-repository licence is already fixed in 0011 item 6.
+Documentation only. The source table and Routes A and B are **proposed for the owner's acceptance**; until
+that acceptance they bind nothing in C30, C31, C56, C65 or C66, and reverting this note removes them.
+Route C and the placement of an ODbL seed remain the owner's calls, and the glossary repository licence is
+already fixed in 0011 item 6.

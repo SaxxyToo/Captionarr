@@ -75,9 +75,11 @@ second, independent write-up measured the same shape in Japanese (restored 0.888
 the win is real, but it is a non-European win.
 
 **Consequence:** the sentence-punctuation and capitalisation targets in `QUALITY.md` should not be
-chased with a restoration model for English. They should be checked against the scorer's own
-denominator first: the external figure is ~0.79 on raw ASR text, and the scorer counts only on aligned
-words, which is friendlier but not obviously 95%.
+chased with a restoration model for English. The 0.768 and 0.789 figures above are punctuation F1 on raw
+ASR text, from a different corpus and a different scorer, so they are **not** comparable with this
+project's 95% target and are not offered as a measurement of it. They say one thing only: adding a
+restoration model would not raise English punctuation. Whether the target is reachable is a question for
+the registered measure.
 
 ## 4. Audio conditioning: one cheap step, and four cargo cults
 

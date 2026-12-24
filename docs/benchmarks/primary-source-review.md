@@ -66,8 +66,8 @@ The consequence for the C61 contract is not price: it is that consent has to say
 
 ## Where this disagrees with outside research
 
-- **The 150 ms figure.** Outside research says the paper does not name the Whisper program. It does, in the results text. That strengthens rather than weakens the lead.
-- **The aligner licence** was left as "do not bundle them" without a source. It is `cc-by-nc-4.0`, in the model metadata.
+- **The 150 ms figure.** Outside research's caution is about *which* Whisper implementation was run, and this page does not settle that either — the quotation confirms the direction and the size of the bias, not the program. Keep "Whisper is ≈150 ms early" as a claim about the implementation the paper measured until its own setup is read.
+- **The aligner licence.** Outside research already said not to bundle the aligner's models; this page adds the source and the reason — `cc-by-nc-4.0` in the model metadata, which is NonCommercial, and NonCommercial is what fails a GPL-3.0 distribution.
 - **"37 ms for WhisperX against 148 ms for Whisper"** is a mean error on read speech. WhisperX's own paper reports precision at a 200 ms collar on meeting and telephone audio. Both are valid; a comparison that mixes them is not.
 
 ## What this leaves open
