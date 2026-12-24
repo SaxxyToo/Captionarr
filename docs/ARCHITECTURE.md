@@ -93,7 +93,7 @@ Render after repair. Persist speech time separately from screen time. Generate d
 1. Check the active generation, destination ownership, observed prior digest, free space, validation and explicit approval when editing. Hold on conflicts. A missing verified export may be restored only when compatible and ownership is known.
 2. Stage and verify bytes on the destination filesystem. Record a recoverable intent with previous and desired digests. Protect linked media. Embed only into a new, explicitly selected file.
 3. Recheck the generation under the publication lock. Replace atomically, verify installed bytes and persist the outcome. Refresh players separately. Keep pending evidence until reconciliation succeeds.
-4. On restart compare observed bytes with both digests. Finalize confirmed new bytes, resume safely from the prior state, or preserve unexpected content and ask. Never infer success from file existence. Never erase pending recovery during reset.
+4. On restart compare observed bytes with both digests. Finalize confirmed new bytes, resume safely from the prior state, or preserve unexpected content and ask. Never infer success from file existence. Never erase pending recovery during reset. Remove a half-written staged copy only when it is the beginning of the saved text; keep and report anything else at that name.
 
 ## Installation and retention
 
