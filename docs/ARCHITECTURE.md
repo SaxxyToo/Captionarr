@@ -54,6 +54,24 @@ A **performance** is the group of recordings that verdicts call the same spoken 
 
 Later records refer to a **recording**, never to a performance number, and ask for the performance when they compare. The planner's source is the cut and the performance of the chosen stream.
 
+### Which sound gets subtitles
+
+[`captionarr/selection.py`](../captionarr/selection.py) answers this for a recorded source. `labels(video)` reads what the file says about its audio streams, and `select(store, source, labels)` returns the outputs or one question.
+
+| Stream | Class |
+| --- | --- |
+| Marked as commentary, or titled so | `commentary` |
+| Marked for the visually impaired, or titled as audio description | `descriptive` |
+| English by its tag | `dub` |
+| Another language by its tag | `other_language` |
+| No readable language, a title that contradicts the tag, or a title that says there is no speech | `unclear` |
+
+- The default mark and the order of the streams never decide. They are only shown.
+- One performance is one output with every mix of it in the file. Distinct dubs get an output each: `.eng` for the one known first, `.dub-<number>.eng` for the others.
+- Questions, each without outputs: `performance_unknown` with the pairs that need a verdict, `audio_unclear`, `chosen_dub_missing`, `no_english_audio` and `no_audio`. An unclear stream beside a dub is shown and does not stop the dub.
+- A choice made with `Store.choose` wins over every class. If a later file does not carry that dub, or it is not known, that is a question and never another dub.
+- Titles are read each time and not stored. They identify nothing.
+
 ### What was asked and what was heard
 
 [`captionarr/recognition.py`](../captionarr/recognition.py) writes a **run** before the recogniser is called and its **transcript** afterwards, whole or not at all. A run without a transcript never finished and is not offered for reuse. The database refuses to change, delete or extend these rows.

@@ -279,6 +279,10 @@ class Store:
         """The recording in each audio stream of a source, by position."""
         return [t["recording"] for t in self._tracks(source)]
 
+    def languages(self, source: int) -> list[str | None]:
+        """The language in the file for each audio stream of a source, by position."""
+        return [t["language"] for t in self._tracks(source)]
+
     def cut_of(self, source: int) -> int:
         row = self._one("SELECT cut FROM source WHERE id = ?", source)
         if not row:
@@ -396,13 +400,20 @@ class Store:
                 *(item, recording, by, time.time()),
             )
 
-    def chosen(self, source: int) -> list[int]:
-        """Positions of the audio streams that carry the chosen dub. Empty if none does, or if it is not known."""
-        row = self._one(
+    def _choice(self, source: int):
+        return self._one(
             "SELECT h.recording FROM choice h JOIN cut c ON c.item = h.item JOIN source s ON s.cut = c.id"
             " WHERE s.id = ? ORDER BY h.id DESC LIMIT 1",
             source,
         )
+
+    def has_choice(self, source: int) -> bool:
+        """Whether a dub was chosen for this item, also when this file does not carry it."""
+        return self._choice(source) is not None
+
+    def chosen(self, source: int) -> list[int]:
+        """Positions of the audio streams that carry the chosen dub. Empty if none does, or if it is not known."""
+        row = self._choice(source)
         if not row:
             return []
         return [n for n, r in enumerate(self.recordings(source)) if self.compare(row["recording"], r) == "same"]
