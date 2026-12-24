@@ -306,12 +306,18 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
         if row is None:
             present = digest_file(destination)
             if restore_from is not None:
+                from .exports import compatible
+
                 latest = db.execute(
-                    "SELECT id, installed_digest FROM delivery WHERE destination = ? "
-                    "AND state = 'verified' ORDER BY id DESC LIMIT 1", (destination,)
+                    "SELECT d.id, d.installed_digest, j.desired_revision FROM delivery d "
+                    "JOIN publication p ON p.id = d.publication JOIN job j ON j.id = p.job "
+                    "WHERE d.destination = ? AND d.state = 'verified' ORDER BY d.id DESC LIMIT 1",
+                    (destination,)
                 ).fetchone()
                 if (present is not None or latest is None or latest["id"] != restore_from
-                        or latest["installed_digest"] != intended):
+                        or latest["installed_digest"] != intended
+                        or not compatible(store, latest["desired_revision"],
+                                          jobs.get(store, job)["desired_revision"])):
                     raise Refused("the export changed before restoration")
             if present is not None:
                 last = _last_verified_digest(db, destination)
