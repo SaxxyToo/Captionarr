@@ -153,17 +153,24 @@ class Exports(unittest.TestCase):
             self.assertEqual(exports.inspect(reopened, self.path, self.key).work, "skip")
         self.assertEqual(self.t.dest.read_bytes(), b"original")
 
-    def interrupt_staging(self):
-        self.t.dest.unlink()
-        job, attempt = self.t.reserve(revision=self.key)
+    def interrupt_staging(self, *, payload=None, key=None, missing=True):
+        if missing:
+            self.t.dest.unlink()
+        job, attempt = self.t.reserve(revision=key or self.key)
 
         def partial(path, data):
             fixtures.pathlib.Path(path).write_bytes(data[:1])
             raise KeyboardInterrupt
 
         with mock.patch.object(publish, "_write_temp", partial), self.assertRaises(KeyboardInterrupt):
-            exports.restore(self.store, job=job, worker="w-1", attempt=attempt,
-                            destination=self.path, now=fixtures.T0)
+            if payload is None:
+                exports.restore(self.store, job=job, worker="w-1", attempt=attempt,
+                                destination=self.path, now=fixtures.T0)
+            else:
+                self.t.put(job, attempt, payload)
+        if not missing:
+            # The file existed at intent but disappeared before recovery.
+            self.t.dest.unlink()
         self.assertEqual(publish.recover(self.store, now=fixtures.T0)[0]["action"], "unresolved")
         jobs.fail(self.store, job_id=job, worker="w-1", attempt=attempt, now=fixtures.T0)
         return fixtures.pathlib.Path(self.t.delivery()["marker"])
@@ -203,3 +210,49 @@ class Exports(unittest.TestCase):
         self.t.dest.unlink()
         self.restore()
         self.assertEqual(self.t.dest.read_bytes(), b"original")
+
+    def test_source_replaced_after_reservation_blocks_publish(self):
+        job, attempt = self.t.reserve(revision=self.key)
+        self.store.record(VIDEO, fixtures.Observation(
+            fixtures.Stream("other-cut", 0.0, 10.0, (10000,)),
+            (fixtures.Audio("other-sound", 0.0, 10.0, (10000,), position=0, language="eng", channels=2),),
+        ))
+        with self.assertRaises(publish.Refused):
+            self.t.put(job, attempt, b"stale")
+        self.assertEqual(self.t.dest.read_bytes(), b"original")
+
+    def test_current_requires_the_recording_at_that_position(self):
+        self.assertTrue(exports.current(self.store.db, self.key, self.t.item, self.t.recording))
+        self.assertFalse(exports.current(self.store.db, self.key, self.t.item, self.t.recording + 1))
+
+    def test_interrupted_different_payload_is_not_a_restore(self):
+        self.interrupt_staging(payload=b"new text")
+        self.assertEqual(self.inspect().reason, "pending_or_unresolved")
+
+    def test_interrupted_replacement_is_not_a_restore(self):
+        self.interrupt_staging(payload=b"original", missing=False)
+        self.assertEqual(self.inspect().reason, "pending_or_unresolved")
+
+    def test_unresolved_marker_and_returned_file_hold_even_if_bytes_match(self):
+        self.interrupt_staging()
+        self.t.dest.write_bytes(b"original")
+        self.assertEqual(self.inspect().reason, "pending_or_unresolved")
+
+    def test_same_bytes_from_another_interrupted_revision_hold(self):
+        other = exports.revision(self.store, VIDEO, 0, dataclasses.replace(STAGES, render="other"))
+        self.interrupt_staging(payload=b"original", key=other)
+        self.t.job(revision=self.key)
+        self.assertEqual(self.inspect().reason, "pending_or_unresolved")
+
+    def test_restore_refuses_matching_file_that_arrives_before_intent(self):
+        self.t.dest.unlink()
+        original = publish.publish
+
+        def interleave(*args, **kwargs):
+            self.t.dest.write_bytes(b"original")
+            return original(*args, **kwargs)
+
+        with mock.patch.object(publish, "publish", interleave):
+            with self.assertRaises(publish.Refused):
+                self.restore()
+        self.assertEqual(len(publish.delivery(self.store, destination=self.path)), 1)
