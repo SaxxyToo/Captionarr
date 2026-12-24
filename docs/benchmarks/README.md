@@ -64,6 +64,7 @@ These decide whether an idea is worth building. They use shows already used for 
 | Record | Question | Episodes | Outcome |
 | --- | --- | --- | --- |
 | [Start times](2026-12-24-start-times.md) | Can the sound, or a fixed shift, correct early starts? | 56 from 11 tuned shows | Neither passes. Starts 46.40%, 69.00% and 71.13%, but too many more fast cards |
+| [Whole shift](2026-12-24-whole-shift.md) | Does it help to show every subtitle later, with its end? | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | Does not pass. Starts 46.40% to 65.56%, ends 53.27% to 51.26% |
 
 ## Reviewed comparisons
 
