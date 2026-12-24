@@ -4,7 +4,7 @@ How a paired comparison shows what happened to names. It counts the reference-na
 
 The protocol fixes the occurrences, the alignment and the exact-name share; this page fixes the counting, so a study that reports the lens beside its primary metric adds no registration field. **Two rules here are not from the protocol:** the 20-occurrence population floor and the interval on the pooled net are choices made on this page, and it says so where they appear. A study that makes the lens the primary metric needs a new protocol version.
 
-[The scorer](../../tools/score_captions.py) computes the counts for one episode with its `names` command. Its tests reproduce the arithmetic identity below on synthetic data. Pooling episodes and the interval on the net are not implemented yet.
+[The scorer](../../tools/score_captions.py) computes the counts for one episode with its `names` command, and a study's totals, intervals and show decisions with `pool-names`. Its tests reproduce the arithmetic identity below on synthetic data.
 
 **Corrected on 24 December 2026** ([#127](https://github.com/saxlabdev/Captionarr/issues/127)): this page first called the interval on the pooled net the protocol's own test. The protocol defines its pooled interval for word error only. The counting rules did not change.
 
@@ -70,7 +70,7 @@ The identity holds exactly because every occurrence is in one of the four carrie
 ## How a result may be used
 
 - The lens never replaces the registered primary metric. Words, timing and presentation are judged elsewhere; names are judged here and by the exact-name share.
-- **A change may be described as improving names only when two tests pass.** The first is a choice made on this page: a pooled net that is positive **with a franchise-resampling interval that excludes zero**; an interval that crosses zero, or cannot be computed, is **inconclusive**, not favourable. The second is the protocol's: no show is worse **on the share**, measured in percentage points against the registered per-show tolerance through the protocol's per-show decision — never by comparing a net count with a tolerance expressed in points.
+- **A change may be described as improving names only when two tests pass.** The first is a choice made on this page: a pooled net that is positive **with a franchise-resampling interval that excludes zero**; an interval that crosses zero, or cannot be computed, is **inconclusive**, not favourable. The second is the protocol's: no show is worse **on the share**, measured in percentage points against the registered per-show tolerance through the protocol's per-show decision — never by comparing a net count with a tolerance expressed in points. `pool-names` applies both tests and reports `passes`. Both intervals are drawn as [protocol v2](2026-12-23-v2.md#research-decisions) says: whole franchises for the net, whole sources for one show's loss. A show whose loss cannot be cleared, or an episode without a report, blocks a pass. Episodes marked narrow stay in every count and interval.
 - The lens cannot justify a model, glossary or prompt change by itself. Pair it with the word result and the per-show rows the protocol requires, and report both counts and shares.
 - Never score a change against our own glossary instead. A name spelled differently in the reference is a different question (glossary agreement), and answering it here would credit a substitution the viewer does not see.
 
