@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -363,6 +364,7 @@ def main(argv=None):
         help="compare test modules with this revision; a removed module must be named in the PR",
     )
     args = parser.parse_args(argv)
+    print(f"SQLite runtime {sqlite3.sqlite_version}", flush=True)
     base = args.base or os.environ.get("CHECK_CI_BASE") or None
     return 0 if check_links() and check_media() and run_tests(base) else 1
 
