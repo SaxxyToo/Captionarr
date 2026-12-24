@@ -216,8 +216,14 @@ MARKER = (
     (
         "ALTER TABLE delivery ADD COLUMN marker_device INTEGER",
         "ALTER TABLE delivery ADD COLUMN marker_inode INTEGER",
+        "ALTER TABLE delivery ADD COLUMN source_ref INTEGER",
+        "ALTER TABLE delivery ADD COLUMN intended_size INTEGER",
+        "ALTER TABLE delivery ADD COLUMN source_prefix BLOB",
     ),
     (
+        "ALTER TABLE delivery DROP COLUMN source_prefix",
+        "ALTER TABLE delivery DROP COLUMN intended_size",
+        "ALTER TABLE delivery DROP COLUMN source_ref",
         "ALTER TABLE delivery DROP COLUMN marker_inode",
         "ALTER TABLE delivery DROP COLUMN marker_device",
     ),

@@ -54,8 +54,8 @@ class Srt(unittest.TestCase):
             "2\n00:00:01,000 --> 00:00:02,500\nTwo\nlines\n",
         )
         self.assertEqual(formats.srt(cues), data)
-        escaped = formats.srt([render.Cue(1, 2, ("<i>sigh</i> & more",), (0,))]).decode("utf-8")
-        self.assertIn("&lt;i&gt;sigh&lt;/i&gt; &amp; more", escaped)
+        literal = formats.srt([render.Cue(1, 2, ("R&B, AT&T, 3 < 4",), (0,))]).decode("utf-8")
+        self.assertIn("R&B, AT&T, 3 < 4", literal)
 
     def test_srt_refuses_bad_times_and_embedded_line_breaks(self):
         with self.assertRaises(formats.FormatError):
@@ -388,6 +388,124 @@ class Exports(Fresh):
                             source=str(self.real), destination=str(self.destination),
                             ass_data=self.ass_data, now=100.0)
             self.assertIn("not enough free space at the destination", str(caught.exception))
+
+
+    def test_a_new_sighting_at_the_path_does_not_authorize_an_old_job(self):
+        job, attempt = self.reserve(self.destination)
+        other = self.root / "other.mkv"
+        tiny_video(other, color="white", frequency=880)
+        os.replace(other, self.real)
+        self.store.record(self.real, observe.observe(self.real))
+        with self.assertRaises(publish.Refused):
+            embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                        source=str(self.real), destination=str(self.destination),
+                        ass_data=self.ass_data, now=100.0)
+        self.assertFalse(self.destination.exists())
+
+    def test_a_source_changed_while_staging_is_refused_and_prior_kept(self):
+        job, attempt = self.reserve(self.destination)
+        first = embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+        self.assertEqual(first["state"], "verified")
+        prior = self.destination.read_bytes()
+        jobs.complete(self.store, job_id=job, worker="w-1", attempt=attempt, now=100.5)
+        job2, attempt2 = self.reserve(self.destination, revision="embed-v1-test-2")
+        real_write = publish._write_temp_from
+        other = self.root / "other.mkv"
+        tiny_video(other, color="white", frequency=880)
+
+        def stage_then_change(path, source, on_created=None):
+            real_write(path, source, on_created)
+            os.replace(other, self.real)
+
+        with mock.patch("captionarr.publish._write_temp_from", side_effect=stage_then_change):
+            with self.assertRaises(publish.Refused):
+                embed.embed(self.store, job=job2, worker="w-1", attempt=attempt2,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=200.0)
+        self.assertEqual(self.destination.read_bytes(), prior)
+        self.assertEqual(self.store.db.execute(
+            "SELECT COUNT(*) FROM delivery WHERE destination = ? AND state = 'verified'",
+            (str(self.destination),)).fetchone()[0], 1)
+
+    def test_overwritten_marker_bytes_are_preserved_on_recovery_and_retry(self):
+        # recovery path
+        real_write = publish._write_temp_from
+
+        def stop_after_copy(path, source, on_created=None):
+            real_write(path, source, on_created)
+            raise KeyboardInterrupt
+
+        job, attempt = self.reserve(self.destination, revision="rev-marker-recover")
+        with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_after_copy):
+            with self.assertRaises(KeyboardInterrupt):
+                embed.embed(self.store, job=job, worker="w-1", attempt=attempt,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=100.0)
+        row = self.store.db.execute(
+            "SELECT id, marker FROM delivery WHERE destination = ? ORDER BY id DESC LIMIT 1",
+            (str(self.destination),),
+        ).fetchone()
+        pathlib.Path(row["marker"]).write_bytes(b"unrelated bytes written in place\n")
+        actions = publish.recover(self.store, now=100.1)
+        self.assertEqual(actions, [{"delivery": row["id"], "action": "unresolved"}])
+        self.assertEqual(pathlib.Path(row["marker"]).read_bytes(),
+                         b"unrelated bytes written in place\n")
+
+        # retry path
+        job2, attempt2 = self.reserve(self.destination, revision="rev-marker-retry")
+        with mock.patch("captionarr.publish._write_temp_from", side_effect=stop_after_copy):
+            with self.assertRaises(KeyboardInterrupt):
+                embed.embed(self.store, job=job2, worker="w-1", attempt=attempt2,
+                            source=str(self.real), destination=str(self.destination),
+                            ass_data=self.ass_data, now=200.0)
+        row2 = self.store.db.execute(
+            "SELECT id, marker FROM delivery WHERE destination = ? ORDER BY id DESC LIMIT 1",
+            (str(self.destination),),
+        ).fetchone()
+        pathlib.Path(row2["marker"]).write_bytes(b"unrelated bytes written in place\n")
+        with self.assertRaises(publish.Refused):
+            embed.embed(self.store, job=job2, worker="w-1", attempt=attempt2,
+                        source=str(self.real), destination=str(self.destination),
+                        ass_data=self.ass_data, now=200.0)
+        self.assertEqual(pathlib.Path(row2["marker"]).read_bytes(),
+                         b"unrelated bytes written in place\n")
+        self.assertEqual(self.store.db.execute(
+            "SELECT state FROM delivery WHERE id = ?", (row2["id"],)).fetchone()[0], "unresolved")
+
+    def test_an_mp4_with_chapters_embeds_and_keeps_them(self):
+        mp4 = self.root / "chapters.mp4"
+        meta = self.root / "chapters.ffmeta"
+        meta.write_text(
+            ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=First\n"
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Second\n",
+            encoding="utf-8",
+        )
+        done = subprocess.run([
+            "ffmpeg", "-v", "error", "-nostdin", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=64x48:r=10:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=2",
+            "-i", str(meta), "-map", "0", "-map", "1", "-map_metadata", "2",
+            "-c:v", "mpeg4", "-bf", "0", "-c:a", "pcm_s16le", "-shortest", str(mp4),
+        ], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        output, streams = embed.build(mp4, self.ass_data)
+        try:
+            self.assertEqual([s.get("codec_type") for s in streams], ["video", "audio", "subtitle"])
+            probe = subprocess.run([
+                "ffprobe", "-v", "error", "-show_chapters", "-of", "json", str(output),
+            ], capture_output=True, text=True, check=True)
+            chapters = json.loads(probe.stdout).get("chapters", [])
+            self.assertEqual([c["tags"]["title"] for c in chapters], ["First", "Second"])
+        finally:
+            shutil.rmtree(output.parent, True)
+
+    def test_srt_keeps_text_literal(self):
+        from captionarr import formats as _formats
+
+        data = _formats.srt([render.Cue(1, 2, ("R&B, AT&T, 3 < 4 <3",), (0,))]).decode("utf-8")
+        self.assertIn("R&B, AT&T, 3 < 4 <3", data)
 
 
 if __name__ == "__main__":

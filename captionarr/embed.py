@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import observe, publish
+from . import jobs, observe, publish
 from .store import StoreError
 
 
@@ -115,7 +115,7 @@ def build(source, ass_data, *, language="eng", title="Captionarr", workspace=Non
         done = _run([
             "ffmpeg", "-v", "error", "-nostdin", "-y",
             "-i", str(source), "-i", str(subtitle_file),
-            "-map", "0", "-map", "1:0", "-c", "copy", "-fflags", "+bitexact",
+            "-map", "0", "-map", "-0:d", "-map", "1:0", "-c", "copy", "-fflags", "+bitexact",
             "-metadata:s:s:%d" % new_index, f"language={language}",
             "-metadata:s:s:%d" % new_index, f"title={title}",
             "-f", "matroska", str(output),
@@ -156,8 +156,8 @@ def build(source, ass_data, *, language="eng", title="Captionarr", workspace=Non
         raise
 
 
-def _require_observed(store, path):
-    """The file at this path must still be the source observed in the store."""
+def _require_observed(store, path, recording):
+    """The file at this path must be the observed source carrying this job's recording."""
     place = os.fsencode(os.path.abspath(path))
     row = store.db.execute(
         "SELECT source FROM sighting WHERE path = ? AND until IS NULL ORDER BY id DESC LIMIT 1",
@@ -165,12 +165,15 @@ def _require_observed(store, path):
     ).fetchone()
     if row is None:
         raise publish.Refused("the source video is not the observed video at this path")
+    if recording not in store.recordings(row["source"]):
+        raise publish.Refused("the source video at this path is not this job's recording")
     try:
         seen = observe.observe(path)
     except Exception as error:  # unreadable or unprobeable file
         raise publish.Refused("the source video cannot be observed") from error
     if not store.is_source(row["source"], seen):
         raise publish.Refused("the source video is not the observed video at this path")
+    return row["source"]
 
 
 def embed(store, *, job, worker, attempt, source, destination, ass_data, now=None,
@@ -190,7 +193,8 @@ def embed(store, *, job, worker, attempt, source, destination, ass_data, now=Non
                 raise publish.Refused("the destination is the source video")
         except OSError:
             pass
-    _require_observed(store, source_text)
+    recording = jobs.get(store, job)["recording"]
+    source_id = _require_observed(store, source_text, recording)
     if not isinstance(ass_data, (bytes, bytearray)) or not bytes(ass_data):
         raise StoreError("the subtitle must be non-empty bytes")
     folder = os.path.dirname(destination_text)
@@ -203,9 +207,10 @@ def embed(store, *, job, worker, attempt, source, destination, ass_data, now=Non
                              workspace=workspace)
     output_folder = output.parent
     try:
-        _require_observed(store, source_text)
+        if _require_observed(store, source_text, recording) != source_id:
+            raise publish.Refused("the source video changed during the build")
         return publish.publish(store, job=job, worker=worker, attempt=attempt,
                                destination=destination_text, source=str(output), now=now,
-                               restore_from=restore_from)
+                               restore_from=restore_from, source_identity=source_id)
     finally:
         shutil.rmtree(output_folder, ignore_errors=True)

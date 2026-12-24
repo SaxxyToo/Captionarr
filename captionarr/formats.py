@@ -9,10 +9,14 @@ ASS override markup.
 
 from __future__ import annotations
 
-import html
 from collections.abc import Sequence
 
 from .render import Cue
+
+# Spoken text is written as it is. SRT has no standard escape; a subtitle line
+# that literally looks like markup such as ``<i>`` may be treated as a tag by a
+# player. Recognized dialogue rarely contains it; the limit is recorded in
+# docs/ARCHITECTURE.md.
 
 
 class FormatError(Exception):
@@ -37,7 +41,7 @@ def srt(cues: Sequence[Cue]) -> bytes:
             raise FormatError("a cue must have an increasing start and end")
         if any("\r" in line or "\n" in line for line in cue.lines):
             raise FormatError("a cue line must not contain a line break")
-        text = "\n".join(html.escape(line, quote=False) for line in cue.lines) if cue.lines else ""
+        text = "\n".join(cue.lines) if cue.lines else ""
         blocks.append(f"{number}\n{_clock(cue.start)} --> {_clock(cue.end)}\n{text}\n")
     return "".join(
         block + ("\n" if index < len(blocks) - 1 else "") for index, block in enumerate(blocks)
