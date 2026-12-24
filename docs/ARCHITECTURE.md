@@ -193,6 +193,14 @@ Render after repair. Persist speech time separately from screen time. Generate d
 
 `captionarr/render.py` (C23) is that step. It takes the heard words, with the readings that the repair step chose, and keeps the numbers and times of the transcript words that each piece of text stands for. It groups the text into cues in one pass, times them in one pass and returns the ASS bytes. It writes nothing. `render.revision(layout)` names the renderer, its break weights and the layout, and is the `render` stage of an export revision. Another width gives other cues from the same words and speech times. The cue-to-word map comes back with every cue; storing it follows when the editor needs it.
 
+### Before offering ASS to the publisher (C24)
+
+Call `validation.check` with the selected track, finished transcript and repair IDs, layout, voices, picture duration, candidate bytes and a fresh planner decision for that revision. Only a render plan can advance. An interrupted write goes through reconciliation and a missing restorable export through restore. A hold leaves the destination and recovery evidence intact. Show the planner’s visibility separately so an incompatible or unknown file is never offered as a verified fallback.
+
+The check compares stored performance and timing, reproduces the ASS and checks ordered word coverage and display spans. Unresolved terms and words longer than the renderer’s longest cue give optional review locations. A repeated phrase alone proves nothing about the speech. Supply the completed speech assessment as a tuple of significant findings (`coverage`, `repetition`, `hallucination`, `sync`) or an empty tuple when clear. These are evidence from the caller. Byte agreement cannot detect missing speech in the transcript.
+
+The coordinator carries the recovery count for the whole job across restarts and changed findings. Allow one targeted repair, then hold persistent failures for manual repair. Reassess from scratch after repair. A publish decision permits submitting those exact bytes to the sole writer, which must still check ownership, generation and installed bytes. No change to storage or recovery transactions.
+
 ## Commit, interruption and restore
 
 1. Check the active generation, destination ownership, observed prior digest, free space, validation and explicit approval when editing. Hold on conflicts. A missing verified export may be restored only when compatible and ownership is known.
