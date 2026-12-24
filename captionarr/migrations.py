@@ -196,4 +196,20 @@ PIECES = (
     ("DROP TABLE piece",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES)
+# How a doubtful place was settled. ``question`` is everything the chooser was shown, with the heard text and all the
+# candidates; ``text`` is what these words are to be read as, which is the heard text unless the result is "replaced".
+DECISIONS = (
+    (
+        """CREATE TABLE decision (
+            id INTEGER PRIMARY KEY, transcript INTEGER NOT NULL REFERENCES transcript (id),
+            first INTEGER NOT NULL, last INTEGER NOT NULL, question TEXT NOT NULL, chooser TEXT,
+            result TEXT NOT NULL CHECK (result IN ('replaced', 'kept', 'refused', 'unavailable', 'no_chooser')),
+            text TEXT NOT NULL, why TEXT NOT NULL, created REAL NOT NULL
+        ) STRICT""",
+        "CREATE INDEX decision_transcript ON decision (transcript, first)",
+        *_fixed("decision", "id = NEW.id"),
+    ),
+    ("DROP TABLE decision",),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS)

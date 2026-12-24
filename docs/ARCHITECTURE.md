@@ -130,6 +130,22 @@ Nothing is stored here. Keeping the user's choice is a later task.
 - **The processor or graphics card, the way of calculating and the seed** are part of the request, because each can change the words. If the library would calculate in another way than asked, the run stops.
 - **Every piece is heard for itself,** by a freshly loaded model with the same seed. A hard passage is decoded by chance, and that chance goes on inside a loaded model. With one model for all pieces, a run that went on differed by a few words from one that never stopped.
 
+### How a doubtful place is settled
+
+[`captionarr/repair.py`](../captionarr/repair.py) takes ranges of heard words with one or more things they could be instead, and lets a chooser pick one of them or keep what was heard. It never writes text of its own, because free rewriting put more wrong names in than it repaired ([evidence](https://github.com/SaxxyToo/DubTitlerr/issues/622)).
+
+| Part | Rule |
+| --- | --- |
+| Candidate | Comes from the glossary or from another hearing. A translation says what was meant and not what this dub says, so nothing can come from it |
+| What the chooser sees | The heard words, the rest of their sentence up to 12 words on each side, the candidates of this place, the reason for the doubt, and at most two translated lines of the same moment |
+| Answer | The place of one candidate, or keep. Anything else counts as keep and is stored as refused |
+| No chooser, or one that is away | Everything stays as heard and the subtitle is still made. A chooser that was away is asked again next time |
+| No candidate | No question. A stammer, a repeated word or informal spelling is never touched |
+| Marks | Quotes, commas and full stops around the words stay |
+| `decision` | One row for each question: everything that was shown, who chose, the result, the text and the explanation. It never changes. The same chooser is not asked the same question twice |
+
+`repair.readings()` names the ranges that are to be read differently. The heard words and their times stay as they are, and every range still points to them. A word that was never heard cannot be repaired here. That needs a second listen.
+
 Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
 
 ## Planning and scheduling
