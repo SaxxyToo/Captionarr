@@ -31,7 +31,7 @@ Entry (allowed keys only; required: `kind`, `id`, `term`, `scope`, `review`, `so
 | `id` | yes | stable opaque identifier within the release (`gl-<hex>`), never derived from private data; carries across releases and is what a personal override attaches to |
 | `term` | yes | canonical spelling, 1–120 characters, no newlines |
 | `alternates` | no | accepted other spellings (max 20, each ≤120 chars, no newlines) — left as written |
-| `mishearings` | no | wrong heard forms to correct (max 20, each ≤120 chars, no newlines) — used to propose review, not as accepted spellings |
+| `mishearings` | no | wrong heard forms to correct (max 20, each ≤120 chars, no newlines) — used to propose review, not as accepted spellings; possessives and plurals (`Orrin's`, `Orrins`) are matched by the matching code and never listed here or in `alternates` |
 | `pronunciation` | no | plain-text pronunciation hint (≤200 chars), no audio |
 | `scope` | yes | public scope object; at least one of `franchise`, `series`, `community_slug` (a public repository-chosen slug, never a local name), optional `season` integer |
 | `language` | no | ISO 639 code of the term's source language |
@@ -55,8 +55,8 @@ Entry (allowed keys only; required: `kind`, `id`, `term`, `scope`, `review`, `so
 
 ### Integrity, activation, failure and rollback
 
-1. Download (or offline import) into a temporary file inside the state folder; verify the detached SHA-256, then the manifest's byte length and entry count, then parse each line against the whitelist and limits.
-2. Any mismatch, malformed line, unknown `kind`/`format`, count mismatch, duplicate id, over-limit list or forbidden key/value fails the import; the temporary file is deleted and **the previous known-good snapshot stays active untouched** (no partial activation). A partial download is indistinguishable from a failed one by design.
+1. Download (or offline import) into a temporary file inside the state folder; verify the detached SHA-256, then the manifest's byte length and entry count, then parse each line (unknown keys dropped and counted as above; known fields checked against the limits).
+2. Any mismatch, malformed line, unknown `kind`/`format`, count mismatch, duplicate id, over-limit list or forbidden value fails the import. Unknown keys are dropped and counted, as above. On any failure the temporary file is deleted and **the previous known-good snapshot stays active untouched** (no partial activation). A partial download is indistinguishable from a failed one by design.
 3. On success, insert the new snapshot and entries in one SQLite write transaction, record source (url/file), release id, digest and verification time, switch the active pointer atomically, and retain the previous snapshot for rollback.
 4. Rollback switches the active pointer back to the previous release in one transaction; personal overrides remain applied on top; the rolled-back release is marked inactive, never edited. Any failure during activation or rollback leaves the prior active pointer and snapshot intact (transaction rollback). Only an explicit rollback may select a release older than the active one.
 5. **What "trusted" means now:** the detached SHA-256 and manifest detect damage and mismatch, not authorship — anyone who can write the release and its checksum can make a consistent pair. A release is trusted by its source: the configured community repository's release download, or an offline file the administrator explicitly chose; offline import needs no credential and makes no network call. Cryptographic signatures for release authorship are **left open for C65 and the owner** to choose (or not) before the repository exists; nothing here claims signature verification.
@@ -76,6 +76,6 @@ No dialogue or transcript text, no subtitle/ASS/SRT content or quotes from episo
 
 ```json
 {"kind":"header","format":"captionarr-glossary/1","schema":1,"release":"2026-12-24.001","created":"2026-12-24","entry_count":2,"previous_release":null}
-{"kind":"entry","id":"gl-0001","term":"Orrin","alternates":["Oren"],"mishearings":["Orin","Orrin's"],"scope":{"series":"synthetic-show-1","season":1},"category":"character","sources":[{"class":"approved_community","ref":"synthetic-review-1","agreement":3}],"review":{"state":"approved","reviewed_at":"2026-12-23"}}
+{"kind":"entry","id":"gl-0001","term":"Orrin","alternates":["Oren"],"mishearings":["Orin"],"scope":{"series":"synthetic-show-1","season":1},"category":"character","sources":[{"class":"approved_community","ref":"synthetic-review-1","agreement":3}],"review":{"state":"approved","reviewed_at":"2026-12-23"}}
 {"kind":"entry","id":"gl-0002","term":"Sable Harbor","alternates":["Sable Harbour"],"scope":{"franchise":"synthetic-franchise-1"},"category":"place","sources":[{"class":"wiki_metadata","ref":"synthetic-wiki-1"}],"review":{"state":"suggested","reviewed_at":"2026-12-23"},"flags":[{"flag":"needs_review","reason":"single metadata source"}]}
 ```
