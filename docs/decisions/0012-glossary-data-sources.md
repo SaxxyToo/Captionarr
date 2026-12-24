@@ -1,12 +1,13 @@
 # 0012 · Where glossary spellings may come from, and what may be shipped
 
-Proposed 24 December 2026, for the owner's decision · **the two open items at the end are the owner's**
+Proposed 24 December 2026, for the owner's decision · **the remaining open item at the end is the owner's**
 
-**Context.** [Decision 0011](0011-community-glossary-files.md) fixes the release file format and leaves one
-thing open in its §6: the licence of the glossary repository, "an owner decision before its first release".
-That cannot be answered without answering a prior question — **which sources a glossary may be built from,
-and which of them may travel inside a distributed GPL-3.0 work.** This note answers the prior question from
-the licences themselves and leaves the licence choice open. No code, no data and no network path are added.
+**Context.** [Decision 0011](0011-community-glossary-files.md) fixes the release file format, and its item 6
+already records the owner's licence choice for the glossary repository: **CC BY-SA 4.0** (24 December 2026),
+with Captionarr staying GPL-3.0. This note answers the prior question 0011 left to the sources — **which
+sources a glossary may be built from, and which of them may travel inside a distributed GPL-3.0 work.** It
+builds on 0011 item 6, leaves the runtime-fetch route (Route C) open for the owner, and adds no code, data or
+network path.
 
 ## The four rules that decide it
 
@@ -31,10 +32,11 @@ The conflict is not "NC versus copyleft" in the abstract — it is **bundling**,
 the data is not in the product.
 
 One useful correction to the obvious intuition: **ShareAlike does not infect a collection.** Creative
-Commons' own FAQ states that CC licences *"do not require the collection or the compilation itself to be
-made available under an SA license, even though each individual work is still"* under its own licence. So a
+Commons' [FAQ](https://creativecommons.org/faq/) states that CC licences *"do not require the collection or the compilation itself to be made available under an SA license, even though each individual work is still under its own license"*. So a
 glossary database may contain CC BY-SA entries without the database becoming BY-SA. NonCommercial is the
-part that cannot be worked around, because it restricts the *use*, not the *expression*.
+part that cannot be worked around, because it restricts the *use*, not the *expression*. (The separate choice in
+0011 item 6 of CC BY-SA 4.0 applies to the glossary repository itself; it does not turn an aggregation into a
+derivative of its sources.)
 
 ## What each source actually allows
 
@@ -53,12 +55,13 @@ part that cannot be worked around, because it restricts the *use*, not the *expr
 
 **Route A — derive from what the person already owns.** Captionarr already reads the reference captions in
 the library to decide whether a dub is already captioned (`captions.py`). Those same files, plus the dub
-cards in the credits, are the *release's own* spelling authority: the dub card is a contractual credit
-(SAG-AFTRA dubbing agreement §9), and the official English captions are the thing the scorer compares
-against anyway. Nothing third-party is copied, no database right arises, and the spelling is right for the
-exact release rather than for an encyclopaedia's idea of it. This route is free, offline, and strictly more
-accurate than any external catalogue. It should be the default, and the glossary should treat it as a
-source class of its own.
+cards in the credits, are the *release's own* spelling evidence: the dub card is a contractual credit
+(SAG-AFTRA 2021 Dubbing Agreement, [§9 Billing/Credits](https://www.sagaftra.org/sites/default/files/2022SAG-AFTRADubbingAgreement_0.pdf)),
+and the reference English captions are what the scorer compares against, though they can contain errors of
+their own (their origin is unknown, #118). Nothing third-party is copied, no database right arises, and the
+spelling is matched to the exact release rather than to an encyclopaedia's idea of it. This route is free,
+offline, and better matched to the release than any external catalogue — not a claim that it is accurate in
+every case. It should be the default, and the glossary should treat it as a source class of its own.
 
 **Route B — ship only what may be shipped.** A seed built from Wikidata, VNDB, JMnedict and
 anime-offline-database covers titles, aliases and name readings for most shows. It is lawful to redistribute,
@@ -92,14 +95,14 @@ is not itself commercial, but the licence promises every recipient the right to 
 purpose; NonCommercial data in the same distribution takes that promise away. Capture the benefit by
 *not distributing the data*, which is cleaner than arguing about whether a personal project is commercial.
 
-## What this means for the open items
+## What this means for the remaining open item
 
-- **The glossary repository's licence** can be a permissive or copyleft licence of the owner's choosing,
-  because the entries it holds are either contributors' own text or facts whose expression is not copied.
-  It does **not** need to be BY-SA to accept BY-SA-sourced facts, and it must never hold AniDB- or
+- **The glossary repository's licence is settled** in 0011 item 6: **CC BY-SA 4.0**, while Captionarr stays
+  GPL-3.0. That licence accepts contributors' own text and facts drawn from CC0, ODbL and CC BY-SA sources
+  under their notices; it does not need changing for them. The repository must never hold AniDB- or
   AniList-derived records.
-- **Whether to offer Runtime Route C at all** is the owner's call. It is the only route that reaches the
-  two richest catalogues, and it is also the only one that makes the product depend on someone else's
+- **Whether to offer Runtime Route C at all** is the owner's remaining call. It is the only route that reaches
+  the two richest catalogues, and it is also the only one that makes the product depend on someone else's
   terms. The safe default is: off, documented, attributed, and never cached outside the user's install.
 
 ## Risks and limits
@@ -110,4 +113,5 @@ them) and that a contributor uploads a catalogue extract as if it were their own
 review step is the only defence against that, and it is worth a line in C66's moderation notes.
 
 Documentation only. The boundary is a rule for future work (C30, C31, C56, C65, C66) and is reversible by
-reverting this note. It settles nothing about licences the owner has not chosen.
+reverting this note. It settles nothing about Route C, which remains the owner's choice; the glossary
+repository licence is already fixed in 0011 item 6.

@@ -46,7 +46,7 @@ more to the "start within 0.25 s" target than any recogniser swap.
 **2. The timing numbers are better instrumented than I first wrote — the gap is alignment, not measurement.**
 Correction: `tools/score_captions.py` **already** computes a per-episode offset (`median(starts)`, applied
 when |offset| > `OFFSET_MS`), a **signed** median beside the absolute median and p95
-(`signed_median_ms`, lines 511–518), and starts/ends within `NEAR_MS = 250` (line 37). The registered
+(`signed_median_ms`, lines 515–521, at line 520), and starts/ends within `NEAR_MS = 250` (line 37). The registered
 page `docs/benchmarks/caption-agreement-v1.md` documents all of it, including drift. So "add bias and
 calibration" was describing something that exists.
 What is genuinely missing: a **per-cue boundary F1**. The current measure is a hit *rate* over matched
@@ -67,8 +67,10 @@ Read the code before repeating a claim from this file.
 On this host with FFmpeg 7.1.6: SubRip and ASS into MP4 are **refused** by the muxer
 ("codec not currently supported in container"); ASS→`mov_text` succeeds but **silently drops
 `{\an8}`** so a top-positioned sign becomes a bottom subtitle, and leaks `size="48"` into the text;
-and FFmpeg **auto-sets `default=1` on the first subtitle stream it muxes**, so a generated track
-appended to a file that already has one can take or lose the default flag depending on order.
+and FFmpeg's default flag **depends on container and codec**: a single SubRip or ASS track in MKV comes
+out `default=0`, `mov_text` in MP4 comes out `default=1`, and adding an ASS beside an existing SubRip track
+in MKV left the SubRip at `default=1` and the added ASS at `0` (FFmpeg 7.1.6), so a generated track
+appended to a file that already has one can take or lose the default flag depending on order and container.
 → C25/#101 should either refuse MP4-with-ASS explicitly or ship a written loss report, and must
 clear dispositions explicitly rather than inherit them.
 
@@ -224,7 +226,7 @@ song cues, never a global pre-stage.
 | ASS → MP4 | ✘ refused |
 | SRT → `mov_text` → MP4 | ✔ works; `<i>/<b>/<u>` survive, `<font color>` dropped, CRLF written |
 | ASS → `mov_text` → MP4 | ✔ but **lossy**: `{\an8}` position lost, `{\pos}`, `\fn`, `\c` dropped, style size leaks as `size="48"` |
-| muxing subtitles | FFmpeg sets `default=1` on the **first** subtitle stream automatically |
+| muxing subtitles | default flag depends on container/codec: single `subrip`/`ass` in MKV → `0`; `mov_text` in MP4 → `1`; adding ASS beside SubRip in MKV left SubRip `1`, added ASS `0` (FFmpeg 7.1.6) |
 | TTML → MP4 | ✔ (`stpp`, ISO/IEC 14496-30) — the only lossless-ish rich text path into MP4 |
 
 ### 5.2 Player reality
@@ -396,7 +398,7 @@ documented exception.
   `tests/test_render.py::test_a_short_gap_is_closed_and_a_long_one_stays`.
 - *"Timing metrics need tolerance F1, signed bias and a calibrated offset."* Mostly false.
   `score_captions.py` already applies a median offset above threshold (lines 389-392), reports
-  `signed_median_ms` beside median and p95 (511-518), and counts hits at `NEAR_MS = 250` (37). Only
+  `signed_median_ms` beside median and p95 (515–521, at line 520), and counts hits at `NEAR_MS = 250` (37). Only
   a precision-side boundary F1 is missing.
 - *"Captionarr uses a greedy line wrapper; optimal wrapping is its opening."* False.
   `breaks.choose` is a DP with weights fitted on 128,008 places, and `breaks.lines` is exhaustive
@@ -432,7 +434,7 @@ documented exception.
 | 2 | Add a **per-cue boundary F1** to caption agreement v1 (precision as well as the existing hit rate) | the current measure is recall-only; invented boundaries are unscored | S |
 | 3 | Validate the **fitted break weights** on held-out shows | `breaks.py` weights are a development result on 11 shows; that is the risk here, not greedy wrapping | S–M |
 | 4 | Register **SubER** (Apache-2.0) as an external anchor, and double-caption 5–10% of the hidden set | only honest estimate of the reference ceiling | S–M |
-| 5 | Land **C25** — PR [#104](https://github.com/SaxxyToo/Captionarr/pull/104) is green and hand-verified; it needs a non-Hermes review | code complete, blocked on review, not on work | review only |
+| 5 | Land **C25** — PR [#119](https://github.com/SaxxyToo/Captionarr/pull/119) (containing #104) is **merged** into `next` at `571e6d8` (24 December 2026) | done — SRT and embedded video are in `next`; C26 uses them | done |
 | 6 | Raise the out-time pad from 0.3 s to 0.5 s where no shot follows (`render.LINGER`), and settle shot snapping under C35 | the one measured Netflix delta left in the timing table | S |
 | 7 | Port Subtitle Edit's **Netflix QC rule table** (MIT on `main`) as validation checks | ready-made, code-verified rule set incl. per-language CPS | S |
 | 8 | For C34, feed **speaker-count bounds**, cache per-show voiceprints, and score **WDER / per-cue dash decisions** | DER conceals exactly the error that produces a false dash | M |

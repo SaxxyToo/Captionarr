@@ -53,10 +53,11 @@ one-window-in-ten probe in [outside research](outside-research.md#a-names-prompt
   whisper.cpp and OpenAI prompts keep the **last**. A list ordered for one is wrong for the other.
 
 **The cadence question has an answer in this project's own history**, and it is not "repeat
-everywhere": names in front of every **pause-cut chunk** improved both word error (7.40%→5.79%) and
-names (80.9%→86.1%) over 55 episodes across 11 shows, while re-sending names every fixed 30-second window
-traded +7.8 points of names for +1.55 points of word error. No published study compares the two
-cadences; that decision rests on the internal runs and must be registered, not assumed.
+everywhere": names in front of every **pause-cut chunk**, replacing a whisper.cpp server, improved word
+error **6.67%→5.58%** and names **80.9%→86.1%** after repair over 55 episodes across 11 shows
+([predecessor results](predecessor-results.md), record [#527](https://github.com/SaxxyToo/DubTitlerr/issues/527)).
+The fixed 30-second window comparison is not in the registered row, so its numbers are not quoted here;
+no published study compares the two cadences, and that choice must be registered, not assumed.
 
 ## 3. For English, do not add punctuation or truecasing post-processing
 
@@ -125,7 +126,7 @@ This decides whether a glossary can be seeded or must be typed by hand.
 | Source | Alternate-spelling field | Licence | May it ship inside a GPL-3.0 repository? |
 |---|---|---|---|
 | **Wikidata** | `labels` + `aliases` | **CC0** (structured data namespaces) | **Yes**, unbounded reuse, no attribution duty (cite anyway) |
-| **AniDB** | titles: `type=official` per language, `synonym`; characters: kanji + one transcription only | **CC BY-NC-SA 4.0** | **No** — NonCommercial and ShareAlike conflict with GPL-3.0. Runtime fetch + per-user cache only; its own API rules *require* heavy local caching and ban bulk extraction or scraping |
+| **AniDB** | titles: `type=official` per language, `synonym`; characters: kanji + one transcription only | **CC BY-NC-SA 4.0** | **No** — the NonCommercial term conflicts with GPL-3.0 (ShareAlike alone does not infect a collection; see [0012](../decisions/0012-glossary-data-sources.md)). Runtime fetch + per-user cache only; its own API rules *require* heavy local caching and ban bulk extraction or scraping |
 | **AniList** | `Character.name.alternative[]`, `alternativeSpoiler[]` | proprietary terms | **No** — "backup or data storage service" and "hoarding" are prohibited; 90 requests/min, currently degraded to 30 |
 | **Jikan** (MAL proxy) | `nicknames[]`, `name_kanji` | scraped MAL content | No — and MAL's agreement forbids scraping and even unauthorised alteration; treat as runtime lookup |
 | **VNDB / aninames / anime-offline-database** | `aliases[]`, romaji fields | ODbL / DbCL | **Yes, as separate data files** with attribution |

@@ -13,7 +13,7 @@ The longer record, with standards comparisons, delivery formats, hosted prices a
 
 Written for the same reason as the two findings in [outside research](outside-research.md#two-findings-in-the-current-code): a plan is not a reading of the code.
 
-- **Short gaps are already closed.** [`render.py`](../../captionarr/render.py) sets `gap, least, near = frames(2), frames(20), frames(12)` and then closes every gap between them to exactly two frames. Netflix forbids a gap of 3–11 frames at 24 fps, so that rule is met today. [`test_render.py`](../../tests/test_render.py) asserts it in `test_a_short_gap_is_closed_and_a_long_one_stays`.
+- **Short gaps are already closed — up to the 7 s cap.** [`render.py`](../../captionarr/render.py) sets `gap, least, near = frames(2), frames(20), frames(12)` and closes a gap in that range to two frames **only when the earlier cue's 7 s maximum (`LONGEST = 700`) leaves room**: `ends[i] = max(ends[i], min(starts[i + 1] - gap, starts[i] + LONGEST))`. A cue already at the cap can leave a longer gap (for example 6.72 frames at 24 fps in the counterexample to the earlier wording), so the Netflix 3–11 frame rule is not guaranteed in every case. [`test_render.py`](../../tests/test_render.py) asserts the two-frame short gap and the long gap stay. The caveat is not in that test.
 - **The timing score already corrects an offset and reports a sign.** [`score_captions.py`](../../tools/score_captions.py) takes `median(starts)`, applies it when it exceeds the threshold, counts starts and ends within `NEAR_MS = 250`, and reports `signed_median_ms` beside the absolute median and p95. What is missing is a **precision-side** measure: the counts are hit rates over matched card edges, so inventing extra boundaries costs nothing.
 - **Line breaking is not greedy.** [`breaks.py`](../../captionarr/breaks.py) chooses cue breaks by dynamic programming over fitted weights, and `lines()` searches every two-line split exhaustively. Its own docstring records the limit that matters: the weights were fitted on official dub captions of **11 development shows**, so a score on those shows is a development result. The open task is held-out validation, not replacement.
 
@@ -36,8 +36,8 @@ Run in a throwaway folder with FFmpeg 7.1.6 and mkvmerge v92; no real media.
 | SubRip or ASS into MP4 | **Refused**: "Could not find tag for codec subrip/ass in stream #1, codec not currently supported in container" |
 | ASS converted to `mov_text` in MP4 | Works, **silently lossy**: `{\an8}` is dropped (a top-positioned sign falls to the bottom), `{\pos}`, `\fn` and colour vanish, and the style size leaks as `<font size="48">` |
 | SubRip converted to `mov_text` | `<i>/<b>/<u>` survive; `<font color>` does not; CRLF is written |
-| Muxing a subtitle with FFmpeg | FFmpeg sets `default=1` on the **first** subtitle stream of the output unless told otherwise |
-| Embedding one ASS beside an existing SubRip track | Existing track keeps `default=1`; the added one is `default=0`, `language=eng`, `title=Captionarr` |
+| Muxing a subtitle with FFmpeg | **Container and codec decide, not just order.** FFmpeg 7.1.6: a single `subrip` or `ass` track in MKV → `default=0`; `mov_text` in MP4 → `default=1` |
+| Embedding one ASS beside an existing SubRip track | In MKV the existing SubRip track is `default=1` and the added ASS is `default=0`, `language=eng`, `title=Captionarr`; clear dispositions explicitly if the default matters |
 | Source file and one hardlink partner, before and after embedding | Digest and inode unchanged; the output is a different path |
 
 Two naming rules worth keeping in one place, both read in the server's own documentation:

@@ -70,7 +70,7 @@ def with_picture_captions(source, folder, text, second, codec="mpeg2video", inst
                 at = found.start()
     marked.write_bytes(bytes(out) + data[at:])
     streams = ["-map", "0:v", "-map", "1:a", "-map", "1:s", "-c", "copy"] + (
-        ["-c:v", codec] if codec != "mpeg2video" else []
+        ["-c:v", codec, "-a53cc", "1"] if codec != "mpeg2video" else []  # some builds leave captions out by default
     )
     inputs = ["-fflags", "+genpts", "-r", "24000/1001", "-i", str(marked), "-i", str(source)]
     subprocess.run(["ffmpeg", "-v", "error", *inputs, *streams, str(target)], check=True)
