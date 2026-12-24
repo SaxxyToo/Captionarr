@@ -30,6 +30,7 @@ RUN = 4  # words in a row. Translations share many single words and names with a
 NEAR = 3.0  # seconds between a word as heard and as shown
 FAR = 15.0  # captions for another cut are found up to here
 ENOUGH = 15  # heard words that make a window count
+IN_ALL = 100  # heard words that all windows together need
 DIFFERENT, SAME = 0.74, 0.80  # translations reach 0.73
 
 MARKS = ("captionarr", "dubtitles")  # what subtitle generators call their work
@@ -165,9 +166,10 @@ def beside(store: Store, video) -> tuple[Track, ...]:
     return tuple(found)
 
 
-def _share(heard, shown, spans, timed: bool) -> float | None:
-    """The middle window's share of the words that both have. ``None`` if too few windows hold enough speech."""
-    shares, wide = [], NEAR if timed else FAR
+def _share(heard, shown, spans, timed: bool) -> tuple[float, float] | None:
+    """The words that both have, as a share of the heard ones, and the smaller of that and the share of the shown ones.
+    Each is that of the middle window. ``None`` if too little speech was heard."""
+    of_heard, of_both, words, wide = [], [], 0, NEAR if timed else FAR
     for a, b in spans:
         mine = [w for w in heard if a <= w[0] < b]
         theirs = [w for w in shown if a - wide <= w[0] < b + wide]
@@ -180,8 +182,13 @@ def _share(heard, shown, spans, timed: bool) -> float | None:
             if m.size >= RUN
             for n in range(m.size)
         )
-        shares.append(min(both / len(mine), both / max(1, sum(a <= t < b for t, _ in theirs)), 1.0))
-    return sorted(shares)[len(shares) // 2] if shares and len(shares) >= len(spans) / 2 else None
+        words += len(mine)
+        of_heard.append(both / len(mine))
+        of_both.append(min(of_heard[-1], both / max(1, sum(a <= t < b for t, _ in theirs))))
+    if words < IN_ALL or len(of_both) < len(spans) / 2:
+        return None
+    middle = len(of_both) // 2
+    return sorted(of_heard)[middle], sorted(of_both)[middle]
 
 
 def compare(heard: Iterable[Word] | None, track: Track, spans) -> Verdict:
@@ -197,14 +204,19 @@ def compare(heard: Iterable[Word] | None, track: Track, spans) -> Verdict:
     said = [
         ((w.start + w.end) / 2, word) for w in heard if None not in (w.start, w.end) for word in _words(w.text)
     ]
-    share = _share(said, track.words, spans, timed=True)
-    if share is None:
+    found = _share(said, track.words, spans, timed=True)
+    if found is None:
         return Verdict(track, "doubtful", "too_little_speech")
+    of_heard, share = found
     if share >= SAME:
         return Verdict(track, "same", "words", share)
-    if _share(said, track.words, spans, timed=False) >= SAME:
+    if _share(said, track.words, spans, timed=False)[1] >= SAME:
         return Verdict(track, "doubtful", "other_times", share)
-    return Verdict(track, *(("doubtful", "close") if share > DIFFERENT else ("different", "words")), share)
+    if share > DIFFERENT:
+        return Verdict(track, "doubtful", "close", share)
+    if of_heard > DIFFERENT:  # what was heard is there, but the recognizer missed much of what is shown
+        return Verdict(track, "doubtful", "heard_less", share)
+    return Verdict(track, "different", "words", share)
 
 
 def judge(heard: Iterable[Word] | None, tracks: Iterable[Track], spans, choice: bool | None = None) -> Decision:
