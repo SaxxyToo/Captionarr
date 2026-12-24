@@ -25,17 +25,48 @@ def revision(store, video, position, stages: planner.Stages) -> str:
     return "export-v1:" + json.dumps([row[0], position, *values], separators=(",", ":"))
 
 
-def current(db, key, item, recording):
-    """Called inside the publisher transaction too, including after a restart."""
+def _parse(key):
+    """The sighting, stream position and stages that a key names, or None."""
     if not isinstance(key, str) or not key.startswith("export-v1:"):
-        return False
+        return None
     try:
         sighting, position, *stages = json.loads(key.split(":", 1)[1])
     except (TypeError, ValueError):
-        return False
+        return None
     if (type(sighting) is not int or type(position) is not int or len(stages) != 4
             or not all(isinstance(v, str) and v for v in stages)):
+        return None
+    return sighting, position, stages
+
+
+def _stream(db, key):
+    """The recorded audio stream a key names, whether or not its video is still there."""
+    named = _parse(key)
+    return named and db.execute(
+        "SELECT t.source, t.position, t.recording FROM sighting s JOIN track t ON t.source = s.source "
+        "WHERE s.id = ? AND t.position = ?", named[:2]
+    ).fetchone()
+
+
+def compatible(store, delivered, wanted):
+    """Whether a subtitle made for one key is right for another, by the rule of ``planner.explain``.
+
+    Every stage is equal, and ``Store.fits`` calls the two audio streams the same: the picture may be
+    encoded again and tags may change, the sound and its times may not. It says nothing about which
+    video is there now; that is ``current``."""
+    if delivered == wanted:
+        return True
+    old, new = _stream(store.db, delivered), _stream(store.db, wanted)
+    return bool(old and new) and _parse(delivered)[2] == _parse(wanted)[2] and store.fits(
+        old["source"], old["position"], new["source"], new["position"]) == "same"
+
+
+def current(db, key, item, recording):
+    """Called inside the publisher transaction too, including after a restart."""
+    named = _parse(key)
+    if named is None:
         return False
+    sighting, position, _ = named
     return db.execute(
         "SELECT 1 FROM sighting first JOIN sighting s "
         "ON first.path = s.path AND first.source = s.source "
@@ -50,10 +81,20 @@ def _hold(reason):
     return planner.Decision("hold", reason, "unknown", "none")
 
 
+def _wanted(db, item, recording, action, after=0):
+    """What a lane was last asked for, if one of its jobs is newer than ``after``."""
+    return db.execute(
+        "SELECT desired_revision FROM job_lane l WHERE item = ? AND recording = ? AND action = ? "
+        "AND EXISTS (SELECT 1 FROM job j WHERE j.item = l.item AND j.recording = l.recording "
+        "AND j.action = l.action AND j.id > ?)",
+        (item, recording, action, after),
+    ).fetchone()
+
+
 def _check(store, destination, key):
     db = store.db
     row = db.execute(
-        "SELECT d.id, d.installed_digest, d.intended_digest, p.item, p.recording, "
+        "SELECT d.id, d.installed_digest, d.intended_digest, p.item, p.recording, p.job, "
         "j.desired_revision, j.action FROM delivery d JOIN publication p ON p.id = d.publication "
         "JOIN job j ON j.id = p.job WHERE d.destination = ? AND d.state = 'verified' "
         "ORDER BY d.id DESC LIMIT 1", (destination,)
@@ -69,19 +110,21 @@ def _check(store, destination, key):
     if any(
         entry["state"] != "unresolved" or not row or entry["prior_digest"] is not None
         or entry["intended_digest"] != row["installed_digest"]
-        or entry["desired_revision"] != key or entry["action"] != row["action"]
+        or not compatible(store, entry["desired_revision"], key) or entry["action"] != row["action"]
         for entry in conflicts
     ):
         return _hold("pending_or_unresolved"), None
     if not row or row["installed_digest"] != row["intended_digest"]:
         return _hold("origin_unknown"), None
-    if key != row["desired_revision"] or not current(db, key, row["item"], row["recording"]):
+    stream = _stream(db, key)
+    if (not stream or not current(db, key, row["item"], stream["recording"])
+            or not compatible(store, row["desired_revision"], key)):
         return _hold("revision_changed"), None
-    lane = db.execute(
-        "SELECT desired_revision FROM job_lane WHERE item = ? AND recording = ? AND action = ?",
-        (row["item"], row["recording"], row["action"]),
-    ).fetchone()
-    if not lane or lane[0] != key:
+    lane = _wanted(db, row["item"], row["recording"], row["action"])
+    # Another mix of the same dub has a lane of its own. A reset there counts if it came after this delivery.
+    other = None if stream["recording"] == row["recording"] else _wanted(
+        db, row["item"], stream["recording"], row["action"], after=row["job"])
+    if not lane or not all(compatible(store, wanted[0], key) for wanted in (lane, other) if wanted):
         return _hold("superseded"), None
     try:
         try:
@@ -113,7 +156,7 @@ def inspect(store, destination, key):
 
 
 def restore(store, *, job, worker, attempt, destination, now=None):
-    """Use a fresh job in the original lane with its own publication reservation."""
+    """Use a fresh job for the current stream, with the original action and its own publication reservation."""
     destination = os.path.normpath(destination)
     with store.reading():
         request = jobs.get(store, job)
@@ -121,7 +164,9 @@ def restore(store, *, job, worker, attempt, destination, now=None):
         if candidate is None:
             raise publish.Refused(decision.reason)
         row, data = candidate
-        if any(row[field] != request[field] for field in ("item", "recording", "action")):
+        stream = _stream(store.db, request["desired_revision"])
+        if (any(row[field] != request[field] for field in ("item", "action"))
+                or request["recording"] != stream["recording"]):
             raise publish.Refused("wrong export lane")
     return publish.publish(store, job=job, worker=worker, attempt=attempt,
                            destination=destination, data=data, now=now, restore_from=row["id"])
