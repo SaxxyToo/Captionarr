@@ -4,7 +4,7 @@ How a paired comparison shows what happened to names. It counts the reference-na
 
 The protocol fixes the occurrences, the alignment and the exact-name share; this page fixes the counting, so a study that reports the lens beside its primary metric adds no registration field. **One rule here is not from the protocol:** the 20-occurrence population floor is a choice made on this page, and it says so where it appears. A study that makes the lens the primary metric needs a new protocol version.
 
-The scorer reported by C07 does not yet compute this; [issue #107](https://github.com/SaxxyToo/Captionarr/issues/107) carries the implementation, which must reproduce the arithmetic identity below on synthetic data before any real comparison uses it.
+The scorer reported by C07 does not yet compute this; [issue #107](https://github.com/saxlabdev/Captionarr/issues/107) carries the implementation, which must reproduce the arithmetic identity below on synthetic data before any real comparison uses it.
 
 ## When it applies
 

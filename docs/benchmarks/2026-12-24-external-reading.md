@@ -439,11 +439,11 @@ documented exception.
 
 | # | Action | Why | Effort |
 |---|---|---|---|
-| 1 | **Realign word times** after recognition — issue [#113](https://github.com/SaxxyToo/Captionarr/issues/113) registers the comparison; the aligner itself is the owner's model decision | the single largest lever on the 0.25 s targets: 70% → 84%+ @200 ms before any tuning, and `validation` already has a `sync` hold with no repair behind it | M–L |
+| 1 | **Realign word times** after recognition — issue [#113](https://github.com/saxlabdev/Captionarr/issues/113) registers the comparison; the aligner itself is the owner's model decision | the single largest lever on the 0.25 s targets: 70% → 84%+ @200 ms before any tuning, and `validation` already has a `sync` hold with no repair behind it | M–L |
 | 2 | Add a **per-cue boundary F1** to caption agreement v1 (precision as well as the existing hit rate) | the current measure is recall-only; invented boundaries are unscored | S |
 | 3 | Validate the **fitted break weights** on held-out shows | `breaks.py` weights are a development result on 11 shows; that is the risk here, not greedy wrapping | S–M |
 | 4 | Register **SubER** (Apache-2.0) as an external anchor, and double-caption 5–10% of the hidden set | only honest estimate of the reference ceiling | S–M |
-| 5 | Land **C25** — PR [#119](https://github.com/SaxxyToo/Captionarr/pull/119) (containing #104) is **merged** into `next` at `571e6d8` (24 December 2026) | done — SRT and embedded video are in `next`; C26 uses them | done |
+| 5 | Land **C25** — PR [#119](https://github.com/saxlabdev/Captionarr/pull/119) (containing #104) is **merged** into `next` at `571e6d8` (24 December 2026) | done — SRT and embedded video are in `next`; C26 uses them | done |
 | 6 | Raise the out-time pad from 0.3 s to 0.5 s where no shot follows (`render.LINGER`), and settle shot snapping under C35 | the one measured Netflix delta left in the timing table | S |
 | 7 | Port Subtitle Edit's **Netflix QC rule table** (MIT on `main`) as validation checks | ready-made, code-verified rule set incl. per-language CPS | S |
 | 8 | For C34, feed **speaker-count bounds**, cache per-show voiceprints, and score **WDER / per-cue dash decisions** | DER conceals exactly the error that produces a false dash | M |

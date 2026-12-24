@@ -72,7 +72,7 @@ The consequence for the C61 contract is not price: it is that consent has to say
 
 ## What this leaves open
 
-The same three questions [issue #113](https://github.com/SaxxyToo/Captionarr/issues/113) puts to the owner: which aligner (the accurate one is not licensable for distribution, so MFA is the candidate whose *program* licence is clean - its models and dictionaries need their own check), where the pass sits in the pipeline, and whether a `sync` hold starts naming realignment as an automatic action once a comparison exists.
+The same three questions [issue #113](https://github.com/saxlabdev/Captionarr/issues/113) puts to the owner: which aligner (the accurate one is not licensable for distribution, so MFA is the candidate whose *program* licence is clean - its models and dictionaries need their own check), where the pass sits in the pipeline, and whether a `sync` hold starts naming realignment as an automatic action once a comparison exists.
 
 ## How to repeat any row
 
