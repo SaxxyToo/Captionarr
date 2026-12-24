@@ -1,0 +1,23 @@
+# 0008 · How a sidecar is staged, replaced and recovered
+
+Proposed with #75 (early decision) · 24 December 2026
+
+**Context.** The predecessor's publication trouble (DubTitlerr #619) came from writing beside or across filesystem boundaries in ways that could touch a hardlink partner or leave both old and new paths changed after an interruption. Captionarr's publisher (C14, #57) already stages beside the destination and replaces with one rename; this record states the contract the code and its tests hold it to.
+
+**Decision.**
+
+| Option | For | Against |
+| --- | --- | --- |
+| **Stage in the destination's own folder, one `os.replace`** | Same filesystem by construction; atomic directory-entry swap; hardlink partner untouched; a crash leaves either prior bytes or intended bytes | Needs write permission and a little free space beside the destination |
+| Stage in the state folder, then copy across (EXDEV fallback) | Works when the destination folder cannot hold a temporary file | A copy is not atomic: an interruption can truncate or partially write the destination, and both paths can change |
+| Write over the destination in place | No temporary name | Mutates the inode a hardlink partner shares; no rollback |
+
+- **Staging location.** The temporary file is `.captionarr-<random token>.tmp`, created in the destination's own directory with `O_CREAT | O_EXCL | O_NOFOLLOW` and the umask's mode (`0o666` before umask; an owned destination's mode is applied before the state becomes `staged`). It is never a hardlink of the previous file. If the destination is on a separate mount, the staging file is still on that same mount because its directory is.
+- **No cross-filesystem fallback.** The publisher never copies onto the destination. If `os.replace` unexpectedly reports `EXDEV` (for example because a mount changed underneath), the destination is read: prior bytes present → the delivery is marked `failed`, the staged file is removed (only if it is ours), the prior file is untouched and an `OSError` is raised; intended bytes present (a lost reply after a successful swap) → continue and verify; unreadable → leave the row `staged` for `recover()`. Crossing filesystems is always retried as a new reservation or a restore from the last verified bytes, never as a partial copy.
+- **Hardlink semantics.** A successful replace swaps the destination's directory entry, so another path hardlinked to the old inode keeps the old bytes and is not a destination Captionarr owns or considers live. In-place writes are never used; ownership is by destination path plus the verified delivery digest. A file whose bytes are not our last verified bytes for that item (another editor's file, a hand edit, a copy) is refused untouched.
+- **Interruption and recovery.** Before the swap a `delivery` row records the publication generation, prior digest (or none), intended digest, marker path and state (`pending` → `staged` → `swapped` → `verified`). The prior digest and the staged copy's digest are re-read inside the write transaction immediately before the rename, together with the active claim (worker, attempt, lease) and the newest reservation. `recover()` resolves a partial row from the disk: intended bytes → `verified`; prior bytes with a valid staged copy → finish and `verified`; prior bytes alone → `abandoned`; a file at the marker name that is not a prefix of our saved text → preserved and `unresolved`; anything else → untouched and `unresolved`. A half-written staged file that is provably ours is removed (#64). The last verified bytes stay representable through `export_copy` and can be restored by `exports.restore` after a failed attempt.
+- **Evidence.** `tests/test_publication_atomicity.py` covers the same-filesystem hardlink partner, the staging location and device, a simulated `EXDEV` replace leaving prior bytes and failing closed, and interruption/partial marker plus restore of the last verified bytes. `tests/test_publish.py` covers the wider publisher, `tests/test_staged_leftovers.py` the half-written cleanup, and `tests/test_backup.py` the snapshot of pending evidence.
+
+**Risks.** The destination folder must be writable and on the same filesystem as the destination (guaranteed by staging there); a mount that disappears mid-publish is reported and retried, not worked around. A foreign file that lands exactly on our random marker name is preserved and left `unresolved`, never deleted. Hardlink partners outside the destination keep old bytes by design and are not updated.
+
+**Going back.** No migration. Reverting the policy tests and this note leaves C14's behaviour unchanged; the publisher continues to stage on the destination filesystem and fail closed.
