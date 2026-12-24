@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import shutil
 from captionarr import backup, exports, jobs, planner, publish
 from captionarr import store as st
 from captionarr.migrations import MIGRATIONS
@@ -220,6 +221,108 @@ class Backup(unittest.TestCase):
             self.assertTrue(pathlib.Path(staged).exists())
         finally:
             restored.close()
+
+    def test_restored_copy_stays_inactive_until_activated(self):
+        backup.snapshot(self.store, self.archive)
+        target = self.root / "restored-inactive"
+        backup.apply(self.archive, target)
+        self.assertTrue((target / backup.INACTIVE).is_file())
+        restored = Store(target)
+        self.addCleanup(restored.close)
+        with self.assertRaises(StoreError):
+            publish.recover(restored, now=1.0)
+        with self.assertRaises(StoreError):
+            publish.publish(restored, job=1, worker="w", attempt=1,
+                            destination=str(self.root / "x.ass"), data=b"x", now=1.0)
+        self.assertEqual(backup.activate(target), True)
+        self.assertFalse((target / backup.INACTIVE).exists())
+        self.assertEqual(publish.recover(restored, now=1.0), [])
+        with self.assertRaises(StoreError):
+            backup.activate(target)
+
+    def test_odd_archive_names_validate_without_writing(self):
+        for name in ("my #1 backup", "what?", "100%25 done"):
+            with self.subTest(name=name):
+                archive = self.root / name
+                backup.snapshot(self.store, archive)
+                before = sorted(child.name for child in self.root.iterdir())
+                report = backup.validate(archive)
+                self.assertTrue(report["ok"], report)
+                after = sorted(child.name for child in self.root.iterdir())
+                self.assertEqual(after, before)
+                self.assertEqual(
+                    sorted(child.name for child in archive.iterdir()),
+                    ["assets", "manifest.json", "state.db"],
+                )
+
+    def test_snapshot_and_restore_refuse_places_inside_an_active_store(self):
+        with self.assertRaises(StoreError):
+            backup.snapshot(self.store, self.store.folder / "inside")
+        backup.snapshot(self.store, self.archive)
+        for bad in (self.store.folder / "restore", self.assets / "restore"):
+            with self.subTest(target=bad), self.assertRaises(StoreError):
+                backup.apply(self.archive, bad)
+            self.assertFalse(bad.exists())
+
+    def test_sizes_duplicates_unlisted_and_linked_assets_are_reported(self):
+        backup.snapshot(self.store, self.archive)
+        manifest_path = self.archive / "manifest.json"
+        original = json.loads(manifest_path.read_text())
+
+        def variant(change):
+            copy = self.root / f"variant-{len(list(self.root.glob('variant-*')))}"
+            shutil.copytree(self.archive, copy)
+            data = json.loads(json.dumps(original))
+            change(copy, data)
+            (copy / "manifest.json").write_text(json.dumps(data))
+            return backup.validate(copy)
+
+        def sizes(_copy, data):
+            data["database"]["bytes"] = 0
+            data["assets"][0]["bytes"] = 99
+
+        report = variant(sizes)
+        self.assertIn("database_size", report["problems"])
+        self.assertIn("asset_size:one.txt", report["problems"])
+        report = variant(lambda _c, data: data["assets"].append(dict(data["assets"][0])))
+        self.assertIn("asset_duplicate:one.txt", report["problems"])
+        report = variant(lambda copy, _d: (copy / "assets" / "extra.txt").write_bytes(b"x"))
+        self.assertIn("asset_unlisted:extra.txt", report["problems"])
+        report = variant(
+            lambda copy, _d: os.symlink("one.txt", copy / "assets" / "link.txt")
+        )
+        self.assertIn("asset_link:link.txt", report["problems"])
+
+    def test_snapshot_refuses_a_symlink_in_the_assets_folder(self):
+        os.symlink("one.txt", self.assets / "link.txt")
+        with self.assertRaises(StoreError):
+            backup.snapshot(self.store, self.archive)
+
+    def test_apply_fails_closed_if_an_asset_disappears_after_validation(self):
+        backup.snapshot(self.store, self.archive)
+        target = self.root / "race-target"
+        real = backup.validate
+
+        def racing(path):
+            report = real(path)
+            (self.archive / "assets" / "one.txt").unlink()
+            return report
+
+        with mock.patch.object(backup, "validate", racing):
+            with self.assertRaises(StoreError):
+                backup.apply(self.archive, target)
+        self.assertFalse(target.exists())
+        self.assertEqual(list(self.root.glob(".captionarr-restore-*")), [])
+
+    def test_snapshot_and_apply_flush_to_disk(self):
+        real_fsync = os.fsync
+        with mock.patch("captionarr.backup.os.fsync", wraps=real_fsync) as spy:
+            backup.snapshot(self.store, self.archive)
+        self.assertGreater(spy.call_count, 0)
+        before = spy.call_count
+        with mock.patch("captionarr.backup.os.fsync", wraps=real_fsync) as spy:
+            backup.apply(self.archive, self.root / "restored-flush")
+        self.assertGreater(spy.call_count, before)
 
 
 if __name__ == "__main__":
