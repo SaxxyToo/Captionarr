@@ -28,6 +28,8 @@ from . import backup, jobs
 from .store import StoreError, _writing
 
 SUBTITLE_SUFFIXES = (".ass", ".srt")
+EMBED_SUFFIXES = (".mkv",)  # a separate video with one subtitle track added
+SUPPORTED_SUFFIXES = SUBTITLE_SUFFIXES + EMBED_SUFFIXES
 COLUMNS = (
     "id, publication, destination, state, prior_digest, intended_digest, "
     "installed_digest, marker, created, updated"
@@ -66,6 +68,38 @@ def _write_temp(path, data):
     except BaseException:
         _remove(path)
         raise
+
+
+def _write_temp_from(path, source):
+    """Stage a copy of a file, streaming it so a video is never held in memory."""
+    descriptor = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as handle, open(source, "rb") as origin:
+            for block in iter(lambda: origin.read(1 << 20), b""):
+                handle.write(block)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        _remove(path)
+        raise
+
+
+def _remove_unfinished_file(path, source):
+    """Delete a half-written staged copy of a file we can still read the start of."""
+    try:
+        found = os.lstat(path)
+        size = os.stat(source).st_size
+        if not stat.S_ISREG(found.st_mode) or found.st_size >= size:
+            return False
+        with open(path, "rb") as handle, open(source, "rb") as origin:
+            if handle.read(found.st_size) == origin.read(found.st_size):
+                _remove(path)
+                return True
+    except OSError:
+        return False
+    return False
 
 
 def _replace(source, destination):
@@ -264,14 +298,17 @@ def gone_elsewhere(db, destination, item, digest=None):
     return [row["id"] for row in rows if row["installed_digest"] not in in_place]
 
 
-def publish(store, *, job, worker, attempt, destination, data, now=None, restore_from=None):
-    """Publish bytes as the verified sidecar for a reserved generation.
+def publish(store, *, job, worker, attempt, destination, data=None, now=None, restore_from=None,
+            source=None):
+    """Publish bytes or a file as the verified output for a reserved generation.
 
-    The job's active claim (worker, attempt, lease, lane generation) and the
-    newest reservation for the destination are required at the start and again
-    right before the swap. The destination may be absent or hold our own last
-    verified bytes, also when they were renamed together with their video;
-    anything else is refused untouched.
+    Give either ``data`` bytes (a sidecar) or ``source``, a regular file copied
+    as a stream (a video with a subtitle embedded); the intended digest, staging,
+    swap and verification are the same. The job's active claim (worker, attempt,
+    lease, lane generation) and the newest reservation for the destination are
+    required at the start and again right before the swap. The destination may
+    be absent or hold our own last verified bytes, also when they were renamed
+    together with their video; anything else is refused untouched.
     """
     at = time.time() if now is None else float(now)
     if not math.isfinite(at):
@@ -287,15 +324,36 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
         destination.encode("utf-8")
     except UnicodeEncodeError as error:
         raise StoreError("destination must be valid text") from error
-    if not destination.lower().endswith(SUBTITLE_SUFFIXES):
-        raise Refused("the destination is not a subtitle file")
+    if not destination.lower().endswith(SUPPORTED_SUFFIXES):
+        raise Refused("the destination is not a supported subtitle or video file")
     if not os.path.isabs(destination):
         raise Refused("the destination must be an absolute path")
     destination = os.path.normpath(destination)
-    if not isinstance(data, (bytes, bytearray)):
-        raise StoreError("sidecar data must be bytes")
-    data = bytes(data)
-    intended = digest_bytes(data)
+    if (data is None) == (source is None):
+        raise StoreError("provide either sidecar data or a source file")
+    if data is not None:
+        if not isinstance(data, (bytes, bytearray)):
+            raise StoreError("sidecar data must be bytes")
+        data = bytes(data)
+        intended = digest_bytes(data)
+    else:
+        if not isinstance(source, (str, os.PathLike)):
+            raise StoreError("the source file must be a path")
+        source = os.fspath(source)
+        if not isinstance(source, str) or not source.strip():
+            raise StoreError("the source file must be a path")
+        try:
+            source.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise StoreError("the source path must be valid text") from error
+        if not os.path.isabs(source):
+            raise Refused("the source file must be an absolute path")
+        source = os.path.normpath(source)
+        if os.path.islink(source) or not os.path.isfile(source):
+            raise Refused("the source is not a readable regular file")
+        intended = digest_file(source)
+        if intended is None:
+            raise Refused("the source is not a readable regular file")
     db = store.db
     folder = _folder(destination)
 
@@ -338,7 +396,7 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
                 if last != present and not gone_elsewhere(db, destination, reserve["item"], present):
                     raise Refused("the destination is not ours to replace")
             marker = os.path.join(folder, f".captionarr-{secrets.token_hex(6)}.tmp")
-            if jobs.get(store, job)["desired_revision"].startswith("export-v1:"):
+            if data is not None and jobs.get(store, job)["desired_revision"].startswith("export-v1:"):
                 db.execute(
                     "INSERT INTO export_copy (digest, data) VALUES (?, ?) "
                     "ON CONFLICT(digest) DO UPDATE SET data = excluded.data "
@@ -369,14 +427,20 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
                 raise Refused("another payload is pending for this publication")
             delivery_id = current["id"]
             if current["state"] == "pending" and not _remove_if_ours(current["marker"], intended):
-                _remove_unfinished(current["marker"], data)
+                if data is not None:
+                    _remove_unfinished(current["marker"], data)
+                else:
+                    _remove_unfinished_file(current["marker"], source)
 
     current = _get(store, delivery_id)
     marker = current["marker"]
     try:
         if current["state"] == "pending":
             try:
-                _write_temp(marker, data)
+                if data is not None:
+                    _write_temp(marker, data)
+                else:
+                    _write_temp_from(marker, source)
             except OSError:
                 _advance(store, delivery_id, at, "pending", state="failed", marker=None)
                 raise
