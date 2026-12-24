@@ -1,0 +1,113 @@
+# 0012 · Where glossary spellings may come from, and what may be shipped
+
+Proposed 24 December 2026, for the owner's decision · **the two open items at the end are the owner's**
+
+**Context.** [Decision 0011](0011-community-glossary-files.md) fixes the release file format and leaves one
+thing open in its §6: the licence of the glossary repository, "an owner decision before its first release".
+That cannot be answered without answering a prior question — **which sources a glossary may be built from,
+and which of them may travel inside a distributed GPL-3.0 work.** This note answers the prior question from
+the licences themselves and leaves the licence choice open. No code, no data and no network path are added.
+
+## The four rules that decide it
+
+1. **A name is a fact, not a work.** Copyright protects expression, not facts or short names; a list of
+   spellings has thin, at most compilation-level protection. What actually binds in the EU is a separate
+   right.
+2. **The EU database right bites on *substantial* extraction**, not on looking something up
+   (Directive 96/9/EC, art. 7). Re-deriving a dozen names for a show a person already owns is not a
+   substantial part; mirroring a catalogue is.
+3. **"NonCommercial" has a defined meaning**: *"not primarily intended for or directed towards commercial
+   advantage or monetary compensation"* (CC BY-NC-SA 4.0, §1(k)). CC BY-NC-SA also extends its grant to
+   Sui Generis Database Rights — art. 4 grants extraction and reuse of *"all or a substantial portion of
+   the contents of the database"* **for NonCommercial purposes only**.
+4. **GPL-3.0 forbids further restrictions.** §10: *"You may not impose any further restrictions on the
+   exercise of the rights granted or affirmed under this License."* §5's aggregation safe harbour only
+   applies where the compilation *"and its resulting copyright are not used to limit the access or legal
+   rights of the compilation's users beyond what the individual works permit."*
+
+**Put together:** shipping NonCommercial data inside a GPL-3.0 product restricts a downstream user's
+GPL rights the moment they use that data commercially. That is exactly what §5 excludes and §10 forbids.
+The conflict is not "NC versus copyleft" in the abstract — it is **bundling**, and it dissolves the moment
+the data is not in the product.
+
+One useful correction to the obvious intuition: **ShareAlike does not infect a collection.** Creative
+Commons' own FAQ states that CC licences *"do not require the collection or the compilation itself to be
+made available under an SA license, even though each individual work is still"* under its own licence. So a
+glossary database may contain CC BY-SA entries without the database becoming BY-SA. NonCommercial is the
+part that cannot be worked around, because it restricts the *use*, not the *expression*.
+
+## What each source actually allows
+
+| Source | Fields | Licence (read at source) | Ship inside the repo or image? |
+|---|---|---|---|
+| **Wikidata** | labels + aliases | **CC0** (structured data namespaces) | **Yes.** No attribution duty, none imposed |
+| **VNDB dumps** | `aliases[]`, original names | **ODbL 1.0 + DbCL 1.0** | **Yes, as a separate data file** with the ODbL notice; the program using it is not a derivative database |
+| **anime-offline-database** (manami) | titles, synonyms | **ODbL 1.0 + DbCL 1.0** | **Yes**, same terms |
+| **JMnedict / EDRDG** | name readings, romanisations | **CC BY-SA 4.0** with acknowledgement | **Yes**, with attribution and licence files; the compilation need not be BY-SA |
+| **AniDB** | titles dump `type=4 official`, synonyms; characters: kanji + one transcription | **CC BY-NC-SA 4.0**, plus API terms that *require* heavy local caching and forbid scraping or bulk extraction | **No.** Runtime, user-initiated, per-install cache only |
+| **AniList** | `Character.name.alternative[]`, `alternativeSpoiler[]` | proprietary; forbids "backup or data storage service" and "hoarding"; 90 req/min (currently degraded to 30) | **No.** Runtime lookup only |
+| **MyAnimeList / Jikan** | `alternative_name`, `nicknames[]` | proprietary; MAL's agreement forbids scraping and even unauthorised *alteration* | **No** |
+| **TVDB / TMDB** | `aliases[]`, `cast[].character` | proprietary; TVDB bars distributing the data, TMDB caps caching at six months | **No** |
+
+## Three lawful routes, in order of how much they buy
+
+**Route A — derive from what the person already owns.** Captionarr already reads the reference captions in
+the library to decide whether a dub is already captioned (`captions.py`). Those same files, plus the dub
+cards in the credits, are the *release's own* spelling authority: the dub card is a contractual credit
+(SAG-AFTRA dubbing agreement §9), and the official English captions are the thing the scorer compares
+against anyway. Nothing third-party is copied, no database right arises, and the spelling is right for the
+exact release rather than for an encyclopaedia's idea of it. This route is free, offline, and strictly more
+accurate than any external catalogue. It should be the default, and the glossary should treat it as a
+source class of its own.
+
+**Route B — ship only what may be shipped.** A seed built from Wikidata, VNDB, JMnedict and
+anime-offline-database covers titles, aliases and name readings for most shows. It is lawful to redistribute,
+cacheable, offline, and needs no runtime dependency. It will miss obscure or very recent characters, which
+is what Route C is for.
+
+**Route C — fetch the restricted sources at run time, as the user.** AniDB and AniList permit *a person* to
+look things up under their terms. A tool that performs the lookup on that person's behalf, keeps the cache
+inside their install, respects the documented rate limits (AniDB: one HTTP request per two seconds, and its
+titles dump no more than once a day — which AniDB *requires*, since it bans repeated identical requests),
+attributes the source, and can be switched off entirely, never distributes the data. This is how the
+existing GPL anime stack behaves, and it is the only lawful way to reach those catalogues at all.
+
+## Skirting that is lawful, and skirting that is not
+
+**Lawful:** deriving from the user's own files; keeping third-party caches in the user's state directory
+rather than the image; making any external lookup optional and off by default; shipping only
+CC0/ODbL/CC-BY-SA data as *separate files* with their notices; letting the user import their own glossary
+file; sourcing entries from contributors' own words with a public page as a `sources.ref` only (which
+[0011](0011-community-glossary-files.md) already requires).
+
+**Not lawful, and not worth the risk:** committing an AniDB or AniList extract to the repository or a
+release asset "because it is only names"; shipping a data pack built from a scraped catalogue; using AniList
+as a mirror or bulk store; translating or normalising MyAnimeList names, which its agreement restricts
+without written permission; or relying on the fact that names are uncopyrightable to justify copying a
+whole catalogue — the database right is what would be enforced, and it is enforced on extraction, not on
+originality.
+
+**A note on the "it is just non-commercial" argument.** It is available, and it is weak. A GPL-3.0 project
+is not itself commercial, but the licence promises every recipient the right to use the code for any
+purpose; NonCommercial data in the same distribution takes that promise away. Capture the benefit by
+*not distributing the data*, which is cleaner than arguing about whether a personal project is commercial.
+
+## What this means for the open items
+
+- **The glossary repository's licence** can be a permissive or copyleft licence of the owner's choosing,
+  because the entries it holds are either contributors' own text or facts whose expression is not copied.
+  It does **not** need to be BY-SA to accept BY-SA-sourced facts, and it must never hold AniDB- or
+  AniList-derived records.
+- **Whether to offer Runtime Route C at all** is the owner's call. It is the only route that reaches the
+  two richest catalogues, and it is also the only one that makes the product depend on someone else's
+  terms. The safe default is: off, documented, attributed, and never cached outside the user's install.
+
+## Risks and limits
+
+Nothing here is legal advice; it is the primary source text, quoted so it can be checked. The two risks
+that remain are that AniDB's or AniList's terms change (re-read them before C65 ships anything that touches
+them) and that a contributor uploads a catalogue extract as if it were their own words — [0011](0011-community-glossary-files.md)'s
+review step is the only defence against that, and it is worth a line in C66's moderation notes.
+
+Documentation only. The boundary is a rule for future work (C30, C31, C56, C65, C66) and is reversible by
+reverting this note. It settles nothing about licences the owner has not chosen.
