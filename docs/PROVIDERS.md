@@ -26,7 +26,7 @@ Probe and capability rules:
 Send the minimum needed for the stage:
 
 - **speech:** the selected dub recording, cut into pieces;
-- **repair:** the heard words of a doubtful range — at most the registered neighbour scope, 12 words each side and never past the end of the sentence (`repair.py`, `AROUND = 12`) — the candidates offered, the reason for doubt, and **at most two translated lines of neighbouring context** (`repair.py`, `LINES = 2`). Those two lines are answer-track text leaving the machine, and operator consent names them; nothing further is translated or sent.
+- **repair:** the heard words of a doubtful range — at most the registered neighbour scope, 12 words each side and never past the end of the sentence (`repair.py`, `AROUND = 12`) — the candidates offered, the reason for doubt, and **at most two lines of a translated subtitle, the ones shown at the same moment as the doubtful words** (`repair.py`, `LINES = 2`). That is subtitle text leaving the machine — never a line of a reference caption, which is banned absolutely below — and operator consent names it. Nothing further is translated or sent.
 - **names:** the term, its candidates and a **public catalogue identifier** for the show (for example an AniDB, AniList or Wikidata id).
 
 Never send a hidden reference caption, another episode, a local library identity — a path, an item id, a file name, a hostname or an email. The reference ban is absolute and is checked before a request is built, not after. The distinction that matters for names: a public identifier that anyone can look up is allowed; anything that identifies *this* installation or *this* file is not.
@@ -36,7 +36,7 @@ Never send a hidden reference caption, another episode, a local library identity
 - **Reserve, then settle.** A reservation is written before the request and replaced by the reported cost afterwards. A failed request that may have been billed keeps its reservation; the charge is reconciled before any retry, and an uncertain charge is never retried blind.
 - **Limits per episode, day and month.** Enforcement survives a restart, a concurrent worker and a resumed job. Two workers cannot both spend the last unit of a limit.
 - **The first ledger is created on purpose.** Enabling a provider creates its ledger as an explicit, visible step. After that, a missing, unreadable or corrupt ledger is a **fault**: paid work is refused, and nothing is reset to zero. Without this, either a new installation can never spend or the only way out is a silent reset, which is the thing the rule forbids.
-- **Count what was billed.** Failed requests, a setup probe and a retried piece all count when the provider bills them. A retry never turns one requested item into two settled charges.
+- **Count what was billed.** Failed requests, a setup probe and a retried piece all count when the provider bills them. If a provider bills both attempts, both charges are recorded; the rule is that one charge is never recorded twice, not that a retry is free.
 - **Unpriced means held.** Work that cannot be priced, or that has no limit covering it, is held — never guessed at, never sent on the assumption that it is cheap.
 
 ## Credentials
