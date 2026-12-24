@@ -396,8 +396,8 @@ class Publish(unittest.TestCase):
         with self.assertRaises(StoreError):
             self.put(job, attempt, b"new\n")
         self.assertEqual(self.dest.read_bytes(), b"old\n")
-        self.assertEqual(self.delivery()["state"], "failed")
-        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(self.delivery()["state"], "unresolved")
+        self.assertEqual(marker.read_bytes(), b"damaged staged copy")
 
     def test_an_existing_file_at_the_staging_name_is_not_clobbered(self):
         job, attempt = self.reserve()
@@ -455,6 +455,56 @@ class Publish(unittest.TestCase):
         result = self.put(job, attempt, b"new\n", destination=dest)
         self.assertEqual(result["state"], "verified")
         self.assertEqual(dest.read_bytes(), b"new\n")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_recovery_does_not_install_an_obsolete_attempt_after_a_takeover(self):
+        self.seed(b"prior\n")
+        job, attempt = self.reserve(revision="rev-next")
+        with mock.patch("captionarr.publish._replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"new\n")
+        self.assertEqual(jobs.recover(self.store, now=T0 + 61), [job])
+        second = self.claim(worker="w-2", now=T0 + 62)
+        self.assertEqual(second["attempt"], 2)
+        actions = publish.recover(self.store, now=T0 + 63)
+        self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "abandoned"}])
+        self.assertEqual(self.dest.read_bytes(), b"prior\n")
+        self.assertEqual(self.delivery()["state"], "abandoned")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_retry_with_new_payload_after_verified_edit_is_refused(self):
+        job, attempt = self.reserve()
+        self.put(job, attempt, b"A\n")
+        self.dest.write_bytes(b"B\n")
+        with self.assertRaises(publish.Refused):
+            self.put(job, attempt, b"B\n", now=T0 + 1)
+        self.assertEqual(self.dest.read_bytes(), b"B\n")
+        stored = self.delivery()
+        self.assertEqual(
+            (stored["state"], stored["installed_digest"]),
+            ("verified", publish.digest_bytes(b"A\n")),
+        )
+
+    def test_recovery_preserves_a_file_it_did_not_create_at_the_marker_path(self):
+        self.seed(b"prior\n")
+        job, attempt = self.reserve(revision="rev-next")
+        with mock.patch("captionarr.publish._write_temp", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(job, attempt, b"new\n")
+        marker = pathlib.Path(self.delivery()["marker"])
+        marker.write_bytes(b"foreign file")
+        actions = publish.recover(self.store, now=T0 + 1)
+        self.assertEqual(actions, [{"delivery": self.delivery()["id"], "action": "unresolved"}])
+        self.assertEqual(marker.read_bytes(), b"foreign file")
+        self.assertEqual(self.dest.read_bytes(), b"prior\n")
+        self.assertEqual(self.delivery()["state"], "unresolved")
+
+    def test_identical_replacement_removes_our_staged_copy(self):
+        self.seed(b"same\n")
+        job, attempt = self.reserve(revision="rev-next")
+        result = self.put(job, attempt, b"same\n")
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(self.dest.read_bytes(), b"same\n")
         self.assertEqual(self.leftovers(), [])
 
 

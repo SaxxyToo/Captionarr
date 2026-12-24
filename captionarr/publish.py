@@ -94,6 +94,14 @@ def _folder(destination):
     return os.path.dirname(os.path.abspath(destination)) or "."
 
 
+def _remove_if_ours(path, expected):
+    """Delete a marker only when its bytes are the ones we staged."""
+    if path and digest_file(path) == expected:
+        _remove(path)
+        return True
+    return False
+
+
 def _decode(row):
     return {name: row[name] for name in COLUMNS.split(", ")}
 
@@ -236,8 +244,10 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
         else:
             current = _decode(row)
             if current["state"] == "verified":
+                if intended != current["intended_digest"]:
+                    raise Refused("a verified delivery cannot be replaced")
                 present = digest_file(destination)
-                if present == intended:
+                if present == intended and current["installed_digest"] == intended:
                     return current
                 if present is None:
                     raise StoreError("the delivered file is missing")
@@ -273,13 +283,12 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
         if current["state"] == "staged":
             staged = digest_file(marker) if marker else None
             if staged != intended:
-                _advance(store, delivery_id, at, "staged", state="failed", marker=None)
-                _remove(marker)
+                _advance(store, delivery_id, at, "staged", state="unresolved")
                 raise StoreError("the staged copy does not match the intended bytes")
             present = digest_file(destination)
             if present != current["prior_digest"] and present != intended:
                 _advance(store, delivery_id, at, "staged", state="abandoned", marker=None)
-                _remove(marker)
+                _remove_if_ours(marker, intended)
                 raise Refused("the destination changed since the intent was made")
             if present == current["prior_digest"] and present is not None:
                 try:
@@ -291,6 +300,8 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
                 if present != intended:
                     _replace(marker, destination)
                     _sync_dir(folder)
+                else:
+                    _remove_if_ours(marker, intended)
             moved = _advance(store, delivery_id, at, "staged", state="swapped", marker=None)
             if moved is None:
                 raise Refused("the delivery changed underneath")
@@ -319,8 +330,8 @@ def publish(store, *, job, worker, attempt, destination, data, now=None):
         raise
 
 
-def _authorized_to_install(db, row):
-    """Recovery may install staged bytes only for the newest reservation of an active job."""
+def _authorized_to_install(db, row, at):
+    """Recovery may install staged bytes only for the still-active claim of the newest reservation."""
     latest = db.execute(
         "SELECT id FROM publication WHERE destination = ? ORDER BY id DESC LIMIT 1",
         (row["destination"],),
@@ -328,21 +339,29 @@ def _authorized_to_install(db, row):
     if latest is None or latest["id"] != row["publication"]:
         return False
     publication = db.execute(
-        "SELECT job FROM publication WHERE id = ?", (row["publication"],)
+        "SELECT job, attempt FROM publication WHERE id = ?", (row["publication"],)
     ).fetchone()
     if publication is None:
         return False
     job = db.execute(
-        "SELECT state, fence, item, recording, action FROM job WHERE id = ?",
+        "SELECT state, worker, attempt, lease_until, fence, item, recording, action "
+        "FROM job WHERE id = ?",
         (publication["job"],),
     ).fetchone()
-    if job is None or job["state"] not in ("queued", "claimed", "paused"):
+    if (
+        job is None
+        or job["state"] != "claimed"
+        or job["worker"] is None
+        or job["attempt"] != publication["attempt"]
+        or job["lease_until"] is None
+        or at > job["lease_until"]
+    ):
         return False
     lane = db.execute(
-        "SELECT fence FROM job_lane WHERE item = ? AND recording = ? AND action = ?",
+        "SELECT fence, active_job FROM job_lane WHERE item = ? AND recording = ? AND action = ?",
         (job["item"], job["recording"], job["action"]),
     ).fetchone()
-    return lane is not None and lane["fence"] == job["fence"]
+    return lane is not None and lane["fence"] == job["fence"] and lane["active_job"] == publication["job"]
 
 
 def recover(store, *, now=None):
@@ -382,21 +401,26 @@ def recover(store, *, now=None):
         except OSError:
             actions.append({"delivery": delivery_id, "action": "waiting"})
             continue
+        marker_present = bool(marker) and (os.path.exists(marker) or os.path.islink(marker))
+        marker_ours = marker_present and digest_file(marker) == intended
         if present == intended:
-            _remove(marker)
+            _remove_if_ours(marker, intended)
             _update(store, delivery_id, at, state="verified", installed_digest=intended, marker=None)
             actions.append({"delivery": delivery_id, "action": "verified"})
         elif present == current["prior_digest"]:
-            if not _authorized_to_install(db, current):
-                _remove(marker)
+            if marker_present and not marker_ours:
+                _update(store, delivery_id, at, state="unresolved")
+                actions.append({"delivery": delivery_id, "action": "unresolved"})
+            elif not _authorized_to_install(db, current, at):
+                _remove_if_ours(marker, intended)
                 _update(store, delivery_id, at, state="abandoned", marker=None)
                 actions.append({"delivery": delivery_id, "action": "abandoned"})
-            elif marker and digest_file(marker) == intended:
+            elif marker_ours:
                 try:
                     _replace(marker, destination)
                     _sync_dir(_folder(destination))
                 except OSError:
-                    _remove(marker)
+                    _remove_if_ours(marker, intended)
                     _update(store, delivery_id, at, state="failed", marker=None)
                     actions.append({"delivery": delivery_id, "action": "failed"})
                     continue
@@ -409,7 +433,6 @@ def recover(store, *, now=None):
                     _update(store, delivery_id, at, state="unresolved")
                     actions.append({"delivery": delivery_id, "action": "unresolved"})
             else:
-                _remove(marker)
                 _update(store, delivery_id, at, state="abandoned", marker=None)
                 actions.append({"delivery": delivery_id, "action": "abandoned"})
         else:
