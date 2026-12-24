@@ -117,7 +117,7 @@ Nothing is stored here. Keeping the user's choice is a later task.
 
 | Step | Rule |
 | --- | --- |
-| Sound | 16 kHz, one channel, in a temporary folder. A gap becomes silence. In surround only the centre is heard. A file that is not the observed one, or a sound that is not as long as its stream, is refused |
+| Sound | 16 kHz, one channel, in a temporary folder. A gap becomes silence, and so do the samples that an encoder put in front and a decoder skips. In surround only the centre is heard. A file that is not the observed one, or a sound that is not as long as its stream, is refused |
 | Pieces | At most five minutes, cut at the quietest half second of the last minute. The same sound is always cut in the same way. Given windows are used as they are, and must not overlap |
 | Checkpoint | A `piece` row holds the words of one piece, its bounds and a digest of its samples. No words is an answer too. It is written before the next piece starts and never changes |
 | Going on | The newest unfinished run with the same recognition identity continues at its first missing piece, if `Store.fits()` agrees and every kept piece has the bounds and samples of today. Otherwise a new run starts. An unknown input is never continued |

@@ -78,7 +78,7 @@ class Speech(unittest.TestCase):
         path = cls.root / name
         run = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", f"color=s=16x16:r=10:d={LENGTH + late}"]
         run += ["-itsoffset", str(late), "-i", str(cls.root / audio), "-map", "0", "-map", "1", *more]
-        subprocess.run([*run, "-c:v", "ffv1", "-c:a", "flac", f"file:{path}"], check=True)
+        subprocess.run([*run[:-len(more) or None], "-c:v", "ffv1", "-c:a", "flac", *more, f"file:{path}"], check=True)
         return path, observe(path)
 
     def setUp(self):
@@ -233,6 +233,15 @@ class Speech(unittest.TestCase):
         self.assertEqual(len(words), len(TONES))
         for w, (start, _) in zip(words, TONES, strict=True):
             self.assertAlmostEqual(w.start, start, delta=0.12)
+
+    def test_samples_that_an_encoder_put_in_front_do_not_move_the_words(self):
+        for late in (0, 2):
+            video, seen = self.make(f"aac{late}.mkv", "a.wav", "-c:a", "aac", late=late)
+            source = self.store.record(video, seen).source
+            words, _ = self.result(self.hear(Tones(), video, seen, source))
+            self.assertEqual(len(words), len(TONES))
+            for w, (start, _) in zip(words, TONES, strict=True):
+                self.assertAlmostEqual(w.start, start + late, delta=0.021)
 
     def test_surround_is_heard_in_the_centre(self):
         pan = "pan=5.1|FL=c0|FC=c0|FR=0*c0|LFE=0*c0|BL=0*c0|BR=0*c0"

@@ -57,9 +57,11 @@ def _decode(video, seen: Observation, position: int, folder: str) -> bytes:
     """The stream from its own start. A gap becomes silence, or every time after it would be wrong."""
     video, track = os.path.abspath(video), seen.audio[position]
     path = os.path.join(folder, "sound.raw")
-    chain = "asetpts=PTS-STARTPTS," + ("pan=mono|c0=FC," if track.channels >= 6 else "")
-    chain += f"aresample={RATE}:async=1:first_pts=0"
-    args = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-i", video, "-map", f"0:a:{position}", "-af", chain]
+    # Encoders put samples in front that a decoder skips. The first one that is left has to keep its place too.
+    chain = "pan=mono|c0=FC," if track.channels >= 6 else ""
+    chain += f"aresample={RATE}:async=1:first_pts={round(track.start * RATE)}"
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-copyts", "-i", video]
+    args += ["-map", f"0:a:{position}", "-af", chain]
     try:
         before = state(video)
         done = subprocess.run(
