@@ -95,6 +95,8 @@ The first three rows are finished subtitles after repair ([record](https://githu
 
 ## Open questions worth testing
 
+Leads from outside this project are in [what outside research says](outside-research.md).
+
 - Another voice detector for missing speech, if it adds no invented lines.
 - Voting word by word between two passes, or showing repair the second pass on unsure lines.
 - Commas: nothing tried so far moved them much.
