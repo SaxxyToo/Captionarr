@@ -1,0 +1,116 @@
+"""Black-box tests for the caption shifter. Every cue here is invented."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "tools/shift_cues.py"
+
+HEAD = """[Script Info]
+Title: A test
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize
+Style: Dialogue,Arial,52
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+
+def caption(text, start="0:00:01.00", end="0:00:03.00", style="Dialogue"):
+    return f"Dialogue: 0,{start},{end},{style},,0,0,0,,{text}\n"
+
+
+class ShiftTest(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory()
+        self.addCleanup(self.work.cleanup)
+        self.dir = Path(self.work.name)
+
+    def build(self, *lines):
+        path = self.dir / "in.ass"
+        path.write_text(HEAD + "".join(lines), encoding="utf-8")
+        return path
+
+    def run_tool(self, *args):
+        return subprocess.run(
+            [sys.executable, str(TOOL), *args], cwd=self.dir, text=True, capture_output=True, check=False
+        )
+
+    def lines(self, name="out.ass"):
+        return (self.dir / name).read_text(encoding="utf-8").splitlines()
+
+    def test_a_cue_moves_by_the_amount_asked_for(self):
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "300", "--out", "out.ass")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertIn("0:00:01.30,0:00:03.30", self.lines()[10])
+        self.assertIn("moved 1 cues by 300 ms", said.stdout)
+
+    def test_nothing_but_the_two_times_changes(self):
+        self.build(caption("hello, there"), caption("again", "0:00:04.00", "0:00:05.50"))
+        before = (self.dir / "in.ass").read_text(encoding="utf-8").splitlines()
+        self.run_tool("in.ass", "--by", "500", "--out", "out.ass")
+        after = self.lines()
+        self.assertEqual(len(before), len(after))
+        for one, other in zip(before, after):
+            if one.startswith("Dialogue:"):
+                self.assertEqual(one.split(",", 3)[3], other.split(",", 3)[3])  # style, name, margins, text
+            else:
+                self.assertEqual(one, other)  # a header line is written back untouched
+
+    def test_a_cue_with_commas_in_its_text_keeps_them(self):
+        self.build(caption("one, two, three"))
+        self.run_tool("in.ass", "--by", "-1000", "--out", "out.ass")
+        self.assertTrue(self.lines()[10].endswith(",one, two, three"))
+
+    def test_moving_earlier_is_allowed(self):
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "-600", "--out", "out.ass")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertIn("0:00:00.40,0:00:02.40", self.lines()[10])
+
+    def test_a_shift_before_zero_is_refused_unless_clamped(self):
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "-2000", "--out", "out.ass")
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("before zero", said.stderr)
+        self.assertFalse((self.dir / "out.ass").exists())
+        clamped = self.run_tool("in.ass", "--by", "-2000", "--out", "out2.ass", "--clamp")
+        self.assertEqual(clamped.returncode, 0, clamped.stderr)
+        self.assertIn("0:00:00.00,0:00:01.00", self.lines("out2.ass")[10])
+        self.assertIn("1 held at zero", clamped.stdout)
+
+    def test_an_amount_that_is_not_a_centisecond_is_refused(self):
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "5", "--out", "out.ass")
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("multiple of 10", said.stderr)
+
+    def test_a_file_that_is_not_a_subtitle_is_refused(self):
+        path = self.dir / "in.ass"
+        path.write_text("just some text\n", encoding="utf-8")
+        said = self.run_tool("in.ass", "--by", "300", "--out", "out.ass")
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("[Events]", said.stderr)
+
+    def test_the_input_is_never_overwritten(self):
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "300", "--out", "in.ass")
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("would be the input", said.stderr)
+
+    def test_without_an_output_name_a_new_file_is_made(self):
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "300")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertTrue((self.dir / "in.shifted.ass").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
