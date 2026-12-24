@@ -27,10 +27,16 @@ class CheckCommand(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
 
-    def check(self, success, message, *, path=None):
+    def check(self, success, message, *, path=None, base=None, env_extra=None):
         env = os.environ.copy()
+        env.pop("CHECK_CI_BASE", None)
+        env.pop("GITHUB_EVENT_PATH", None)
         if path is not None:
             env["PATH"] = path
+        if base is not None:
+            env["CHECK_CI_BASE"] = base
+        if env_extra:
+            env.update(env_extra)
         result = subprocess.run(
             [sys.executable, "-B", str(self.root / "tools/check_ci.py")],
             cwd=self.root.parent,
@@ -110,3 +116,143 @@ class CheckCommand(unittest.TestCase):
         (binary / "ffmpeg").touch()
         (binary / "ffmpeg").chmod(0o755)
         self.check(False, "ffprobe", path=str(binary))
+
+    def test_expected_failure_is_reported_and_blocks(self):
+        self.put("tests/__init__.py", "")
+        self.put(
+            "tests/test_demo.py",
+            "import unittest\n"
+            "class Example(unittest.TestCase):\n"
+            "    @unittest.expectedFailure\n"
+            "    def test_one(self):\n"
+            "        self.fail('deliberate failure')\n",
+        )
+        self.check(False, "1 expected failures")
+
+    def test_test_class_outside_discovery_is_reported(self):
+        self.suite()
+        self.put(
+            "tests/checks.py",
+            "import unittest\nclass Loose(unittest.TestCase):\n"
+            "    def test_x(self): pass\n",
+        )
+        self.check(False, "tests/checks.py")
+
+    def git(self, *args):
+        result = subprocess.run(
+            [
+                "git", "-C", str(self.root),
+                "-c", "user.name=Test",
+                "-c", "user.email=test@example.invalid",
+                "-c", "commit.gpgsign=false",
+                *args,
+            ],
+            text=True,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_removed_test_module_needs_a_mention(self):
+        self.suite()
+        self.put(
+            "tests/test_old.py",
+            "import unittest\nclass Old(unittest.TestCase):\n    def test_a(self): pass\n",
+        )
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "base")
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "tests/test_old.py").unlink()
+        self.check(False, "missing test module: tests/test_old.py", base=base)
+        event = self.root.parent / "event.json"
+        event.write_text(
+            '{"pull_request": {"title": "Drop old", "body": "Removes test: tests/test_old.py"}}',
+            encoding="utf-8",
+        )
+        self.check(True, "1 run", base=base, env_extra={"GITHUB_EVENT_PATH": str(event)})
+
+    def test_a_command_line_does_not_cover_a_removed_module(self):
+        self.suite()
+        self.put(
+            "tests/test_old.py",
+            "import unittest\nclass Old(unittest.TestCase):\n    def test_a(self): pass\n",
+        )
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "base")
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "tests/test_old.py").unlink()
+        event = self.root.parent / "event.json"
+        event.write_text(
+            '{"pull_request": {"title": "Drop old", "body": '
+            '"Ran python3 -B -m unittest tests.test_old\\nRemoves tests/test_old.py"}}',
+            encoding="utf-8",
+        )
+        self.check(
+            False,
+            "missing test module: tests/test_old.py",
+            base=base,
+            env_extra={"GITHUB_EVENT_PATH": str(event)},
+        )
+
+    def test_unreadable_base_revision_fails(self):
+        self.suite()
+        self.git("init", "-q")
+        self.check(False, "cannot read base revision", base="0" * 40)
+
+    def test_a_prefix_mention_does_not_cover_a_removed_module(self):
+        self.suite()
+        self.put(
+            "tests/test_protocol.py",
+            "import unittest\nclass P(unittest.TestCase):\n    def test_a(self): pass\n",
+        )
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "base")
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "tests/test_protocol.py").unlink()
+        event = self.root.parent / "event.json"
+        event.write_text(
+            '{"pull_request": {"title": "Update test_protocol_extra", "body": ""}}',
+            encoding="utf-8",
+        )
+        self.check(
+            False,
+            "missing test module: tests/test_protocol.py",
+            base=base,
+            env_extra={"GITHUB_EVENT_PATH": str(event)},
+        )
+
+    def test_a_docstring_example_is_not_a_stray_test_class(self):
+        self.suite()
+        self.put(
+            "tests/helpers.py",
+            '"""Example:\n\nclass Demo(unittest.TestCase):\n"""\n',
+        )
+        self.check(True, "1 run")
+
+    def test_a_multiline_test_class_outside_discovery_is_reported(self):
+        self.suite()
+        self.put(
+            "tests/checks.py",
+            "import unittest\nclass Hidden(\n    unittest.TestCase\n):\n"
+            "    def test_x(self): pass\n",
+        )
+        self.check(False, "tests/checks.py")
+
+    def test_an_async_test_class_outside_discovery_is_reported(self):
+        self.suite()
+        self.put(
+            "tests/async_checks.py",
+            "import unittest\nclass Later(unittest.IsolatedAsyncioTestCase):\n"
+            "    async def test_x(self): pass\n",
+        )
+        self.check(False, "tests/async_checks.py")
+
+    def test_an_option_like_base_is_refused(self):
+        self.suite()
+        self.git("init", "-q")
+        self.check(False, "cannot read base revision", base="--all")

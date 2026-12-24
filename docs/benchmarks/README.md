@@ -41,6 +41,10 @@ python3 tools/score_captions.py pool one.json two.json
 
 [Run accounting v1](run-v1.md) reconciles scheduled requests against reported build evidence. The [mixed synthetic run](examples/run-v1.json) deliberately includes incomplete work and exclusions. It is a test of the report format only.
 
+## Predecessor replay
+
+[Two DubTitlerr versions on the same made-up episodes](predecessor-replay.md) show a known failure and its safe result. It compares states only, no captions are scored.
+
 ## Reviewed comparisons
 
 Append one dated row for each reviewed comparison.

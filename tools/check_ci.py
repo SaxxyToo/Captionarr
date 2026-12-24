@@ -1,7 +1,12 @@
 """Check local Markdown links and run the complete synthetic unittest suite offline."""
 
+import argparse
+import ast
+import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 import unittest
 from functools import cache
@@ -10,11 +15,8 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
-# A missing suite must not silently downgrade an implementation to a docs-only check.
-COMPANIONS = {
-    "tools/check_protocol.py": "tests/test_protocol.py",
-    "tests/fixtures/episodes/generate.py": "tests/test_episode_fixtures.py",
-}
+TOOL_EXEMPTIONS = {"__init__", "check_ci"}
+REMOVAL_LINE = re.compile(r"^\s*Removes?\s+test:\s+`?(tests/[\w./-]+\.py)`?\.?\s*$", re.I)
 
 
 def prose(path):
@@ -96,21 +98,134 @@ def modules(suite):
             yield type(item).__module__
 
 
-def run_tests():
+def present_test_modules():
     if not TESTS.is_dir():
-        if any((ROOT / name).exists() for name in COMPANIONS):
-            print("missing test suite", file=sys.stderr)
+        return set()
+    return {p.relative_to(ROOT).as_posix() for p in TESTS.rglob("test*.py")}
+
+
+def base_test_modules(base):
+    """Test modules on the base revision, or None when the revision cannot be read."""
+    if not base or base.startswith("-"):
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-tree", "-r", "--name-only", base, "--", "tests"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return {
+        line
+        for line in result.stdout.splitlines()
+        if re.match(r"^tests/(?:.+/)?test.*\.py$", line)
+    }
+
+
+def pull_request_text():
+    """Title and body from GitHub's event payload when one is present."""
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    if not path:
+        return ""
+    try:
+        event = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    pull = event.get("pull_request") if isinstance(event, dict) else None
+    if not isinstance(pull, dict):
+        return ""
+    return "\n".join(str(pull.get(key) or "") for key in ("title", "body"))
+
+
+def declared_removals(text):
+    """Full test paths the pull request text asks to remove, one per line."""
+    found = set()
+    for line in text.splitlines():
+        match = REMOVAL_LINE.match(line)
+        if match:
+            found.add(match[1])
+    return found
+
+
+def removed_test_modules(base):
+    """Modules that existed on the base revision and are gone without a removal line."""
+    old = base_test_modules(base)
+    if old is None:
+        return None
+    declared = declared_removals(pull_request_text())
+    return sorted((old - present_test_modules()) - declared)
+
+
+def missing_suite():
+    """The first tool module whose companion test file is missing, if any."""
+    tools = ROOT / "tools"
+    if not tools.is_dir():
+        return None
+    for module in sorted(tools.glob("*.py")):
+        if module.stem in TOOL_EXEMPTIONS:
+            continue
+        stem = module.stem.removeprefix("check_")
+        expected = TESTS / f"test_{stem}.py"
+        if not expected.is_file():
+            return expected.relative_to(ROOT).as_posix()
+    return None
+
+
+def stray_test_classes():
+    """Files with test classes that discovery never runs because their name misses test*.py."""
+    if not TESTS.is_dir():
+        return []
+    stray = []
+    for path in sorted(TESTS.rglob("*.py")):
+        if path.name == "__init__.py" or path.name.startswith("test"):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and any(
+                (base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", ""))
+                .endswith("TestCase")
+                for base in node.bases
+            ):
+                stray.append(path.relative_to(ROOT).as_posix())
+                break
+    return stray
+
+
+def run_tests(base=None):
+    missing = missing_suite()
+    if not TESTS.is_dir():
+        if missing:
+            print(f"missing test suite: {missing}", file=sys.stderr)
             return False
         print("Tests: documentation only, no tests directory")
         return True
-    for source, test in COMPANIONS.items():
-        if (ROOT / source).exists() and not (ROOT / test).is_file():
-            print(f"missing test suite: {test}", file=sys.stderr)
+    if missing:
+        print(f"missing test suite: {missing}", file=sys.stderr)
+        return False
+    if base:
+        gone = removed_test_modules(base)
+        if gone is None:
+            print(f"cannot read base revision: {base}", file=sys.stderr)
+            return False
+        for path in gone:
+            print(
+                f"missing test module: {path} (name it in the pull request if intended)",
+                file=sys.stderr,
+            )
+        if gone:
             return False
     if (TESTS / "test_episode_fixtures.py").is_file():
-        missing = [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
-        if missing:
-            print("missing media tools: " + ", ".join(missing), file=sys.stderr)
+        missing_tools = [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
+        if missing_tools:
+            print("missing media tools: " + ", ".join(missing_tools), file=sys.stderr)
             return False
 
     sys.path.insert(0, str(ROOT))
@@ -126,10 +241,34 @@ def run_tests():
     ]
     for path in sorted(empty):
         print(f"no tests discovered from {path}", file=sys.stderr)
+    stray = stray_test_classes()
+    for path in stray:
+        print(f"test class in a file unittest never runs: {path}", file=sys.stderr)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    print(f"Tests: {result.testsRun} run, {len(result.skipped)} skipped")
-    return bool(result.testsRun and result.wasSuccessful() and not result.skipped and not empty)
+    expected = len(result.expectedFailures)
+    print(f"Tests: {result.testsRun} run, {len(result.skipped)} skipped, {expected} expected failures")
+    for test, reason in result.expectedFailures:
+        print(f"expected failure: {test.id()}: {reason}", file=sys.stderr)
+    return bool(
+        result.testsRun
+        and result.wasSuccessful()
+        and not result.skipped
+        and not expected
+        and not empty
+        and not stray
+    )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--base",
+        help="compare test modules with this revision; a removed module must be named in the PR",
+    )
+    args = parser.parse_args(argv)
+    base = args.base or os.environ.get("CHECK_CI_BASE") or None
+    return 0 if check_links() and run_tests(base) else 1
 
 
 if __name__ == "__main__":
-    sys.exit(0 if check_links() and run_tests() else 1)
+    sys.exit(main())
