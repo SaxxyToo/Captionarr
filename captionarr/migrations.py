@@ -183,4 +183,17 @@ EXPORTS = (
     ("DROP TABLE export_copy",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS)
+# What was heard in one piece of a run, kept at once, so that a stopped run goes on at the next piece. No words is an
+# answer too. Bounds are samples, and ``sound`` is the digest of exactly what the recogniser was given.
+PIECES = (
+    (
+        """CREATE TABLE piece (
+            run INTEGER NOT NULL REFERENCES run (id), n INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
+            sound TEXT NOT NULL, words TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (run, n)
+        ) STRICT""",
+        *_fixed("piece", "run = NEW.run AND n = NEW.n"),
+    ),
+    ("DROP TABLE piece",),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES)

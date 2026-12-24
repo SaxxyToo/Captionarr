@@ -1,0 +1,222 @@
+"""Hears one audio stream piece by piece, and goes on where it stopped.
+
+The sound is decoded once, cut at quiet places and given to a recogniser. The words of a piece are kept before the next
+one starts. A run that was interrupted continues at the first missing piece, if the sound, the model and every setting
+are the same. The finished words are those of a run that never stopped.
+
+Words are private: they are kept in the database and never appear in an error or in a printed object.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import time
+from array import array
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
+from operator import mul
+from typing import Protocol
+
+from . import recognition
+from .observe import Observation, Unusable, state
+from .recognition import Chunk, Request, Word
+from .store import Store, StoreError, _writing
+
+RATE = 16000  # samples a second, 16 bits each
+PIECE, LOOK = 300, 60  # seconds: a piece is cut at the quietest place of its last LOOK seconds
+QUIET = 0.5  # seconds that have to be quiet together
+GAP = 0.25  # seconds the decoded sound may differ from the length of the stream
+
+
+class Recognizer(Protocol):
+    """Hears samples of 16 bits, one channel, 16,000 a second. Times of its words count from the first sample."""
+
+    def request(self) -> Request:
+        """Everything that decides the answer. What this module does with the sound is added to it."""
+
+    def hear(self, samples: bytes) -> Iterable[Word]: ...
+
+
+@dataclass(frozen=True)
+class Piece:
+    first: int
+    last: int
+    samples: bytes = field(repr=False)
+
+    @property
+    def sound(self) -> str:
+        return hashlib.sha256(self.samples).hexdigest()
+
+
+def _decode(video, seen: Observation, position: int, folder: str) -> bytes:
+    """The stream from its own start. A gap becomes silence, or every time after it would be wrong."""
+    video, track = os.path.abspath(video), seen.audio[position]
+    path = os.path.join(folder, "sound.raw")
+    chain = "asetpts=PTS-STARTPTS," + ("pan=mono|c0=FC," if track.channels >= 6 else "")
+    chain += f"aresample={RATE}:async=1:first_pts=0"
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-i", video, "-map", f"0:a:{position}", "-af", chain]
+    try:
+        before = state(video)
+        done = subprocess.run(
+            [*args, "-ac", "1", "-f", "s16le", path], capture_output=True, stdin=subprocess.DEVNULL, check=False
+        )
+        if before != seen.state or state(video) != before:
+            raise Unusable("changed", "the file is not the one that was observed")
+        if done.returncode:
+            raise Unusable("unreadable", "FFmpeg cannot decode this audio stream")
+        samples = pathlib.Path(path).read_bytes()
+    except OSError as error:
+        raise Unusable("unreadable", "the sound cannot be decoded") from error
+    if abs(len(samples) / 2 / RATE - (track.end - track.start)) > GAP:
+        raise Unusable("unreadable", "the decoded sound is not as long as the stream")
+    return samples
+
+
+def _cuts(samples: bytes) -> list[tuple[int, int]]:
+    """Where the pieces begin and end. The same sound is always cut in the same way."""
+    whole, step, bounds, at = len(samples) // 2, int(RATE * QUIET / 5), [], 0
+    while whole - at > PIECE * RATE:
+        begin = at + (PIECE - LOOK) * RATE
+        look = array("h", samples[2 * begin : 2 * (at + PIECE * RATE)])
+        loud = [sum(map(mul, part, part)) for part in (look[n : n + step] for n in range(0, len(look), step))]
+        quietest = min(range(len(loud) - 4), key=lambda n: sum(loud[n : n + 5]))
+        cut = begin + quietest * step + step * 5 // 2
+        bounds.append((at, cut))
+        at = cut
+    return [*bounds, (at, whole)] if whole > at else bounds
+
+
+def _pieces(samples: bytes, spans, offset: float) -> list[Piece]:
+    if spans is None:
+        bounds = _cuts(samples)
+    else:
+        whole = len(samples) // 2
+        bounds = [tuple(min(whole, max(0, round((t - offset) * RATE))) for t in span) for span in spans]
+        bounds = [(a, b) for a, b in bounds if a < b]
+    return [Piece(a, b, samples[2 * a : 2 * b]) for a, b in bounds]
+
+
+def _asked(recognizer: Recognizer, seen: Observation, position: int, spans) -> Request:
+    """The request with everything that is done to the sound, so that a change of any of it is another question."""
+    asked = recognizer.request()
+    if asked.preprocessing is None or asked.settings is None:
+        return asked
+    channel = "centre" if seen.audio[position].channels >= 6 else "all"
+    cut = {"seconds": PIECE, "look": LOOK, "quiet": QUIET} if spans is None else {"spans": [list(s) for s in spans]}
+    return replace(
+        asked,
+        preprocessing={**asked.preprocessing, "rate": RATE, "channel": channel, "gaps": "silence"},
+        settings={**asked.settings, "pieces": cut},
+    )
+
+
+def _kept(store: Store, run: int) -> dict[int, tuple[int, int, str]]:
+    rows = store._all("SELECT n, first, last, sound FROM piece WHERE run = ?", run)
+    return {r["n"]: (r["first"], r["last"], r["sound"]) for r in rows}
+
+
+def _started(store: Store, source: int, position: int, asked: Request, pieces: list[Piece]) -> int | None:
+    """The newest run that asked the same of the same sound and holds only pieces like these."""
+    identity = recognition._identity(
+        recognition._track(store, source, position)["fingerprint"], recognition._checked(asked)
+    )
+    rows = store._all(
+        "SELECT id, source, position FROM run WHERE identity = ? ORDER BY id DESC",
+        identity,
+    )
+    now = {n: (p.first, p.last, p.sound) for n, p in enumerate(pieces)}
+    for r in rows:
+        fits = store.fits(r["source"], r["position"], source, position) == "same"
+        if fits and _kept(store, r["id"]).items() <= now.items():
+            return r["id"]
+    return None
+
+
+def _words(piece: Piece, heard: Iterable[Word]) -> list[list]:
+    """What a recogniser returned, as it is kept. An answer that cannot be right is refused before it is written."""
+    out, length = [], (piece.last - piece.first) / RATE
+    for w in heard:
+        times = (w.start, w.end)
+        if not isinstance(w.text, str) or not w.text.strip():
+            raise StoreError("the recogniser returned an empty word")
+        if any("\ud800" <= c <= "\udfff" for c in w.text):
+            raise StoreError("the recogniser returned a word that cannot be stored")
+        if times != (None, None):
+            if not all(recognition._number(t) for t in times) or not 0 <= w.start <= w.end:
+                raise StoreError("the recogniser returned impossible times")
+            if w.start > length:
+                raise StoreError("the recogniser returned a word after the end of the sound")
+            times = (float(w.start), min(float(w.end), length))
+        if w.confidence is not None and not (recognition._number(w.confidence) and 0 <= w.confidence <= 1):
+            raise StoreError("the recogniser returned an impossible confidence")
+        out.append([w.text, *times, w.confidence])
+    return out
+
+
+def _keep(store: Store, run: int, n: int, piece: Piece, words: list[list]) -> None:
+    with _writing(store.db):
+        if n not in _kept(store, run):  # a worker that took over may have been faster
+            store._add(
+                "INSERT INTO piece (run, n, first, last, sound, words, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                *(run, n, piece.first, piece.last, piece.sound, json.dumps(words, ensure_ascii=False), time.time()),
+            )
+
+
+def _finish(store: Store, run: int, pieces: list[Piece]) -> int:
+    if done := store._one("SELECT id FROM transcript WHERE run = ?", run):  # by a worker that took over
+        return done["id"]
+    words = []
+    for r in store._all("SELECT n, first, words FROM piece WHERE run = ? ORDER BY n", run):
+        shift = r["first"] / RATE
+        for text, start, end, confidence in json.loads(r["words"]):
+            times = (None, None) if start is None else (start + shift, end + shift)
+            words.append(Word(text, *times, confidence, r["n"]))
+    return recognition.finish(store, run, words, [Chunk(p.first / RATE, p.last / RATE) for p in pieces])
+
+
+def transcribe(
+    store: Store,
+    source: int,
+    position: int,
+    video,
+    seen: Observation,
+    recognizer: Recognizer,
+    *,
+    spans: Iterable[tuple[float, float]] | None = None,
+    go_on: Callable[[], object] = lambda: None,
+    fresh: bool = False,
+) -> int:
+    """The transcript of one audio stream, from the store if the same was asked before.
+
+    ``spans`` limits it to some windows, in seconds from the start of the picture. ``go_on`` is called before every
+    piece and before the transcript is written. It stops the work by raising, for example when :func:`jobs.renew` finds
+    that the claim was lost, paused or cancelled. What was heard until then is kept. ``fresh`` starts from nothing."""
+    if not store.is_source(source, seen):
+        raise StoreError("what was seen is not this source")
+    if spans is not None:
+        spans = [(float(a), float(b)) for a, b in spans]
+        times = [t for span in spans for t in span]
+        if times != sorted(times) or any(a == b for a, b in spans):
+            raise StoreError("windows have to follow each other")
+    asked = _asked(recognizer, seen, position, spans)
+    if not fresh and (known := recognition.reusable(store, source, position, asked)):
+        return known[0]
+    go_on()
+    with tempfile.TemporaryDirectory(prefix="captionarr-") as folder:
+        samples = _decode(video, seen, position, folder)
+    pieces = _pieces(samples, spans, seen.audio[position].start - seen.picture.start)
+    run = None if fresh else _started(store, source, position, asked, pieces)
+    if run is None:
+        run = recognition.begin(store, source, position, asked)
+    for n, piece in enumerate(pieces):
+        if n in _kept(store, run):
+            continue
+        go_on()
+        _keep(store, run, n, piece, _words(piece, recognizer.hear(piece.samples)))
+    go_on()
+    return _finish(store, run, pieces)
