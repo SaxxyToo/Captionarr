@@ -65,6 +65,7 @@ class Request:
     owned: bool = True
     pending: bool = False
     source_state: str = "complete"
+    ready: str = "nothing"  # finished and verified for ``desired``, not delivered: "nothing", "words" or "text"
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,15 @@ def visibility(req: Request) -> str:
     return "current"
 
 
+def _unfinished(req: Request, reason: str, visible: str, notes: tuple[str, ...] = ()) -> Decision:
+    """The first step that is not done yet towards a revision that was never delivered."""
+    if req.ready == "nothing" or req.intent == "fresh":
+        return Decision("decode", reason, visible, "unknown")
+    if req.ready == "words" or req.intent == "rebuild":
+        return Decision("correct", reason, visible, "unknown", notes=notes)
+    return Decision("render", reason, visible, "local", notes=notes)
+
+
 def plan(req: Request) -> Decision:
     """Return only the next necessary step. Re-evaluate before any eventual publication."""
     if req.intent not in ("ensure", "rebuild", "fresh"):
@@ -116,6 +126,8 @@ def plan(req: Request) -> Decision:
         raise ValueError("invalid generation")
     if req.source_state not in ("complete", "incomplete_video", "no_english_audio", "no_audio"):
         raise ValueError("unknown source state")
+    if req.ready not in ("nothing", "words", "text"):
+        raise ValueError("unknown finished work")
     visible = visibility(req)
     old, want = req.published, req.desired
 
@@ -142,20 +154,23 @@ def plan(req: Request) -> Decision:
             return Decision("hold", "origin_unknown", visible, "none")
         if req.generation != 0:
             return Decision("verify", "history_missing", visible, "none")
-        return Decision("decode", "new", visible, "unknown")
+        return _unfinished(req, "new", visible)
     if req.installed is not None and req.installed != old.digest:
         return Decision("hold", "changed_outside", visible, "none")
 
     have = old.revision
     if have.source != want.source:
-        return Decision("decode", "source_changed", visible, "unknown")
+        return _unfinished(req, "source_changed", visible)
     if req.intent == "fresh":
         return Decision("decode", "fresh_requested", visible, "unknown")
 
+    # What is finished for the wanted revision is available too, so a caller need not keep the fields in step.
+    words = req.words_available or req.ready != "nothing"
+    corrections = req.corrections_available or req.ready == "text"
     notes = []
     if have.recognition != want.recognition:
         notes.append("recognition_update_available")
-    if not req.words_available:
+    if not words:
         notes.append("words_cache_missing")
     notes = tuple(notes)
 
@@ -167,15 +182,17 @@ def plan(req: Request) -> Decision:
     ):
         return Decision("restore", "missing", visible, "local", notes=notes)
     if have.transcript != want.transcript:
-        return Decision("decode", "words_missing", visible, "unknown")
+        return _unfinished(req, "words_missing" if req.ready == "nothing" else "words_changed", visible, notes)
     if req.intent == "rebuild" or have.correction != want.correction:
-        if not req.words_available:
+        if req.ready == "text" and req.intent != "rebuild":
+            return Decision("render", "text_changed", visible, "local", notes=notes)
+        if not words:
             return Decision("decode", "words_missing", visible, "unknown")
         reason = "rebuild" if req.intent == "rebuild" else "text_changed"
         return Decision("correct", reason, visible, "unknown", notes=notes)
     if have.render != want.render or req.installed is None:
-        if not req.corrections_available:
-            if not req.words_available:
+        if not corrections:
+            if not words:
                 return Decision("decode", "words_missing", visible, "unknown")
             return Decision("correct", "corrections_missing", visible, "unknown", notes=notes)
         reason = "layout_changed" if have.render != want.render else "render_unavailable"
