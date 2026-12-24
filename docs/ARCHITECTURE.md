@@ -72,6 +72,18 @@ Later records refer to a **recording**, never to a performance number, and ask f
 - A choice made with `Store.choose` wins over every class. If a later file does not carry that dub, or it is not known, that is a question and never another dub.
 - Titles are read with every observation and not stored. They identify nothing.
 
+### Episodes that already have captions
+
+[`captionarr/captions.py`](../captionarr/captions.py) applies [decision 0006](decisions/0006-existing-captions.md). The caller recognizes speech of the selected dub in `windows(length)`. `inside(video)` and `beside(store, video)` read the text tracks, and `judge(heard, tracks, windows, choice)` answers `process`, `skip` or `ask` with a verdict for each track.
+
+- **Tracks:** the subtitle streams and files that are English or do not say. Picture-based ones cannot be compared. Files that Captionarr published, by their bytes, and tracks with the mark of a generator never count.
+- **Score of a window:** the smaller of two shares, heard words found in the track and words of the track that were heard. Only runs of at least 4 words count, within 3 seconds.
+- **Score of a track:** the middle one of 12 windows of 30 seconds, so songs may spoil a few. Up to 0.74 is clearly different, from 0.80 it matches. Between them, and with too little speech, it is a question.
+- **Captions for another cut** have the right words at other times. They are a question, because they do not fit this video.
+- **Origin of the limits:** 65 development episodes with 217 text tracks. [The measurement](https://github.com/SaxxyToo/Captionarr/issues/69) is on the issue. Other shows have to confirm them.
+
+Nothing is stored here. Keeping the user's choice is a later task.
+
 ### What was asked and what was heard
 
 [`captionarr/recognition.py`](../captionarr/recognition.py) writes a **run** before the recogniser is called and its **transcript** afterwards, whole or not at all. A run without a transcript never finished and is not offered for reuse. The database refuses to change, delete or extend these rows.
