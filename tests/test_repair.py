@@ -62,7 +62,7 @@ class Repair(Fresh):
         first, second = chooser.shown
         self.assertEqual((first.before, first.heard, first.after), ("Gonna tell", "Zif Corl,", "okay?"))
         self.assertEqual(first.translation, (MEANT.text,))
-        self.assertEqual((len(second.before.split()), len(second.after.split())), (repair.AROUND, repair.AROUND))
+        self.assertEqual((len(second.before.split()), len(second.after.split())), (12, 12))
         self.assertEqual([c.text for c in second.candidates], ["wax"])  # never those of another doubt
 
     def test_a_quotation_mark_does_not_hide_the_end_of_a_sentence(self):
@@ -222,6 +222,10 @@ class Repair(Fresh):
         self.assertEqual([r.text for r in got], ["Zyphquorl,", "nose."])
         with self.assertRaisesRegex(StoreError, "same words"):
             readings(self.store, self.transcript, first + wider)
+        for first_word in (AT, AT + 1):  # also when they share just one word
+            single = self.settle(Made(Answer(0, "")), dataclasses.replace(NAME, first=first_word, last=first_word))
+            with self.assertRaisesRegex(StoreError, "same words"):
+                readings(self.store, self.transcript, first + single)
         other = self.heard(words=HEARD)
         with self.assertRaisesRegex(StoreError, "no such decision"):
             readings(self.store, other, first)
