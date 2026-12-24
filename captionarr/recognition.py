@@ -16,7 +16,7 @@ import hashlib
 import json
 import math
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, fields
 
 from .store import Store, StoreError, _writing
@@ -47,6 +47,9 @@ class Chunk:
     end: float
 
 
+INSIDE = tuple("-‐‑'’.,:%/&@")  # marks that can stand inside a word
+
+
 @dataclass(frozen=True)
 class Word:
     """Times are when it is spoken, never when it is shown. ``None`` means the recogniser gave none."""
@@ -56,6 +59,19 @@ class Word:
     end: float | None
     confidence: float | None = None
     chunk: int | None = None
+
+
+def joined(words: Sequence[Word]) -> list[bool]:
+    """Which words are the rest of the one before: "five" and "-star", or "a" and ".m.".
+
+    A recogniser that marks a new word with a space gives such a piece without one. The first word of a stretch of
+    speech can lack it too, so the piece must also start with a mark that stands inside words, after a letter or digit.
+    """
+    marks = any(w.text[:1].isspace() for w in words)
+    pairs = zip(words, words[1:], strict=False)
+    return [False] * min(len(words), 1) + [
+        marks and b.text[:1] in INSIDE and len(b.text.strip()) > 1 and a.text[-1:].isalnum() for a, b in pairs
+    ]
 
 
 def _json(value) -> str:

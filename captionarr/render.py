@@ -17,10 +17,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 
 from . import breaks
-from .recognition import Word
+from .recognition import INSIDE, Word, joined
 from .repair import Reading
 
-VERSION = 1  # raise it when the same words and layout give another file
+VERSION = 2  # raise it when the same words and layout give another file
 
 # In hundredths of a second.
 LEAD = 22  # a subtitle may appear this long before its first word when nothing is in the way,
@@ -47,6 +47,7 @@ class Shown:
     end: float
     words: tuple[int, ...]
     voice: object = None  # who speaks, if known; only a change matters
+    joins: bool = False  # it is the rest of the word before
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ def shown(
     if words and all(w.start is None for w in words):
         raise RenderError("no word has a time, so nothing can be placed")
     out: list[Shown] = []
+    joins = joined(words)
     i = 0
     while i < len(words):
         z = i
@@ -98,16 +100,31 @@ def shown(
             edges = [low + (high - low) * sum(sizes[:k]) / sum(sizes) for k in range(len(sizes) + 1)]
             spans = list(itertools.pairwise(edges))
         for n, (start, end) in zip(range(i, z), spans, strict=True):
-            out.append(Shown(" ".join(words[n].text.split()), start, end, (n,), voices.get(n)))
+            out.append(Shown(" ".join(words[n].text.split()), start, end, (n,), voices.get(n), joins[n]))
         i = z
     for one in sorted(readings, key=lambda r: r.first, reverse=True):  # from the end, so earlier places stay right
         heard, parts = out[one.first : one.last + 1], one.text.split()
         if len(parts) == len(heard):
-            read = [replace(h, text=part) for h, part in zip(heard, parts, strict=True)]
+            read = [replace(h, text=part, joins=False) for h, part in zip(heard, parts, strict=True)]
         else:
             numbers = tuple(n for h in heard for n in h.words)
             read = [Shown(one.text, heard[0].start, max(h.end for h in heard), numbers, heard[0].voice)]
+        read[0] = replace(read[0], joins=heard[0].joins and read[0].text[:1] in INSIDE)
         out[one.first : one.last + 1] = read
+    return out
+
+
+def _whole(text: Sequence[Shown], width: int) -> list[Shown]:
+    """Puts split words together again, up to what one line and one subtitle can hold."""
+    out: list[Shown] = []
+    for one in text:
+        last = out[-1] if out else None
+        if last and one.joins and one.voice in (None, last.voice) and len(last.text + one.text) <= width:
+            end = max(last.end, one.end)
+            if (end - last.start) * 100 <= LONGEST:
+                out[-1] = replace(last, text=last.text + one.text, end=end, words=last.words + one.words)
+                continue
+        out.append(one)
     return out
 
 
@@ -156,7 +173,7 @@ def _times(spans: list[tuple[int, int]], sizes: list[int], layout: Layout, end_o
 
 def cues(text: Sequence[Shown], layout: Layout = Layout(), duration: float | None = None) -> list[Cue]:
     """``duration`` is the length of the video in seconds; nothing is shown after it."""
-    text = [one for one in text if one.text]
+    text = _whole([one for one in text if one.text], layout.width)
     if not text:
         return []
 
