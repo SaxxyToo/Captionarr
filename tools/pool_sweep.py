@@ -1,0 +1,115 @@
+"""Pools a sweep of one comparison over several episodes, and says which episodes cannot answer it.
+
+A sweep is one comparison made once for each value of one number — here, how far the whole caption track is moved.
+Its reports are ordinary ``score_captions.py`` output, one file per episode per value, laid out as::
+
+    ROOT/<episode>/sweep/<value in ms>.json
+
+This reads them and prints two things: the measure per episode and value, and the same measure pooled over the
+episodes that can answer. Both are counted as near-of-matched, the way the scorer counts them.
+
+**An episode that cannot answer is named, never averaged in.** The scorer subtracts a median difference larger than
+500 ms (``OFFSET_MS`` in ``score_captions.py``); when an episode's own median is already that large, the subtraction
+takes any change of the same size with it and the measure is flat whatever the value is. That is a blind episode,
+not a null result, and averaging it in would dilute an effect with arithmetic instead of evidence.
+
+    python3 -B tools/pool_sweep.py ROOT --metric starts
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+BLIND_MS = 500  # the scorer's own OFFSET_MS: past this, a change of that size is subtracted away
+
+
+class Refused(Exception):
+    """The reports cannot be read as a sweep. The message says which file."""
+
+
+def read(path: Path) -> dict:
+    """The counts of one report, and the offset it was measured at."""
+    try:
+        said = json.loads(path.read_text(encoding="utf-8"))
+        agreement = said["counts"]["agreement"]
+        return {
+            "starts": int(agreement["starts"]),
+            "starts_near": int(agreement["starts_near"]),
+            "ends": int(agreement["ends"]),
+            "ends_near": int(agreement["ends_near"]),
+            "offset": int(agreement.get("offset_ms") or 0),
+        }
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"{path.name} is not a scorer report") from error
+
+
+def sweeps(root: Path) -> tuple[dict[str, dict[int, dict]], list[str]]:
+    """Every episode's results by value, and the episodes that cannot answer, by name."""
+    if not root.is_dir():
+        raise Refused("there is no folder of reports at that place")
+    out, blind = {}, []
+    for episode in sorted(one for one in root.iterdir() if one.is_dir()):
+        folder = episode / "sweep"
+        if not folder.is_dir():
+            continue
+        said = {}
+        for report in folder.glob("*.json"):
+            step = report.stem.removesuffix("ms")
+            try:
+                value = int(step)
+            except ValueError:
+                continue
+            said[value] = read(report)
+        if not said:
+            continue
+        out[episode.name] = said
+        if abs(said[min(said)]["offset"]) > BLIND_MS:
+            blind.append(episode.name)
+    if not out:
+        raise Refused("no episode has a sweep of reports in that folder")
+    return out, blind
+
+
+def share(entry: dict, metric: str) -> float:
+    """Near-of-matched, in percent, for the metric asked for."""
+    total = entry[metric]
+    return 100.0 * entry[f"{metric}_near"] / total if total else float("nan")
+
+
+def pool(found: dict[str, dict[int, dict]], blind: list[str], labels: list[int], metric: str) -> list[float]:
+    """The measure over the episodes that can answer, counted together rather than averaged."""
+    pooled = []
+    for label in labels:
+        usable = [one[label] for name, one in found.items() if name not in blind and label in one]
+        total = sum(one[metric] for one in usable)
+        pooled.append(100.0 * sum(one[f"{metric}_near"] for one in usable) / total if total else float("nan"))
+    return pooled
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Sweep one measurement across episodes, and pool it.")
+    parser.add_argument("root", type=Path, help="folder holding <episode>/sweep/<value>.json")
+    parser.add_argument("--metric", default="starts", choices=["starts", "ends"], help="which count to show")
+    said = parser.parse_args(argv)
+    try:
+        found, blind = sweeps(said.root)
+    except Refused as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 1
+    labels = sorted({label for one in found.values() for label in one})
+    print("episode".ljust(18) + "".join(f"{label:>8}" for label in labels))
+    for name, one in found.items():
+        cells = [f"{share(one[label], said.metric):7.1f}" if label in one else "      -" for label in labels]
+        print(name[:17].ljust(18) + "".join(cells) + ("   blind" if name in blind else ""))
+    print("pooled".ljust(18) + "".join(f"{value:7.1f}" for value in pool(found, blind, labels, said.metric)))
+    if blind:
+        print(f"\nkept out of the pool: {len(blind)} episode(s) whose median offset is past {BLIND_MS} ms, so a")
+        print("change of the same size is subtracted away and the measure cannot move.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
