@@ -46,11 +46,11 @@ def read(path: Path) -> dict:
         raise Refused(f"{path.name} is not a scorer report") from error
 
 
-def sweeps(root: Path) -> tuple[dict[str, dict[int, dict]], list[str]]:
-    """Every episode's results by value, and the episodes that cannot answer, by name."""
+def sweeps(root: Path) -> tuple[dict[str, dict[int, dict]], list[str], list[str]]:
+    """Every episode's results by value, the episodes that cannot answer, and the ones with nothing compared."""
     if not root.is_dir():
         raise Refused("there is no folder of reports at that place")
-    out, blind = {}, []
+    out, blind, empty = {}, [], []
     for episode in sorted(one for one in root.iterdir() if one.is_dir()):
         folder = episode / "sweep"
         if not folder.is_dir():
@@ -66,11 +66,15 @@ def sweeps(root: Path) -> tuple[dict[str, dict[int, dict]], list[str]]:
         if not said:
             continue
         out[episode.name] = said
-        if abs(said[min(said)]["offset"]) > BLIND_MS:
+        first = said[min(said)]
+        if abs(first["offset"]) > BLIND_MS:
             blind.append(episode.name)
+        elif first["starts"] == 0 and first["ends"] == 0:
+            # No compared caption at all: the wrong style, or a reference of a different kind. Not a curve.
+            empty.append(episode.name)
     if not out:
         raise Refused("no episode has a sweep of reports in that folder")
-    return out, blind
+    return out, blind, empty
 
 
 def share(entry: dict, metric: str) -> float:
@@ -79,11 +83,11 @@ def share(entry: dict, metric: str) -> float:
     return 100.0 * entry[f"{metric}_near"] / total if total else float("nan")
 
 
-def pool(found: dict[str, dict[int, dict]], blind: list[str], labels: list[int], metric: str) -> list[float]:
+def pool(found: dict[str, dict[int, dict]], skip: list[str], labels: list[int], metric: str) -> list[float]:
     """The measure over the episodes that can answer, counted together rather than averaged."""
     pooled = []
     for label in labels:
-        usable = [one[label] for name, one in found.items() if name not in blind and label in one]
+        usable = [one[label] for name, one in found.items() if name not in skip and label in one]
         total = sum(one[metric] for one in usable)
         pooled.append(100.0 * sum(one[f"{metric}_near"] for one in usable) / total if total else float("nan"))
     return pooled
@@ -95,16 +99,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--metric", default="starts", choices=["starts", "ends"], help="which count to show")
     said = parser.parse_args(argv)
     try:
-        found, blind = sweeps(said.root)
+        found, blind, empty = sweeps(said.root)
     except Refused as error:
         print(f"refused: {error}", file=sys.stderr)
         return 1
     labels = sorted({label for one in found.values() for label in one})
     print("episode".ljust(18) + "".join(f"{label:>8}" for label in labels))
     for name, one in found.items():
-        cells = [f"{share(one[label], said.metric):7.1f}" if label in one else "      -" for label in labels]
-        print(name[:17].ljust(18) + "".join(cells) + ("   blind" if name in blind else ""))
-    print("pooled".ljust(18) + "".join(f"{value:7.1f}" for value in pool(found, blind, labels, said.metric)))
+        cells = [f"{share(one[label], said.metric):7.1f}" if label in one and one[label][said.metric] else "      -"
+                 for label in labels]
+        note = "   blind" if name in blind else ("   nothing compared" if name in empty else "")
+        print(name[:17].ljust(18) + "".join(cells) + note)
+    skip = blind + empty
+    print("pooled".ljust(18) + "".join(f"{value:7.1f}" for value in pool(found, skip, labels, said.metric)))
     if blind:
         print(f"\nkept out of the pool: {len(blind)} episode(s) whose median offset is past {BLIND_MS} ms, so a")
         print("change of the same size is subtracted away and the measure cannot move.")
