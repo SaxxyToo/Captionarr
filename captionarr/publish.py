@@ -5,8 +5,8 @@ temporary file in the destination's own folder, the intent is persisted first
 with the prior and intended digests and the recovery marker, the job's active
 claim and the newest reservation are checked again right before one
 ``os.replace``, and the installed bytes are read back and verified. Only a
-missing destination or one whose bytes still equal our last verified delivery
-may be written; anything else — a person's file, a hand edit, a symlink, a
+missing destination or one whose bytes still equal our last verified delivery,
+there or at the place it was renamed from, may be written; anything else — a person's file, a hand edit, a symlink, a
 non-subtitle name — is refused and left alone. A ``delivery`` row lets a
 restart say which of old, new or unknown bytes the destination holds.
 Synthetic files only; no media is embedded.
@@ -206,13 +206,36 @@ def _last_verified_digest(db, destination):
     return row["installed_digest"] if row else None
 
 
+def _moved_here(db, destination, present, reserve):
+    """Whether the file at a new place is our own subtitle, renamed together with its video.
+
+    It must be, byte for byte, the last text we verified at another place for the same item,
+    and it must be gone from there. The recording may differ: a better release brings a new
+    name and new audio at once. An edit, a copy that leaves the first file in place, the text
+    of another item and an old place that cannot be read are not ours.
+    """
+    rows = db.execute(
+        "SELECT d.destination FROM delivery d JOIN publication p ON p.id = d.publication "
+        "WHERE d.state = 'verified' AND d.installed_digest = ? AND d.destination != ? "
+        "AND p.item = ? AND d.id = (SELECT max(l.id) FROM delivery l "
+        "JOIN publication q ON q.id = l.publication WHERE l.destination = d.destination "
+        "AND l.state = 'verified' AND q.item = p.item)",
+        (present, destination, reserve["item"]),
+    ).fetchall()
+    try:
+        return bool(rows) and all(digest_file(row["destination"]) != present for row in rows)
+    except OSError:
+        return False
+
+
 def publish(store, *, job, worker, attempt, destination, data, now=None, restore_from=None):
     """Publish bytes as the verified sidecar for a reserved generation.
 
     The job's active claim (worker, attempt, lease, lane generation) and the
     newest reservation for the destination are required at the start and again
     right before the swap. The destination may be absent or hold our own last
-    verified bytes; anything else is refused untouched.
+    verified bytes, also when they were renamed together with their video;
+    anything else is refused untouched.
     """
     at = time.time() if now is None else float(now)
     if not math.isfinite(at):
@@ -264,7 +287,7 @@ def publish(store, *, job, worker, attempt, destination, data, now=None, restore
                     raise Refused("the export changed before restoration")
             if present is not None:
                 last = _last_verified_digest(db, destination)
-                if last is None or last != present:
+                if last != present and not _moved_here(db, destination, present, reserve):
                     raise Refused("the destination is not ours to replace")
             marker = os.path.join(folder, f".captionarr-{secrets.token_hex(6)}.tmp")
             if jobs.get(store, job)["desired_revision"].startswith("export-v1:"):
