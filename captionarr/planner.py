@@ -1,6 +1,15 @@
-"""C05 reference decisions for synthetic snapshots only. No production planner or worker."""
+"""The least work one episode needs for a request, and why. It only reads: nothing is started, written or spent.
 
+:func:`plan` is the decision table of ``docs/PLANNER.md``, over frozen values. :func:`explain` fills in what the store
+knows about the video, so that callers pass tracks and never compare cuts or performances themselves.
+"""
+
+from __future__ import annotations
+
+import dataclasses
 from dataclasses import dataclass
+
+from .store import Store
 
 
 @dataclass(frozen=True)
@@ -172,3 +181,59 @@ def plan(req: Request) -> Decision:
         reason = "layout_changed" if have.render != want.render else "render_unavailable"
         return Decision("render", reason, visible, "local", notes=notes)
     return Decision("skip", "current", visible, "none", notes=notes)
+
+
+@dataclass(frozen=True)
+class Track:
+    """One audio stream of one source, as the store numbers them."""
+
+    source: int
+    position: int
+
+
+@dataclass(frozen=True)
+class Stages:
+    """What a subtitle was made with after the source, or should be."""
+
+    recognition: str
+    transcript: str
+    correction: str
+    render: str
+
+
+@dataclass(frozen=True)
+class Published:
+    track: Track
+    stages: Stages
+    digest: str
+    generation: int
+
+
+def explain(
+    store: Store, track: Track | None, wanted: Stages, published: Published | None = None, **observed
+) -> Decision:
+    """:func:`plan` for the audio stream ``track``, or for a video that is not identified if it is ``None``.
+
+    ``observed`` holds the remaining fields of :class:`Request`. Adds one reason, ``performance_unknown``: whether this
+    is the dub the subtitle was made from needs an answer first."""
+    with store.reading():
+        cut = {t: str(store.cut_of(t.source)) for t in (track, published and published.track) if t}
+        match = (
+            store.fits(*dataclasses.astuple(published.track), *dataclasses.astuple(track))
+            if track and published
+            else None
+        )
+
+    def revision(of: Track, stages: Stages, performance: str) -> Revision:
+        return Revision(cut[of], performance, *dataclasses.astuple(stages))
+
+    old = None
+    if published:
+        old = Delivery(revision(published.track, published.stages, "published"), published.digest, published.generation)
+    desired = None
+    if track and match != "unknown":
+        desired = revision(track, wanted, "published" if match == "same" else "another")
+    decision = plan(Request(desired=desired, published=old, **observed))
+    if match == "unknown" and decision.reason == "source_unknown":
+        return dataclasses.replace(decision, reason="performance_unknown")
+    return decision

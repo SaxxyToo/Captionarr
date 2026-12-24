@@ -1,6 +1,6 @@
-# Planning one episode · C05
+# Planning one episode
 
-Given one frozen observation and one requested operation, explain the first necessary action, why, what the viewer has now, the cost category and whether planning itself produced score evidence. The [reference decisions](../tests/fixtures/planner.py) and [test vectors](../tests/test_planner_contract.py) specify behavior for the [architecture](ARCHITECTURE.md#planning-and-scheduling). They run entirely on invented values. C10 and C11 will supply persistence and a production planner.
+Given one frozen observation and one requested operation, explain the first necessary action, why, what the viewer has now, the cost category and whether planning itself produced score evidence. The [decision table](../captionarr/planner.py) and [test vectors](../tests/test_planner_contract.py) specify behavior for the [architecture](ARCHITECTURE.md#planning-and-scheduling). They run on invented values. [`explain()`](#on-the-store) asks the same table about recorded videos.
 
 ## Identities
 
@@ -15,7 +15,7 @@ The example uses short opaque IDs. In an implementation each revision must resol
 | Render | Corrected revision, layout and display timing choices, renderer, format and artifact digest | A layout change can reuse the same corrected words. |
 | Publication | Owned destination, generation, prior and intended digest, independently observed installed digest and recovery state | Moving the locator alone proves nothing about the destination. Recheck the installed bytes. |
 
-The fixture models one prior publication and its associated caches. `desired` names the requested revision chain. Unknown source identity is `None`. `words_available` and `corrections_available` report only whether a cached artifact exists; neither is a reset. `source_state` records an unusable observation — `incomplete_video` for a video still being copied, `no_english_audio`, `no_audio` — and is `complete` otherwise. `saved_render` is the digest of a separately verified copy. `installed` is the independently read digest or `None` for absence. An unsuccessful read sets `readable=False` even if no digest was obtained. `owned` includes a verified reservation for a new destination. Generation zero means no prior publication. A positive generation with missing history needs verification; a negative generation is invalid input.
+The table models one prior publication and its associated caches. `desired` names the requested revision chain. Unknown source identity is `None`. `words_available` and `corrections_available` report only whether a cached artifact exists; neither is a reset. `source_state` records an unusable observation — `incomplete_video` for a video still being copied, `no_english_audio`, `no_audio` — and is `complete` otherwise. `saved_render` is the digest of a separately verified copy. `installed` is the independently read digest or `None` for absence. An unsuccessful read sets `readable=False` even if no digest was obtained. `owned` includes a verified reservation for a new destination. Generation zero means no prior publication. A positive generation with missing history needs verification; a negative generation is invalid input.
 
 ## Which decision wins
 
@@ -47,6 +47,21 @@ The fixture models one prior publication and its associated caches. `desired` na
 
 A plan may also carry `notes`, which do not change the action: `recognition_update_available` when the configured recognition identity differs while stored words were kept, and `words_cache_missing` when a verified delivery's cached words are gone so a later change will need a decode. Most plans have no notes. Rows describe a first observation; an existing verified delivery is still reported as current, previous, incompatible or unknown by the same rules.
 
+## On the store
+
+`explain(store, track, wanted, published, ...)` in [`planner.py`](../captionarr/planner.py) is the only entry for callers. They name an audio stream by source and position, as [recorded](ARCHITECTURE.md#what-identifies-an-episode), and never compare cuts or dubs themselves. It reads one moment of the store on a connection that cannot write.
+
+| The stream compared with the published one | Treated as |
+| --- | --- |
+| The same recording at the same times | The same source |
+| Another mix that a verdict calls the same dub, with its start within 0.1 seconds and its end within 1 second | The same source |
+| Another cut, another dub, or the same recording with moved times | `source_changed` |
+| No verdict yet, or a mix whose start or end does not fit | Verify, with the reason `performance_unknown` |
+
+`performance_unknown` replaces `source_unknown` only, so every stronger reason still comes first.
+
+**Not decided yet.** With no earlier publication the answer is always `decode` with `new`, even if finished words exist, for example for an episode that was held before its first delivery. Reusing them needs a change to this contract.
+
 “Current” and “previous” describe compatible installed bytes. Player discovery requires separate evidence. The cost field describes only the next step. `none` means no paid processing, `local` means local artifact work, and `unknown` means recognition or correction needs an independent estimate. No plan grants permission to spend.
 
 A prospective decision always returns `score_eligible=False`. Even a requested fresh decode has no completed receipt yet. Evaluate actual paired receipts separately under the [benchmark protocol](benchmarks/2026-12-23-v2.md#split-and-comparison-rules). The planner cannot publish, schedule a job, call a model or create a benchmark result.
@@ -54,7 +69,7 @@ A prospective decision always returns `score_eligible=False`. Even a requested f
 ## Reproduce
 
 ```sh
-python3 -B -m unittest -v tests.test_planner_contract
+python3 -B -m unittest -v tests.test_planner_contract tests.test_planner
 ```
 
-The test reads the [episode matrix](../tests/fixtures/episodes/matrix.json) viewer expectations for the five delivery states and the three unusable sources, then evaluates the planner on frozen snapshots. It also checks the notes for a changed recognition identity and a lost cache, moves, resets, rebuilds and forced requests, a missing publication record, negative generations and repeated planning with file access, subprocess creation and sockets blocked. The fixture makes no decisions about real library paths, storage layout, concurrency or provider selection.
+The test reads the [episode matrix](../tests/fixtures/episodes/matrix.json) viewer expectations for the five delivery states and the three unusable sources, then evaluates the planner on frozen snapshots. It also checks the notes for a changed recognition identity and a lost cache, moves, resets, rebuilds and forced requests, a missing publication record, negative generations and repeated planning with file access, subprocess creation and sockets blocked. The [store tests](../tests/test_planner.py) repeat every request of that suite on real records, twice each, and compare the database and the video files before and after. The planner makes no decisions about real library paths, storage layout, concurrency or provider selection.
