@@ -136,3 +136,24 @@ Only verified deliveries authorize reuse. A failed candidate cannot evict a diff
 private database and backup size, including candidates that never verified. This step does not prune them.
 Upgrading does not import files or infer missing copies. Downgrading drops the copy table after the store's
 pre-migration backup and preserves delivery history. Restore the backup to recover the saved bytes.
+
+## Backup and restore (C16)
+
+`backup.snapshot(store, destination)` writes a new or empty directory outside the store containing a consistent
+`state.db` copy (SQLite's backup API, then `journal_mode=DELETE`), every regular file under `assets/`, and
+`manifest.json` with the schema version, table list, byte sizes and sha256 digests. The database is copied first and
+the assets are listed afterwards, so an asset added while the copy runs is included rather than dropped; a symbolic
+link in `assets/` is refused. Files, directories, the manifest (written under a temporary name and renamed) and the
+archive directory are flushed to disk.
+
+`backup.validate(archive)` reads only the archive and writes nothing: manifest format and fields, database and asset
+digests and sizes, `PRAGMA integrity_check`, schema/table agreement and compatibility, unique normalised asset paths,
+unlisted files and symbolic links. It reports `problems` and `missing` separately.
+
+`backup.apply(archive, target)` validates once and copies only what that validated manifest lists, failing closed if
+anything disappears or changes, into a temporary directory that is renamed onto a clean target outside the archive
+and outside any active store. A restored copy is left inactive (`RESTORE_PENDING`) and `publish`/`recover` refuse to
+touch anything until `backup.activate(target)` is called. **Stop the old installation before calling `activate`**:
+from that moment the restored copy may finish or clean up pending deliveries at the real library paths. There is no
+personal-edit record type in the schema yet; the database copy includes it when one exists. Pending delivery markers
+stay at their library paths; their state, path and digests are in the restored `delivery` rows.

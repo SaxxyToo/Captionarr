@@ -62,6 +62,31 @@ def _fsync_dir(path):
         os.close(descriptor)
 
 
+def _fsync_tree(folder):
+    """Flush every directory in a tree and the tree itself, children first."""
+    folder = pathlib.Path(folder)
+    for root, directories, _files in os.walk(folder, topdown=False):
+        base = pathlib.Path(root)
+        for name in directories:
+            _fsync_dir(base / name)
+        _fsync_dir(base)
+
+
+def _copy_database(store, database_path):
+    copy = sqlite3.connect(database_path)
+    try:
+        store.db.backup(copy)
+        copy.execute("PRAGMA journal_mode = DELETE")
+        copy.commit()
+        if _integrity(copy) != "ok":
+            raise StoreError("the database copy failed its integrity check")
+        schema = copy.execute("PRAGMA user_version").fetchone()[0]
+        tables = _tables(copy)
+    finally:
+        copy.close()
+    return schema, tables
+
+
 def _tables(db):
     return sorted(
         row[0]
@@ -147,29 +172,27 @@ def snapshot(store, destination, now=None):
         if not target.is_dir() or any(target.iterdir()):
             raise StoreError("the snapshot destination must be a new or empty directory")
     source_assets = pathlib.Path(store.folder) / ASSETS
-    files, links = _walk_assets(source_assets)
+    _files, links = _walk_assets(source_assets)
     if links:
         raise StoreError("the assets folder contains a symbolic link, which is not backed up")
     target.mkdir(parents=True, exist_ok=True)
-    copy = sqlite3.connect(target / DATABASE)
-    try:
-        store.db.backup(copy)
-        copy.execute("PRAGMA journal_mode = DELETE")
-        copy.commit()
-        if _integrity(copy) != "ok":
-            raise StoreError("the database copy failed its integrity check")
-        schema = copy.execute("PRAGMA user_version").fetchone()[0]
-        tables = _tables(copy)
-    finally:
-        copy.close()
+    schema, tables = _copy_database(store, target / DATABASE)
     _fsync_file(target / DATABASE)
 
+    # List the assets after the database copy: anything added to the store while the
+    # database was being copied is included, which cannot leave a row without its file.
+    files, links = _walk_assets(source_assets)
+    if links:
+        raise StoreError("a symbolic link appeared in the assets folder during the snapshot")
     assets = []
     for path in files:
         relative = path.relative_to(source_assets).as_posix()
         copy_to = target / ASSETS / relative
         copy_to.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, copy_to)
+        try:
+            shutil.copyfile(path, copy_to)
+        except FileNotFoundError as error:
+            raise StoreError(f"an asset disappeared during snapshot: {relative}") from error
         _fsync_file(copy_to)
         _fsync_dir(copy_to.parent)
         assets.append(
@@ -198,8 +221,9 @@ def snapshot(store, destination, now=None):
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temporary, target / MANIFEST)
-    _fsync_dir(target / ASSETS)
-    _fsync_dir(target)
+    _fsync_tree(target / ASSETS)
+    _fsync_tree(target)
+    _fsync_dir(target.parent)
     return manifest
 
 
@@ -209,28 +233,34 @@ def _number(value):
 
 def validate(archive):
     """Check an archive without writing anything; report problems and missing assets."""
+    report, _manifest = _validate(archive)
+    return report
+
+
+def _validate(archive):
+    """Return the report and the one parsed manifest that was checked."""
     archive = pathlib.Path(archive)
     report = {"ok": False, "problems": [], "missing": [], "schema": None, "compatible": False}
     manifest_path = archive / MANIFEST
     if manifest_path.is_symlink() or not manifest_path.is_file():
         report["problems"].append("manifest_missing")
-        return report
+        return report, None
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         report["problems"].append("manifest_unreadable")
-        return report
+        return report, None
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         report["problems"].append("manifest_format")
-        return report
+        return report, None
     database = manifest.get("database")
     if not isinstance(database, dict) or database.get("file") != DATABASE:
         report["problems"].append("database_entry")
-        return report
+        return report, None
     db_path = archive / DATABASE
     if db_path.is_symlink() or not db_path.is_file():
         report["missing"].append(DATABASE)
-        return report
+        return report, manifest
     try:
         if digest_file(db_path) != database.get("sha256"):
             report["problems"].append("database_digest")
@@ -247,7 +277,7 @@ def validate(archive):
             copy.close()
     except (sqlite3.Error, ValueError):
         report["problems"].append("database_unreadable")
-        return report
+        return report, manifest
     report["schema"] = schema
     if schema != database.get("schema") or tables != database.get("tables"):
         report["problems"].append("manifest_mismatch")
@@ -257,7 +287,7 @@ def validate(archive):
     assets = manifest.get("assets")
     if not isinstance(assets, list):
         report["problems"].append("assets_entry")
-        return report
+        return report, manifest
     seen = set()
     listed = set()
     for entry in assets:
@@ -296,7 +326,7 @@ def validate(archive):
             report["problems"].append(f"asset_unlisted:{relative}")
     report["compatible"] = not report["problems"] and schema <= len(MIGRATIONS)
     report["ok"] = report["compatible"] and not report["missing"]
-    return report
+    return report, manifest
 
 
 def apply(archive, target, *, allow_missing=False):
@@ -319,13 +349,12 @@ def apply(archive, target, *, allow_missing=False):
     for parent in (target.resolve(), *target.resolve().parents):
         if _is_store_folder(parent):
             raise StoreError("the restore target must not sit inside an active store")
-    report = validate(archive)
+    report, manifest = _validate(archive)
     blocked = report["problems"] or (report["missing"] and not allow_missing)
-    if blocked or not report["compatible"]:
+    if blocked or not report["compatible"] or manifest is None:
         details = report["problems"] or [f"missing:{name}" for name in report["missing"]]
         raise StoreError("the archive cannot be restored: " + ", ".join(details))
 
-    manifest = json.loads((archive / MANIFEST).read_text(encoding="utf-8"))
     missing = set(report["missing"])
     target.parent.mkdir(parents=True, exist_ok=True)
     work = pathlib.Path(tempfile.mkdtemp(prefix=".captionarr-restore-", dir=target.parent))
@@ -358,8 +387,8 @@ def apply(archive, target, *, allow_missing=False):
             handle.write("restored copy; call backup.activate before use\n")
             handle.flush()
             os.fsync(handle.fileno())
-        _fsync_dir(work / ASSETS)
-        _fsync_dir(work)
+        _fsync_tree(work / ASSETS)
+        _fsync_tree(work)
         if target.exists():
             target.rmdir()
         os.replace(work, target)

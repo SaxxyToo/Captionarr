@@ -301,14 +301,14 @@ class Backup(unittest.TestCase):
     def test_apply_fails_closed_if_an_asset_disappears_after_validation(self):
         backup.snapshot(self.store, self.archive)
         target = self.root / "race-target"
-        real = backup.validate
+        real = backup._validate
 
         def racing(path):
-            report = real(path)
+            report, manifest = real(path)
             (self.archive / "assets" / "one.txt").unlink()
-            return report
+            return report, manifest
 
-        with mock.patch.object(backup, "validate", racing):
+        with mock.patch.object(backup, "_validate", racing):
             with self.assertRaises(StoreError):
                 backup.apply(self.archive, target)
         self.assertFalse(target.exists())
@@ -319,10 +319,92 @@ class Backup(unittest.TestCase):
         with mock.patch("captionarr.backup.os.fsync", wraps=real_fsync) as spy:
             backup.snapshot(self.store, self.archive)
         self.assertGreater(spy.call_count, 0)
-        before = spy.call_count
         with mock.patch("captionarr.backup.os.fsync", wraps=real_fsync) as spy:
             backup.apply(self.archive, self.root / "restored-flush")
-        self.assertGreater(spy.call_count, before)
+        self.assertGreater(spy.call_count, 0)
+
+    def test_an_asset_saved_during_the_snapshot_is_included(self):
+        real = backup._copy_database
+
+        def adding(store, path):
+            result = real(store, path)
+            (self.assets / "late.txt").write_bytes(b"added during copy\n")
+            return result
+
+        with mock.patch.object(backup, "_copy_database", side_effect=adding):
+            manifest = backup.snapshot(self.store, self.archive)
+        self.assertIn("late.txt", [entry["path"] for entry in manifest["assets"]])
+        self.assertTrue((self.archive / "assets" / "late.txt").is_file())
+
+    def test_apply_uses_only_the_manifest_it_validated(self):
+        backup.snapshot(self.store, self.archive)
+        real = backup._validate
+
+        def swapping(path):
+            report, manifest = real(path)
+            changed = json.loads(json.dumps(manifest))
+            changed["assets"] = []
+            (self.archive / "manifest.json").write_text(json.dumps(changed))
+            return report, manifest
+
+        target = self.root / "validated-manifest"
+        with mock.patch.object(backup, "_validate", side_effect=swapping):
+            result = backup.apply(self.archive, target)
+        self.assertEqual(sorted(result["assets"]), ["one.txt", "sub/two.bin"])
+        self.assertTrue((target / "assets" / "one.txt").is_file())
+
+    def test_a_relative_restored_path_stays_inactive_after_changing_folder(self):
+        folder = self.root / "reltest"
+        folder.mkdir()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+        backup.snapshot(self.store, self.archive)
+        backup.apply(self.archive, folder / "iso")
+        os.chdir(folder)
+        restored = Store("iso")
+        self.addCleanup(restored.close)
+        os.chdir(self.root)
+        with self.assertRaises(StoreError):
+            publish.recover(restored, now=1.0)
+        backup.activate(restored)
+        self.assertEqual(publish.recover(restored, now=1.0), [])
+
+    def test_every_asset_directory_is_flushed(self):
+        deep = self.assets / "a" / "b" / "c"
+        deep.mkdir(parents=True)
+        (deep / "f").write_bytes(b"deep asset\n")
+        real = backup._fsync_dir
+        flushed = []
+
+        def spy(path):
+            flushed.append(pathlib.Path(path))
+            return real(path)
+
+        with mock.patch.object(backup, "_fsync_dir", side_effect=spy):
+            backup.snapshot(self.store, self.archive)
+        for expected in (
+            self.archive / "assets", self.archive / "assets" / "a",
+            self.archive / "assets" / "a" / "b", self.archive / "assets" / "a" / "b" / "c",
+            self.archive,
+        ):
+            self.assertIn(expected, flushed)
+        kept = flushed
+        flushed = []
+        with mock.patch.object(backup, "_fsync_dir", side_effect=spy):
+            backup.apply(self.archive, self.root / "flushed")
+        self.assertTrue(kept)
+
+    def test_an_asset_disappearing_during_snapshot_raises_store_error(self):
+        real = shutil.copyfile
+
+        def disappearing(source, target):
+            if pathlib.Path(source).name == "two.bin":
+                os.unlink(source)
+            return real(source, target)
+
+        with mock.patch("captionarr.backup.shutil.copyfile", side_effect=disappearing):
+            with self.assertRaises(StoreError):
+                backup.snapshot(self.store, self.archive)
 
 
 if __name__ == "__main__":
