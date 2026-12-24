@@ -35,6 +35,11 @@ def word(text, start, end, probability=0.5):
     return types.SimpleNamespace(word=text, start=start, end=end, probability=probability)
 
 
+def segment(words, start=0.0, end=0.5, **signals):
+    sure = {"no_speech_prob": 0.01, "compression_ratio": 1.2, "avg_logprob": -0.2, "temperature": 0.0}
+    return types.SimpleNamespace(words=words, start=start, end=end, **{**sure, **signals})
+
+
 class Adapter(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -63,12 +68,12 @@ class Adapter(unittest.TestCase):
 
     def transcribe(self, sound, **how):
         self.calls.append(("hear", sound, how))
-        silent = types.SimpleNamespace(words=None)
-        return iter([silent, types.SimpleNamespace(words=self.words)]), None
+        silent = segment(None, no_speech_prob=0.9)
+        return iter([silent, segment(self.words)]), None
 
     def test_the_samples_and_every_setting_reach_the_model(self):
         ears = Whisper(self.folder, prompt="Names: Zyph")
-        heard = [list(ears.hear(SAMPLES)) for _ in range(2)]
+        heard = [[w for w in ears.hear(SAMPLES) if isinstance(w, recognition.Word)] for _ in range(2)]
         self.assertEqual((heard[0][0].text, heard[0][0].start, heard[0][0].confidence), (" Hello", 0.1, 0.5))
         # a model that was used before would decode a hard passage in another way
         self.assertEqual([c[0] for c in self.calls], ["seed", "load", "hear"] * 2)
@@ -86,6 +91,16 @@ class Adapter(unittest.TestCase):
         self.assertTrue(how["local_files_only"])
         self.assertEqual(folder, str(self.folder))
         self.assertEqual((how["device"], how["compute_type"]), (asked.settings["device"], asked.settings["compute"]))
+
+    def test_what_the_model_says_about_a_passage_follows_its_words(self):
+        self.transcribe = lambda sound, **how: (
+            iter([segment(None, no_speech_prob=1.0000001), segment(self.words, 0.1, 30.0, temperature=0.4)]),
+            None,
+        )
+        silent, hello, spoken = Whisper(self.folder).hear(SAMPLES)
+        self.assertEqual(silent, speech.Passage(0.0, 0.5, 1.0, 1.2, -0.2, 0.0))
+        self.assertEqual(hello.text, " Hello")
+        self.assertEqual(spoken, speech.Passage(0.1, 30.0, 0.01, 1.2, -0.2, 0.4))
 
     def test_empty_means_none(self):
         list(Whisper(self.folder, language="").hear(SAMPLES))
@@ -146,7 +161,7 @@ class Adapter(unittest.TestCase):
                     self.assertNotIn("private place", str(caught.exception))
                     self.assertEqual(self.calls, [])  # not even loaded
                     (self.folder / name).write_text(name)
-        self.assertEqual(len(list(ears.hear(SAMPLES))), 1)  # the same bytes are the same model
+        self.assertEqual(len(list(ears.hear(SAMPLES))), 3)  # the same bytes are the same model
         with mock.patch("captionarr.whisper._digest", side_effect=AssertionError("read again")):
             list(ears.hear(SAMPLES))
 
@@ -178,7 +193,7 @@ class Adapter(unittest.TestCase):
             heard.append(model.read_text())
             if len(heard) == 1:
                 model.write_text("another model")
-            return iter([types.SimpleNamespace(words=[word(heard[-1], 0.1, 0.5)])]), None
+            return iter([segment([word(heard[-1], 0.1, 0.5)])]), None
 
         heard, self.transcribe = [], transcribe
         with contextlib.closing(Store(root / "state")) as store:
@@ -210,7 +225,8 @@ class Adapter(unittest.TestCase):
 
     def test_times_stay_inside_the_sound(self):
         self.words = [word(" a", -0.1, 0.2), word(" b", 1.9, 1.8), word(" ", 1, 1), word(" c", 2.5, 2.9, 1.0000001)]
-        heard = [(w.start, w.end, w.confidence) for w in Whisper(self.folder).hear(SAMPLES)]
+        said = [w for w in Whisper(self.folder).hear(SAMPLES) if isinstance(w, recognition.Word)]
+        heard = [(w.start, w.end, w.confidence) for w in said]
         self.assertEqual(heard, [(0.0, 0.2, 0.5), (1.9, 1.9, 0.5), (2.0, 2.9, 1.0)])
 
 

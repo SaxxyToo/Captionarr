@@ -393,7 +393,7 @@ class Database(Fresh):
 
     def test_a_database_of_a_newer_version_is_left_alone(self):
         self.fill()
-        self.store.db.execute("PRAGMA user_version = 9")
+        self.store.db.execute(f"PRAGMA user_version = {len(MIGRATIONS) + 1}")
         before = dump(self.store.db)
         with self.assertRaises(StoreError):
             Store(self.root / "state")

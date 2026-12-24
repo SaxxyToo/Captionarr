@@ -13,7 +13,7 @@ import pathlib
 from collections.abc import Iterator
 
 from .recognition import Request, Word
-from .speech import RATE
+from .speech import RATE, Passage
 
 NEEDED = ("config.json", "model.bin", "tokenizer.json")  # without the last one the library would go online for it
 # Every piece is heard for itself. With earlier text as context, hard passages collapse into repetition.
@@ -102,7 +102,7 @@ class Whisper:
             raise Missing(f"the model runs with {model.model.compute_type} here, not with {self.compute}")
         return model
 
-    def hear(self, samples: bytes) -> Iterator[Word]:
+    def hear(self, samples: bytes) -> Iterator[Word | Passage]:
         # As numbers and not as a file, which the library would decode once more with yet another library.
         sound = _library("numpy").frombuffer(samples, "<i2").astype("float32") / 32768
         length = len(samples) / 2 / RATE
@@ -115,3 +115,9 @@ class Whisper:
                     # It listens in windows of 30 seconds, filled up with silence, so a time can lie after the end.
                     start = min(max(0.0, float(w.start)), length)
                     yield Word(w.word, start, max(start, float(w.end)), min(1.0, max(0.0, float(w.probability))))
+            start = min(max(0.0, float(segment.start)), length)
+            silence = min(1.0, max(0.0, float(segment.no_speech_prob)))
+            yield Passage(
+                start, max(start, float(segment.end)), silence,
+                float(segment.compression_ratio), float(segment.avg_logprob), segment.temperature,
+            )  # fmt: skip

@@ -33,13 +33,30 @@ QUIET = 0.5  # seconds that have to be quiet together
 GAP = 0.25  # seconds the decoded sound may differ from the length of the stream
 
 
+@dataclass(frozen=True)
+class Passage:
+    """What a recogniser says about a stretch it decoded in one go. Evidence only: nothing acts on it yet.
+
+    ``words`` are the numbers of the first word and the one after the last. A recogniser leaves them out, because they
+    are the words since the passage before. There can be none."""
+
+    start: float
+    end: float
+    no_speech: float  # how likely it is that nobody speaks here, from 0 to 1
+    compression: float  # how well the text can be compressed; repetition gives a high number
+    logprob: float  # the average for each token, so 0 is certain
+    temperature: float | None  # above 0 it was not content with its first answer and tried again by chance
+    words: tuple[int, int] | None = None
+
+
 class Recognizer(Protocol):
     """Hears samples of 16 bits, one channel, 16,000 a second. Times of its words count from the first sample."""
 
     def request(self) -> Request:
         """Everything that decides the answer. What this module does with the sound is added to it."""
 
-    def hear(self, samples: bytes) -> Iterable[Word]: ...
+    def hear(self, samples: bytes) -> Iterable[Word | Passage]:
+        """The words, and after those of a passage how sure it was of them, if it can say."""
 
 
 @dataclass(frozen=True)
@@ -139,10 +156,13 @@ def _started(store: Store, source: int, position: int, asked: Request, pieces: l
     return None
 
 
-def _words(piece: Piece, heard: Iterable[Word]) -> list[list]:
+def _words(piece: Piece, heard: Iterable[Word | Passage]) -> tuple[list[list], list[list] | None]:
     """What a recogniser returned, as it is kept. An answer that cannot be right is refused before it is written."""
-    out, length = [], (piece.last - piece.first) / RATE
+    out, passages, length = [], [], (piece.last - piece.first) / RATE
     for w in heard:
+        if isinstance(w, Passage):
+            passages.append([*_signals(w, length), len(out)])
+            continue
         times = (w.start, w.end)
         if not isinstance(w.text, str) or not w.text.strip():
             raise StoreError("the recogniser returned an empty word")
@@ -157,15 +177,25 @@ def _words(piece: Piece, heard: Iterable[Word]) -> list[list]:
         if w.confidence is not None and not (recognition._number(w.confidence) and 0 <= w.confidence <= 1):
             raise StoreError("the recogniser returned an impossible confidence")
         out.append([w.text, *times, w.confidence])
-    return out
+    return out, passages or None
 
 
-def _keep(store: Store, run: int, n: int, piece: Piece, words: list[list]) -> None:
+def _signals(p: Passage, length: float) -> list[float | None]:
+    values = [p.start, p.end, p.no_speech, p.compression, p.logprob]
+    if not all(map(recognition._number, values)) or not (p.temperature is None or recognition._number(p.temperature)):
+        raise StoreError("the recogniser returned an impossible signal")
+    if not (0 <= p.start <= p.end and p.start <= length and 0 <= p.no_speech <= 1):
+        raise StoreError("the recogniser returned an impossible signal")
+    return [float(p.start), min(float(p.end), length), *map(float, values[2:]), p.temperature]
+
+
+def _keep(store: Store, run: int, n: int, piece: Piece, words: list[list], signals: list[list] | None = None) -> None:
     with _writing(store.db):
         if n not in _kept(store, run):  # a worker that took over may have been faster
             store._add(
-                "INSERT INTO piece (run, n, first, last, sound, words, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                *(run, n, piece.first, piece.last, piece.sound, json.dumps(words, ensure_ascii=False), time.time()),
+                "INSERT INTO piece (run, n, first, last, sound, words, signals, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                *(run, n, piece.first, piece.last, piece.sound, json.dumps(words, ensure_ascii=False)),
+                *(None if signals is None else json.dumps(signals), time.time()),
             )
 
 
@@ -180,6 +210,20 @@ def _finish(store: Store, run: int, pieces: list[Piece]) -> int:
         return recognition.finish(store, run, words, [Chunk(p.first / RATE, p.last / RATE) for p in pieces])
     except recognition.Finished:  # another worker was faster, with the same pieces
         return store._one("SELECT id FROM transcript WHERE run = ?", run)["id"]
+
+
+def passages_of(store: Store, transcript: int) -> list[Passage]:
+    """How sure the recogniser was, in order, with times from the start of the picture as in ``words_of``.
+
+    A word in none of them is one that it said nothing about, for example because an older version heard it."""
+    run, out, before = recognition._run_of(store, transcript), [], 0
+    for r in store._all("SELECT first, words, signals FROM piece WHERE run = ? ORDER BY n", run["id"]):
+        shift, at = r["first"] / RATE + run["offset"], 0
+        for start, end, *signals, last in json.loads(r["signals"] or "[]"):
+            out.append(Passage(start + shift, end + shift, *signals, (before + at, before + last)))
+            at = last
+        before += len(json.loads(r["words"]))
+    return out
 
 
 def _question(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer, spans):
@@ -236,6 +280,6 @@ def transcribe(
         if n in _kept(store, run):
             continue
         go_on()
-        _keep(store, run, n, piece, _words(piece, recognizer.hear(piece.samples)))
+        _keep(store, run, n, piece, *_words(piece, recognizer.hear(piece.samples)))
     go_on()
     return _finish(store, run, pieces)
