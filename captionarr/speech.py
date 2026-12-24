@@ -182,6 +182,26 @@ def _finish(store: Store, run: int, pieces: list[Piece]) -> int:
         return store._one("SELECT id FROM transcript WHERE run = ?", run)["id"]
 
 
+def _question(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer, spans):
+    """The windows as they are kept, and the request."""
+    if not store.is_source(source, seen):
+        raise StoreError("what was seen is not this source")
+    if not 0 <= position < len(seen.audio):
+        raise StoreError("there is no such audio stream")
+    if spans is not None:
+        spans = [(float(a), float(b)) for a, b in spans]
+        times = [t for span in spans for t in span]
+        if times != sorted(times):
+            raise StoreError("windows have to follow each other")
+    return spans, _asked(recognizer, seen, position, spans)
+
+
+def known(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer) -> int | None:
+    """The transcript that :func:`transcribe` would return for the whole stream without listening, or ``None``."""
+    _, asked = _question(store, source, position, seen, recognizer, None)
+    return next(iter(recognition.reusable(store, source, position, asked)), None)
+
+
 def transcribe(
     store: Store,
     source: int,
@@ -202,18 +222,9 @@ def transcribe(
     ``go_on`` is called before every piece and before the transcript is written. It stops the work by raising, for
     example when :func:`jobs.renew` finds that the claim was lost, paused or cancelled. What was heard until then is
     kept. ``fresh`` starts from nothing."""
-    if not store.is_source(source, seen):
-        raise StoreError("what was seen is not this source")
-    if not 0 <= position < len(seen.audio):
-        raise StoreError("there is no such audio stream")
-    if spans is not None:
-        spans = [(float(a), float(b)) for a, b in spans]
-        times = [t for span in spans for t in span]
-        if times != sorted(times):
-            raise StoreError("windows have to follow each other")
-    asked = _asked(recognizer, seen, position, spans)
-    if not fresh and (known := recognition.reusable(store, source, position, asked)):
-        return known[0]
+    spans, asked = _question(store, source, position, seen, recognizer, spans)
+    if not fresh and (heard := recognition.reusable(store, source, position, asked)):
+        return heard[0]
     go_on()
     with tempfile.TemporaryDirectory(prefix="captionarr-") as folder:
         samples = _decode(video, seen, position, folder)
