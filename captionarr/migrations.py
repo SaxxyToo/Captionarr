@@ -99,4 +99,61 @@ WORDS = (
     tuple(f"DROP TABLE {t}" for t in ("word", "chunk", "transcript", "run")),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS)
+JOBS = (
+    (
+        """CREATE TABLE job (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_key TEXT NOT NULL,
+            item INTEGER NOT NULL REFERENCES item (id),
+            recording INTEGER NOT NULL REFERENCES recording (id),
+            action TEXT NOT NULL,
+            desired_revision TEXT NOT NULL,
+            fence INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK (state IN
+                ('queued', 'claimed', 'paused', 'done', 'cancelled', 'superseded', 'failed')),
+            attempt INTEGER NOT NULL DEFAULT 0,
+            worker TEXT,
+            claimed REAL,
+            lease_until REAL,
+            created REAL NOT NULL,
+            updated REAL NOT NULL,
+            evidence TEXT,
+            UNIQUE (item, recording, action, fence)
+        ) STRICT""",
+        "CREATE INDEX job_request_key ON job (request_key, id)",
+        "CREATE INDEX job_queue ON job (state, created)",
+        """CREATE TABLE job_lane (
+            item INTEGER NOT NULL REFERENCES item (id),
+            recording INTEGER NOT NULL REFERENCES recording (id),
+            action TEXT NOT NULL,
+            fence INTEGER NOT NULL,
+            active_job INTEGER REFERENCES job (id),
+            desired_revision TEXT,
+            PRIMARY KEY (item, recording, action)
+        ) STRICT""",
+        """CREATE TABLE job_event (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job INTEGER NOT NULL REFERENCES job (id),
+            at REAL NOT NULL,
+            kind TEXT NOT NULL,
+            worker TEXT,
+            fence INTEGER,
+            detail TEXT
+        ) STRICT""",
+        """CREATE TABLE publication (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job INTEGER NOT NULL REFERENCES job (id),
+            item INTEGER NOT NULL REFERENCES item (id),
+            recording INTEGER NOT NULL REFERENCES recording (id),
+            destination TEXT NOT NULL,
+            attempt INTEGER NOT NULL,
+            generation INTEGER NOT NULL,
+            worker TEXT NOT NULL,
+            requested REAL NOT NULL,
+            UNIQUE (destination, generation)
+        ) STRICT""",
+    ),
+    tuple(f"DROP TABLE {t}" for t in ("publication", "job_event", "job_lane", "job")),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS)
