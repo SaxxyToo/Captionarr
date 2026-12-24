@@ -57,6 +57,14 @@ These measure without comparing under a protocol. They give no verdict.
 | --- | --- | --- | --- |
 | [First complete build](2026-12-24-first-build.md) | Captionarr `a1c085b` beside stored DubTitlerr results | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | 9.44% and 6.10% |
 
+## Development tests
+
+These decide whether an idea is worth building. They use shows already used for tuning and prove nothing about new ones.
+
+| Record | Question | Episodes | Outcome |
+| --- | --- | --- | --- |
+| [Start times](2026-12-24-start-times.md) | Can the sound, or a fixed shift, correct early starts? | 56 from 11 tuned shows | Neither passes. Starts 46.40%, 69.00% and 71.13%, but too many more fast cards |
+
 ## Reviewed comparisons
 
 Append one dated row for each reviewed comparison.
