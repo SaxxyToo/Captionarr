@@ -2,7 +2,8 @@
 
 From Claude Code · 24 December 2026 · Checked against `next` at `25f5df1`
 
-Read [what DubTitlerr already tested](predecessor-results.md) first. This page adds what others published, for the tasks that are still open. **No number here was measured on Captionarr or on anime dubs**, unless a row says so. They are leads for [registered tests](README.md) and change no target, setting or decision.
+Read [what DubTitlerr already tested](predecessor-results.md) first. This page adds what others published, for the tasks that are still open. The longer record, including presentation standards, delivery formats, hosted prices and prior-art licences, is
+[the 2026-12-24 reading record](2026-12-24-external-reading.md); the source-checked subset with commands is [primary-source-review.md](primary-source-review.md); names, prompts, text clean-up and playback are in [the second pass](2026-12-24-second-pass.md). **No number here was measured on Captionarr or on anime dubs**, unless a row says so. They are leads for [registered tests](README.md) and change no target, setting or decision.
 
 ## Two findings in the current code
 
@@ -43,7 +44,7 @@ Scores here compare with official dub captions. Some of those may come from a sp
 - **What is known:** in November 2025 a Crunchyroll dub caption file was [reported](https://animecorner.me/crunchyroll-appears-to-use-ai-generated-closed-captioning-in-fall-2025-anime-the-banished-court-magician-aims-to-become-the-strongest/) to name the converter of Ollang, a company that sells AI captioning. Crunchyroll's president [said in 2024](https://noisypixel.net/crunchyroll-experimenting-with-ai-for-subtitles/) that it was testing speech to text for captions.
 - **What is not:** a converter's name does not say who wrote the words. Crunchyroll's CEO has since [said](https://animecorner.me/crunchyroll-ceo-says-anime-creators-can-use-whatever-technology-they-want-but-its-a-no-for-ai-subs-and-dubs/) it does not use AI in its subtitling or dubbing.
 - **What it touches:** DubTitlerr's scores, the timing and card figures, and the break weights, which were fitted on official captions.
-- **Until it is checked** in [#118](https://github.com/SaxxyToo/Captionarr/issues/118), record where each reference came from. For new shows, prefer captions from discs or Netflix. That is a judgement, as nobody has shown that those are free of it.
+- **Checked in [#118](https://github.com/SaxxyToo/Captionarr/issues/118):** across the 13 used shows, **0 of 6,526 tracks** carry a header naming Ollang. 2,276 ASS/SSA tracks named a conversion tool (Aegisub, pysubs2) and 1,984 named none — neither says who wrote the words — and **2,266 tracks are SubRip, PGS or carry no ASS header, so the header test cannot speak for them at all**. The sampled signs were mixed, so every dub show's origin stays **unknown**. Record where each reference came from; for new shows prefer captions from discs or Netflix, a judgement only as nobody has shown those are free of it.
 
 ## Leads by task
 
@@ -68,7 +69,7 @@ The word-level aligner of the [second timing paper](https://arxiv.org/html/2610.
 
 ## Wiki text in shared glossaries
 
-Fandom's text is mostly [CC BY-SA 3.0](https://www.fandom.com/licensing), and some wikis differ. Reuse needs credit and the same licence. For C65, leave wiki descriptions out, or keep both with them. Which licence the glossary repository gets is the owner's decision.
+Fandom's text is mostly [CC BY-SA 3.0](https://www.fandom.com/licensing), and some wikis differ. Reuse needs credit and the same licence. For C65, leave wiki descriptions out, or keep both with them. The glossary repository licence is CC BY-SA 4.0 ([decision 0011](../decisions/0011-community-glossary-files.md) item 6), so wiki-derived text still needs credit and share-alike; [decision 0012](../decisions/0012-glossary-data-sources.md) works out which sources may be used.
 
 ## What viewers notice
 
@@ -83,6 +84,7 @@ In a [study of live captions](https://arxiv.org/pdf/2609.11408) with 216 people,
 
 ## Not checked
 
-- **Sources.** Papers and web pages were read through a tool that summarizes them. Check a number at its source before it decides anything.
+- **Sources.** Papers and web pages were read through a tool that summarizes them. [Primary-source review](primary-source-review.md) reads the load-bearing numbers again at their source, and lists three corrections about our own code. Check a number at its source before it decides anything.
 - **DubTitlerr #592 and #673** could not be opened. Read #592 before building the C32 check, in case it is one of the four ways already tried.
+- **Fandom's terms** could not be opened, so nothing here settles them. Settle them before C65 ships any wiki-derived descriptions; [decision 0012](../decisions/0012-glossary-data-sources.md) records the project-side rule, which is that descriptions come from contributors' own words and a page URL is a reference only.
 - **Sound.** No model was run and no episode was heard.
