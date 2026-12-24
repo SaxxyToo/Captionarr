@@ -234,6 +234,9 @@ def explain(
     if track and match != "unknown":
         desired = revision(track, wanted, "published" if match == "same" else "another")
     decision = plan(Request(desired=desired, published=old, **observed))
-    if match == "unknown" and decision.reason == "source_unknown":
-        return dataclasses.replace(decision, reason="performance_unknown")
-    return decision
+    if match != "unknown" or decision.reason != "source_unknown":
+        return decision
+    if observed.get("intent") == "fresh":  # new speech is right whichever dub it turns out to be
+        same = plan(Request(desired=revision(track, wanted, "published"), published=old, **observed))
+        return dataclasses.replace(same, visible=decision.visible)
+    return dataclasses.replace(decision, reason="performance_unknown")

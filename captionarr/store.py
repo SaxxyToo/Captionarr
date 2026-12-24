@@ -288,7 +288,8 @@ class Store:
     def fits(self, source: int, position: int, other_source: int, other_position: int) -> str:
         """Whether words heard in one audio stream, and their times, hold for another: ``same``, ``other``, ``unknown``.
 
-        The same dub is not enough. A gap in the sound or another start moves the times."""
+        The same dub is not enough: a gap in the sound or another start moves the times. ``unknown`` only ever means that
+        the dubs have no verdict yet, so an answer always ends the question."""
         a, b = self._track(source, position), self._track(other_source, other_position)
         if self.cut_of(source) != self.cut_of(other_source):
             return "other"
@@ -300,7 +301,7 @@ class Store:
         if a["recording"] == b["recording"]:
             return "same" if start and _near(mine, theirs) else "other"
         # Another mix has other packets, so only its start and end can be compared.
-        return "same" if start and abs(mine[-1] - theirs[-1]) <= MIX_END else "unknown"
+        return "same" if start and abs(mine[-1] - theirs[-1]) <= MIX_END else "other"
 
     def _track(self, source: int, position: int):
         row = self._one("SELECT * FROM track WHERE source = ? AND position = ?", source, position)

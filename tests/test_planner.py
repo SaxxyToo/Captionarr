@@ -106,13 +106,31 @@ class Planning(unittest.TestCase):
             seen = self.store.record(self.root / "episode.mkv", dataclasses.replace(whole, audio=sound))
             self.assertEqual(self.decide(Track(seen.source, 1)), ("decode", "source_changed", "incompatible"))
 
-    def test_the_same_mix_that_ends_much_later_is_a_question(self):
-        self.store.answer(self.heard("stereo"), self.heard("surround"), "same", "owner")
+    def test_an_answer_always_ends_the_question(self):
         whole = test_identities.SEEN["surround"]
-        dub = dataclasses.replace(whole.audio[1], marks=(*whole.audio[1].marks[:-1], whole.audio[1].marks[-1] + 3000))
-        longer = dataclasses.replace(whole, audio=(whole.audio[0], dub))
-        seen = self.store.record(self.root / "episode.mkv", longer)
-        self.assertEqual(self.decide(Track(seen.source, 1)), ("verify", "performance_unknown", "unknown"))
+        dub = whole.audio[1]
+        for change in (
+            {"marks": (*dub.marks[:-1], dub.marks[-1] + 3000)},
+            {"start": dub.start + 0.5, "end": dub.end + 0.5},
+        ):
+            sound = (whole.audio[0], dataclasses.replace(dub, **change))
+            seen = self.store.record(self.root / "episode.mkv", dataclasses.replace(whole, audio=sound))
+            track = Track(seen.source, 1)
+            self.store.answer(self.heard("stereo"), self.heard("surround"), "unknown", "owner")
+            self.assertEqual(self.decide(track), ("verify", "performance_unknown", "unknown"))
+            self.store.answer(self.heard("stereo"), self.heard("surround"), "same", "owner")
+            self.assertEqual(self.decide(track), ("decode", "source_changed", "incompatible"))
+
+    def test_a_fresh_request_needs_no_answer_but_still_every_other_check(self):
+        for state, expected in (
+            ({}, ("decode", "fresh_requested", "unknown")),
+            ({"installed": None}, ("decode", "fresh_requested", "nothing")),
+            ({"installed": "outside"}, ("hold", "changed_outside", "unknown")),
+            ({"owned": False}, ("hold", "not_owned", "unknown")),
+            ({"readable": False}, ("verify", "unverifiable", "unknown")),
+            ({"generation": 4}, ("verify", "superseded", "unknown")),
+        ):
+            self.assertEqual(self.decide("surround", intent="fresh", **state), expected, state)
 
     def test_a_video_that_is_not_identified(self):
         self.assertEqual(self.decide(None), ("verify", "source_unknown", "unknown"))

@@ -55,10 +55,10 @@ A plan may also carry `notes`, which do not change the action: `recognition_upda
 | --- | --- |
 | The same recording at the same times | The same source |
 | Another mix that a verdict calls the same dub, with its start within 0.1 seconds and its end within 1 second | The same source |
-| Another cut, another dub, or the same recording with moved times | `source_changed` |
-| No verdict yet, or a mix whose start or end does not fit | Verify, with the reason `performance_unknown` |
+| Another cut, another dub, or the same dub with other times | `source_changed` |
+| No verdict yet | Verify, with the reason `performance_unknown`. A `fresh` request goes on, because it needs new speech either way |
 
-`performance_unknown` replaces `source_unknown` only, so every stronger reason still comes first.
+`performance_unknown` replaces `source_unknown` only, so every stronger reason still comes first. A verdict always ends it.
 
 **Not decided yet.** With no earlier publication the answer is always `decode` with `new`, even if finished words exist, for example for an episode that was held before its first delivery. Reusing them needs a change to this contract.
 
