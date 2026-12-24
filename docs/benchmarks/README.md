@@ -31,9 +31,12 @@ python3 tools/score_captions.py pool one.json two.json
 
 [The scorer](../../tools/score_captions.py) implements the [scorer contract](2026-12-23-v2.md#scorer-contract) and [caption agreement v1](caption-agreement-v1.md). It opens the hidden reference only if it belongs to that input and is unchanged. Reports hold counts, times and digests, and no subtitle text. `pool` adds counts, so call it once for each show and once for all. It gives no intervals and no verdict.
 
-- **Styles.** If a file uses several styles, name the dialogue ones with `--style` for the subtitle and `--reference-style` for the reference. The scorer refuses to guess which style holds signs. `left_out` counts the events that were not scored.
+- **Styles.** If a file uses several styles, name the dialogue ones with `--style` for the subtitle and `--reference-style` for the reference. The scorer refuses to guess which style holds signs.
+- **Left out.** The subtitle's own marks decide what is a song, a sound description or a speaker label, and none of those are scored. So `left_out` counts these words by reason, for both files. **If the candidate leaves out more words than the baseline, look at them before trusting a lower word error.**
 - **Names.** `{"Orrin": ["Orin"]}` lists each name with its other accepted spellings. Without the list, names are unknown. `outside_list` counts other capitalized words in the middle of a sentence.
 - **Speech.** `--speech` takes `[[start_ms, end_ms, "text"]]`, written down by ear. Without it, timing against speech is unknown. Only the edges of an interval have a known time, so a card that begins inside one is not measured.
+- **Punctuation and capitals** are compared at words that match, not at wrong ones.
+- **Timing** always comes with `starts_left_out` and `ends_left_out` for both files. Read them together, because a short subtitle can be well timed and still miss most cards.
 - **Speaker changes** come from the reference's dashes, or from speaker names on neighbouring cards. Where it has neither, a dash of the candidate is not judged.
 - **Not measured here:** playback preference, interventions, runtime and spend.
 

@@ -55,6 +55,23 @@ class Words(unittest.TestCase):
         got = self.counts(REFERENCE + silent)
         self.assertEqual((got["words"]["extra"], got["words"]["matched"]), (2, 12))
 
+    def test_invented_words_cannot_vanish_behind_a_mark(self):
+        for line, reason in (
+            ("♪ Nobody ever said this. ♪", "song_words"),
+            ("(Nobody ever said this.)", "description_words"),
+            ("NOBODY EVER SAID THIS: Orrin.", "label_words"),
+        ):
+            with self.subTest(reason=reason):
+                got = self.counts(REFERENCE.replace(b"Orrin.", f"Orrin.\\N{line}".encode()))
+                self.assertEqual(got["words"]["matched"], 12)
+                self.assertEqual(got["left_out"]["candidate"][reason], 4)
+                self.assertEqual(sum(got["left_out"]["reference"].values()), 0)
+                self.assertEqual(pool([got, got])["left_out"]["candidate"][reason], 8)
+
+    def test_a_drawn_shape_is_not_a_word(self):
+        cards, left_out = read_cards(ass((1, 2, "{\\p1}m 0 0 l 10 10{\\p0}"), (3, 4, "Hold.")))
+        self.assertEqual((len(cards), left_out["events"]), (1, 1))
+
     def test_an_empty_reference_is_unknown_and_an_empty_candidate_is_all_missing(self):
         got = pool([self.counts(REFERENCE, reference=ass())])
         self.assertIsNone(got["wer"])
@@ -108,6 +125,7 @@ class Marks(unittest.TestCase):
         candidate = ass((1, 5, "Well go, now. really! Stop! Wait. It is 3.5 miles."))
         got = score(candidate, reference)
         self.assertEqual(got["commas"], [0, 1, 1])
+        self.assertEqual(score(ass((1, 2, "Wait...no.")), ass((1, 2, "Wait\u2026 no.")))["sentence_ends"], [2, 0, 0])
         # Right after now, Stop and miles. "?" became "!" and "..." became ".", each one wrong and one missed.
         self.assertEqual(got["sentence_ends"], [3, 2, 2])
         self.assertEqual((got["same_case"], got["words"]["matched"]), (10, 11))
@@ -226,6 +244,13 @@ class Agreement(unittest.TestCase):
             self.assertEqual(got["agreement"]["drift_ms"], round(late * 1000))
             self.assertEqual(pool([got])["caption_agreement"]["without_drifting"]["episodes"], kept)
 
+    def test_missing_cards_cannot_hide_behind_good_timing(self):
+        reference = ass((1, 2, "First line."), (3, 4, "Second row."), (5, 6, "Third part."))
+        got = pool([score(ass((1, 2, "First line.")), reference)])["caption_agreement"]
+        self.assertEqual((got["all"]["starts"], got["all"]["ends"]), (100, 100))
+        for key in ("starts_left_out", "ends_left_out"):
+            self.assertEqual(got[key], {"candidate": 0, "captions": 2})
+
     def test_one_moved_break(self):
         reference = ass((1, 2, "One two three."), (3, 4, "Four five six."))
         got = score(ass((1, 2, "One two."), (3, 4, "Three four five six.")), reference)
@@ -247,7 +272,8 @@ class Agreement(unittest.TestCase):
         )
         cards, left_out = read_cards(captions)
         self.assertEqual([w.text for w in read_words(cards)], ["hi", "halt", "me", "you", "listen", "go"])
-        self.assertEqual((len(cards), left_out), (4, 2))
+        words = {"style_words": 0, "song_words": 3, "description_words": 4, "label_words": 5}
+        self.assertEqual((len(cards), left_out), (4, {"events": 2} | words))
         got = score(captions, captions)
         self.assertEqual(got["agreement"]["captions"]["one_word"], 2)
         self.assertEqual(got["turns"]["dashes"], 1)
@@ -275,13 +301,19 @@ class Layout(unittest.TestCase):
 
 class Styles(unittest.TestCase):
     def test_signs_are_never_guessed(self):
-        both = ass((1, 2, "Hello."), (3, 4, "EXIT")).replace(b"0:00:04.00,Default", b"0:00:04.00,Signs")
+        both = ass((1, 2, "Hello."), (3, 4, "EXIT (north)")).replace(b"0:00:04.00,Default", b"0:00:04.00,Signs")
         with self.assertRaisesRegex(InvalidInput, "dialogue_styles_not_named"):
             score(both, both)
         got = score(both, both, styles=["Default"], reference_styles=["Default"])
-        self.assertEqual((got["words"]["reference"], got["left_out"]), (1, {"reference": 1, "candidate": 1}))
+        self.assertEqual(got["words"]["reference"], 1)
+        for side in ("reference", "candidate"):
+            self.assertEqual((got["left_out"][side]["events"], got["left_out"][side]["style_words"]), (1, 2))
         with self.assertRaisesRegex(InvalidInput, "unknown_style"):
             score(both, both, styles=["Dialog"], reference_styles=["Default"])
+        # A style of the show that this episode defines and does not use.
+        spare = both.replace(b"Style: Default,", b"Style: Thoughts,Arial,20\nStyle: Default,")
+        got = score(spare, both, styles=["Default", "Thoughts"], reference_styles=["Default"])
+        self.assertEqual(got["words"]["matched"], 1)
 
 
 class CommandLine(unittest.TestCase):
@@ -372,6 +404,22 @@ class CommandLine(unittest.TestCase):
         self.assertEqual((report["episodes"], report["words"]["reference"], report["wer"]), (2, 34, 5.88))
         self.refused(self.run_tool("pool", paths[0], paths[0]), "episode_repeated")
         report = json.loads(paths[1].read_text(encoding="utf-8"))
+        good = json.loads(paths[0].read_text(encoding="utf-8"))
+        broken = self.root / "broken.json"
+        for change, code in (
+            ({"scorer": "other"}, "another_scorer"),
+            ({"input_sha256": ["x"]}, "not_a_score"),
+            ({"counts": {}}, "not_a_score"),
+            ({"counts": None}, "not_a_score"),
+            ({"counts": report["counts"] | {"words": {"reference": "x"}}}, "not_a_score"),
+            ({"counts": report["counts"] | {"commas": [1]}}, "not_a_score"),
+        ):
+            with self.subTest(change=code):
+                broken.write_text(json.dumps(report | change), encoding="utf-8")
+                self.refused(self.run_tool("pool", paths[0], broken), code)
+        for whole in ({"schema": good["schema"]}, [], None):
+            broken.write_text(json.dumps(whole), encoding="utf-8")
+            self.refused(self.run_tool("pool", broken), "not_a_score")
         paths[1].write_text(json.dumps(report | {"condition": "audio_only"}), encoding="utf-8")
         self.refused(self.run_tool("pool", *paths), "mixed_conditions")
         self.refused(self.run_tool("pool", self.folders["delivered"][0] / "manifest.json"), "not_a_score")

@@ -19,16 +19,17 @@ from pathlib import Path
 from statistics import median
 
 if __package__:
-    from .package_inputs import Refused, reference_for
+    from .package_inputs import DRAWING, Refused, reference_for
 else:
-    from package_inputs import Refused, reference_for
+    from package_inputs import DRAWING, Refused, reference_for
 
 SCHEMA = "captionarr-score-v1"
+SCORER = "word-cues-v1"
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 ASIDE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 LABEL = re.compile(r"^(\s*(?:[-‐-―]\s*)?)[A-Z][A-Z0-9 .'&\-]{0,30}:\s+")
 DASH = re.compile(r"\s*[-‐-―]\s*\S")
-SONG = re.compile("[♩-♬]")
+SUNG = re.compile(r"^.*[♩-♬].*$")
 CLOCK = re.compile(r"(\d+):([0-5]\d):([0-5]\d)\.(\d\d)")
 ENDS = ("...", "?!", "?", "!", ".")
 
@@ -72,18 +73,30 @@ def milliseconds(clock):
     return ((h * 60 + m) * 60 + s) * 1000 + cs * 10
 
 
-def visible(text):
-    """The dialogue lines of one event, without tags, sound descriptions, speaker labels and lyrics."""
+def visible(text, hidden=None):
+    """The dialogue lines of one event. Adds the words that do not count to ``hidden``, by reason."""
+    hidden = Counter() if hidden is None else hidden
+
+    def leave_out(reason, keep=""):
+        def replace(found):
+            hidden[reason] += len(WORD.findall(found[0]))
+            return found.expand(keep)
+
+        return replace
+
+    if DRAWING.search("".join(re.findall(r"\{[^}]*\}", text))):
+        return ()
     text = unicodedata.normalize("NFKC", re.sub(r"\{[^}]*\}", "", text))
-    text = re.sub("[‘’]", "'", text)
+    text = re.sub("[\u2018\u2019]", "'", text)
     # A description may run over a line break.
-    text = ASIDE.sub(" ", re.sub(r"\\N", "\n", re.sub(r"\\[nh]", " ", text)))
-    lines = (LABEL.sub(r"\1", line) for line in text.split("\n") if not SONG.search(line))
+    text = ASIDE.sub(leave_out("description", " "), re.sub(r"\\N", "\n", re.sub(r"\\[nh]", " ", text)))
+    lines = (SUNG.sub(leave_out("song"), line) for line in text.split("\n"))
+    lines = (LABEL.sub(leave_out("label", r"\1"), line) for line in lines)
     return tuple(" ".join(line.split()) for line in lines if WORD.search(line))
 
 
 def read_cards(data, styles=None):
-    """Dialogue cards in playback order, and how many events were left out."""
+    """Dialogue cards in playback order, and what was left out: events, and words by reason."""
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -102,20 +115,27 @@ def read_cards(data, styles=None):
     if styles is None and len(used) > 1:
         # Guessing which style holds signs would silently change the score.
         raise InvalidInput("dialogue_styles_not_named")
-    if styles is not None and events and not set(styles) <= used:
+    # A style can be defined and unused in one episode. One that the file never mentions is a typing mistake.
+    defined = {line.partition(":")[2].split(",")[0].strip() for line in text.splitlines() if line.startswith("Style:")}
+    if styles is not None and events and not set(styles) <= used | defined:
         raise InvalidInput("unknown_style")
-    cards = []
+    cards, hidden = [], Counter()
     for start, end, style, speaker, shown in sorted(events, key=lambda e: e[:2]):
-        lines = visible(shown)
-        if lines and (styles is None or style in styles):
-            cards.append(Card(start, end, speaker, lines))
-    return cards, len(events) - len(cards)
+        if styles is None or style in styles:
+            lines = visible(shown, hidden)
+            if lines:
+                cards.append(Card(start, end, speaker, lines))
+        else:
+            other = Counter()
+            hidden["style"] += sum(len(WORD.findall(line)) for line in visible(shown, other)) + other.total()
+    words = {f"{reason}_words": hidden[reason] for reason in ("style", "song", "description", "label")}
+    return cards, {"events": len(events) - len(cards), **words}
 
 
 def ending(between, last):
     """The mark in the text behind a word. A point inside a number such as 3.5 is not one."""
     if not last and not re.search(r"\s", between):
-        return ""
+        return "..." if "\u2026" in between or ".." in between else ""
     # An opening mark of the next word stands behind the space.
     between = between.split()[0] if between.split() and not between[0].isspace() else ""
     if "…" in between or ".." in between:
@@ -505,6 +525,7 @@ def pool(counts):
         "episodes": len(counts),
         "wer": share(words["wrong"] + words["missing"] + words["extra"], words["reference"]),
         "words": words,
+        "left_out": whole("left_out"),
         "names": names and {**names, "exact_share": share(names["exact"], names["total"])},
         "commas": rates(marks("commas")),
         "sentence_ends": rates(marks("sentence_ends")),
@@ -524,8 +545,9 @@ def pool(counts):
         "caption_agreement": {
             "all": near(same),
             "without_drifting": near([a for a in same if a["drift_ms"] is None or a["drift_ms"] <= DRIFT_MS]),
-            "starts_left_out": cards["candidate"]["cards"] - sum(a["starts"] for a in same),
-            "ends_left_out": cards["candidate"]["cards"] - sum(a["ends"] for a in same),
+            # Both sides, so missing cards cannot hide behind good timing on a few.
+            "starts_left_out": {side: c["cards"] - sum(a["starts"] for a in same) for side, c in cards.items()},
+            "ends_left_out": {side: c["cards"] - sum(a["ends"] for a in same) for side, c in cards.items()},
             "moved_episodes": sum(bool(a["offset_ms"]) for a in same),
             "breaks_f1": rates([sum(a["breaks"][k] for a in same) for k in range(3)])["f1"],
             **{
@@ -560,7 +582,8 @@ def one(args):
     candidate = Path(args.candidate).read_bytes()
     names = load(args.names) if args.names else None
     speech = load(args.speech) if args.speech else None
-    given = json.dumps([names, speech, args.fps, args.style, args.reference_style], sort_keys=True)
+    styles = [sorted(set(s or [])) for s in (args.style, args.reference_style)]
+    given = json.dumps([names, speech, args.fps, *styles], sort_keys=True)
     counts = score(
         candidate,
         reference,
@@ -572,7 +595,7 @@ def one(args):
     )
     return {
         "schema": SCHEMA,
-        "scorer": "word-cues-v1",
+        "scorer": SCORER,
         "condition": manifest.get("condition"),
         "input_sha256": record["input_sha256"],
         "reference_sha256": record["reference_sha256"],
@@ -586,14 +609,22 @@ def one(args):
 
 def many(paths):
     reports = [load(p) for p in paths]
-    if not all(isinstance(r, dict) and r.get("schema") == SCHEMA for r in reports):
+    keys = {"scorer", "condition", "input_sha256", "counts"}
+    if not all(isinstance(r, dict) and r.get("schema") == SCHEMA and keys <= r.keys() for r in reports):
+        raise InvalidInput("not_a_score")
+    if any(r["scorer"] != SCORER for r in reports):
+        raise InvalidInput("another_scorer")
+    if not all(isinstance(r["input_sha256"], str) and isinstance(r["condition"], str) for r in reports):
         raise InvalidInput("not_a_score")
     if len({r["input_sha256"] for r in reports}) != len(reports):
         raise InvalidInput("episode_repeated")
     if len({r["condition"] for r in reports}) != 1:
         raise InvalidInput("mixed_conditions")
-    scores = pool([r["counts"] for r in reports])
-    return {"schema": "captionarr-pool-v1", "condition": reports[0]["condition"], **scores}
+    try:
+        scores = pool([r["counts"] for r in reports])
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        raise InvalidInput("not_a_score") from None
+    return {"schema": "captionarr-pool-v1", "scorer": SCORER, "condition": reports[0]["condition"], **scores}
 
 
 def main():
