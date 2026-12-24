@@ -1,0 +1,118 @@
+"""C24. A well-formed subtitle can still belong to another performance."""
+
+from captionarr import planner, recognition, render, repair, validation
+from captionarr.planner import Delivery, Request, Revision, Track
+from captionarr.recognition import Word
+from tests.test_recognition import Fresh, SECRET, video
+
+OLD = Revision("cut", "dub", "model", "words", "text", "old")
+NEW = Revision("cut", "dub", "model", "words", "text", "new")
+
+
+def planned(**changes):
+    fields = dict(locator="synthetic", desired=NEW, published=Delivery(OLD, "prior", 1), installed="prior",
+                  generation=1, saved_render="prior", words_available=True, corrections_available=True)
+    return planner.plan(Request(**(fields | changes)))
+
+
+class Validation(Fresh):
+    def setUp(self):
+        super().setUp()
+        self.track = Track(self.source, 1)
+        self.transcript = self.heard()
+        self.data = self.rendered(self.transcript)
+
+    def rendered(self, transcript, decisions=()):
+        words = recognition.words_of(self.store, transcript)
+        shown = render.shown(words, readings=repair.readings(self.store, transcript, decisions))
+        return render.ass(render.cues(shown, duration=20))
+
+    def check(self, **changes):
+        args = dict(track=self.track, transcript=self.transcript, plan=planned(), data=self.data,
+                    duration=20, findings=(), attempts=0)
+        return validation.check(self.store, **(args | changes))
+
+    def test_valid_bytes_for_another_stream_cannot_publish(self):
+        other = self.store.record(self.root / "b.mkv", video(picture="other", sound="new")).source
+        result = self.check(track=Track(other, 1))
+        self.assertEqual((result.work, result.reason), ("hold", "wrong_stream"))
+
+    def test_unknown_performance_and_missing_inputs_fail_closed(self):
+        other = self.store.record(self.root / "other.mkv", video(sound="unknown")).source
+        self.assertEqual(self.check(track=Track(other, 1)).reason, "unverified_stream")
+        for change in (dict(track=None), dict(transcript=999), dict(decisions=(999,)),
+                       dict(duration=float("nan")), dict(duration=0)):
+            with self.subTest(change=change):
+                self.assertEqual(self.check(**change).reason, "missing_input")
+
+    def test_a_doubt_is_optional_and_does_not_leak_text(self):
+        doubt = repair.Doubt(1, 1, "name", (repair.Candidate("Fable", "glossary"),))
+        ids = repair.settle(self.store, self.transcript, [doubt], None)
+        result = self.check(decisions=tuple(ids))
+        self.assertEqual((result.work, result.reason, result.review), ("publish", "minor_doubt", (1,)))
+        self.assertNotIn(SECRET, repr(result))
+        self.assertEqual(self.check().reason, "verified")
+
+    def test_only_the_selected_reading_can_be_published(self):
+        from tests.test_repair import Made
+
+        doubt = repair.Doubt(1, 1, "name", (repair.Candidate("Fable", "glossary"),))
+        ids = tuple(repair.settle(self.store, self.transcript, [doubt], Made(repair.Answer(0, "matches"))))
+        self.assertEqual(self.check(decisions=ids).reason, "invalid_output")
+        self.assertEqual(self.check(decisions=ids, data=self.rendered(self.transcript, ids)).work, "publish")
+
+    def test_truncated_tampered_empty_and_control_bytes_block_even_with_a_recovery_request(self):
+        for data in (b"", self.data[:-1], self.data * 2, self.data.replace(b"Hold", b"wait")):
+            result = self.check(data=data, findings=("coverage",))
+            self.assertEqual((result.work, result.reason), ("hold", "invalid_output"))
+        bad = self.heard(words=[Word("bad\x00text", 1, 2)])
+        self.assertEqual(self.check(transcript=bad, data=self.rendered(bad)).reason, "invalid_output")
+
+    def test_first_correction_is_bounded_across_findings_and_retains_verified_bytes(self):
+        before = self.dump()
+        for reason in ("coverage", "repetition", "hallucination", "sync"):
+            result = self.check(findings=(reason,))
+            self.assertEqual((result.work, result.reason, result.visible), ("recover", reason, "previous"))
+            self.assertTrue(result.action)
+            again = self.check(findings=(reason,), attempts=1)
+            self.assertEqual((again.work, again.visible), ("hold", "previous"))
+            self.assertIn("manually", again.action)
+        self.assertEqual(self.check(attempts=1).work, "publish")
+        self.assertEqual(self.dump(), before)
+
+    def test_unassessed_or_unknown_findings_are_never_clean(self):
+        for change in (dict(findings=None), dict(findings=("ignore",)), dict(attempts=-1), dict(attempts=True)):
+            self.assertEqual(self.check(**change).reason, "incomplete_assessment")
+
+    def test_missing_words_and_impossible_times(self):
+        for words, reason in (([], "coverage"), ([Word("wait", None, None)], "sync"),
+                              ([Word("wait", 21, 22)], "sync")):
+            result = self.check(transcript=self.heard(words=words))
+            self.assertEqual((result.work, result.reason), ("recover", reason))
+
+    def test_stammer_is_preserved_and_a_long_word_can_be_reviewed(self):
+        heard = self.heard(words=[Word("no", 1, 1.5), Word("no", 1.5, 2), Word("no", 2, 10.6)])
+        data = self.rendered(heard)
+        self.assertEqual(data.count(b"no"), 3)
+        result = self.check(transcript=heard, data=data)
+        self.assertEqual((result.work, result.review), ("publish", (2,)))
+
+    def test_never_replace_an_edit_finish_a_pending_write_or_skip_restoration(self):
+        before = self.dump()
+        for changes, reason, visible in (
+            (dict(installed="edit"), "changed_outside", "unknown"),
+            (dict(pending=True), "interrupted", "previous"),
+            (dict(owned=False), "not_owned", "unknown"),
+            (dict(generation=2), "superseded", "unknown"),
+            (dict(source_state="incomplete_video"), "incomplete_video", "previous"),
+            (dict(desired=OLD, installed=None), "missing", "nothing"),
+        ):
+            result = self.check(plan=planned(**changes), findings=("sync",))
+            self.assertEqual((result.work, result.reason, result.visible), ("hold", reason, visible))
+            self.assertTrue(result.action)
+        self.assertEqual(self.dump(), before)
+
+    def test_incompatible_prior_is_not_presented_as_a_fallback(self):
+        other = Revision("other", "dub", "model", "words", "text", "new")
+        result = self.check(plan=planned(desired=other, ready="text"), data=b"")
+        self.assertEqual((result.work, result.visible), ("hold", "incompatible"))
