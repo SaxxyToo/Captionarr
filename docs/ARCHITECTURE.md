@@ -56,7 +56,7 @@ Later records refer to a **recording**, never to a performance number, and ask f
 
 ### Which sound gets subtitles
 
-[`captionarr/selection.py`](../captionarr/selection.py) answers this for a recorded source. `labels(video)` reads what the file says about its audio streams, and `select(store, source, labels)` returns the outputs or one question.
+[`captionarr/selection.py`](../captionarr/selection.py) answers this for a recorded source. `observe(video)` reads the titles and marks of the audio streams together with their sound, and `select(store, source, seen)` returns the outputs or one question. If what was seen is not that source, because the file was replaced, it is refused. Otherwise the title of a commentary could land on the dub.
 
 | Stream | Class |
 | --- | --- |
@@ -70,7 +70,7 @@ Later records refer to a **recording**, never to a performance number, and ask f
 - One performance is one output with every mix of it in the file. Distinct dubs get an output each: `.eng` for the one known first, `.dub-<number>.eng` for the others.
 - Questions, each without outputs: `performance_unknown` with the pairs that need a verdict, `audio_unclear`, `chosen_dub_missing`, `no_english_audio` and `no_audio`. An unclear stream beside a dub is shown and does not stop the dub.
 - A choice made with `Store.choose` wins over every class. If a later file does not carry that dub, or it is not known, that is a question and never another dub.
-- Titles are read each time and not stored. They identify nothing.
+- Titles are read with every observation and not stored. They identify nothing.
 
 ### What was asked and what was heard
 
