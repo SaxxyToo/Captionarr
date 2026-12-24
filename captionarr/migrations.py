@@ -156,4 +156,25 @@ JOBS = (
     tuple(f"DROP TABLE {t}" for t in ("publication", "job_event", "job_lane", "job")),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS)
+DELIVERY = (
+    (
+        """CREATE TABLE delivery (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            publication INTEGER NOT NULL UNIQUE REFERENCES publication (id),
+            destination TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN
+                ('pending', 'staged', 'swapped', 'verified', 'abandoned', 'failed', 'unresolved')),
+            prior_digest TEXT,
+            intended_digest TEXT NOT NULL,
+            installed_digest TEXT,
+            marker TEXT,
+            created REAL NOT NULL,
+            updated REAL NOT NULL
+        ) STRICT""",
+        "CREATE INDEX delivery_destination ON delivery (destination)",
+        "CREATE INDEX delivery_state ON delivery (state)",
+    ),
+    ("DROP TABLE delivery",),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY)
