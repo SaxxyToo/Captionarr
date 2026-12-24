@@ -10,7 +10,7 @@ from pathlib import Path
 
 from tests.fixtures.episodes import generate
 from tools import package_inputs
-from tools.score_captions import InvalidInput, align, pool, read_cards, read_words, score
+from tools.score_captions import InvalidInput, align, compare_names, pool, read_cards, read_words, score
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools/score_captions.py"
@@ -138,6 +138,83 @@ class Names(unittest.TestCase):
         for names in ({"A": ["C"], "B": ["C"]}, {"A": "B"}, {"-": []}, ["A"]):
             with self.subTest(names=names), self.assertRaisesRegex(InvalidInput, "invalid_names"):
                 score(REFERENCE, REFERENCE, names=names)
+
+
+class NameLens(unittest.TestCase):
+    """Rules of docs/benchmarks/name-lens-v1.md. Every arm is one card, so only its words matter."""
+
+    def lens(self, reference, baseline, candidate, names):
+        files = [ass((1, 5, text)) for text in (baseline, candidate, reference)]
+        got = compare_names(*files, names)
+        # The identity of the page, against the share the scorer itself reports.
+        exact = [score(arm, files[2], names=names)["names"] for arm in files[:2]]
+        self.assertEqual({e["total"] for e in exact}, {got["occurrences"]})
+        self.assertEqual(exact[1]["exact"] - exact[0]["exact"], got["fixed"] - got["broken"])
+        self.assertEqual(exact[0]["exact"], got["kept_right"] + got["broken"])
+        self.assertEqual(got["net"], got["fixed"] - got["broken"])
+        self.assertEqual(sum(got[k] for k in ("fixed", "broken", "kept_right", "kept_wrong")), got["occurrences"])
+        return got
+
+    def inserted(self, *args):
+        got = self.lens(*args)
+        return got["inserted_baseline"], got["inserted_candidate"]
+
+    def test_the_example_counted_by_hand(self):
+        names = {"Orrin": [], "Zed": []}
+        words = [f"w{n}" for n in range(10)]
+        said = lambda right, extra: " ".join(
+            f"{w} {'Orrin' if n in right else 'orin'}{extra if n == 9 else ''}" for n, w in enumerate(words)
+        )
+        reference = said(range(10), "")
+        # Kept right 0-4, broken 5, fixed 6 and 7, kept wrong 8 and 9. Each arm invents one name.
+        got = self.lens(reference, said(range(6), " so Zed"), said([0, 1, 2, 3, 4, 6, 7], " and then Zed"), names)
+        want = {"occurrences": 10, "fixed": 2, "broken": 1, "kept_right": 5, "kept_wrong": 2, "net": 1}
+        self.assertEqual(got, want | {"inserted_baseline": 1, "inserted_candidate": 1})
+
+    def test_a_shorter_or_longer_accepted_spelling_carries_the_name(self):
+        names = {"Mira Vale": ["Mira"]}
+        long, short = "We saw Mira Vale today", "We saw Mira today"
+        for reference, other in ((long, short), (short, long)):
+            with self.subTest(reference=reference):
+                got = self.lens(reference, other, reference, names)
+                self.assertEqual((got["occurrences"], got["kept_right"]), (1, 1))
+                self.assertEqual((got["inserted_baseline"], got["inserted_candidate"]), (0, 0))
+
+    def test_a_word_added_inside_a_name_breaks_it(self):
+        names = {"Mira Vale": ["Mira"]}
+        got = self.lens("We saw Mira Vale today", "We saw Mira Vale today", "We saw Mira uh Vale today", names)
+        self.assertEqual((got["broken"], got["kept_right"]), (1, 0))
+        # "Mira" still stands at that place, so nothing was invented.
+        self.assertEqual(got["inserted_candidate"], 0)
+
+    def test_a_deleted_name_is_broken_and_not_inserted(self):
+        got = self.lens("We saw Orrin today", "We saw Orrin today", "We saw today", {"Orrin": []})
+        self.assertEqual((got["broken"], got["inserted_baseline"], got["inserted_candidate"]), (1, 0, 0))
+
+    def test_insertions_are_counted_per_arm_and_never_in_the_net(self):
+        names = {"Orrin": [], "Vale": []}
+        plain, more = "We saw Orrin today", "We saw Orrin today with Vale"
+        self.assertEqual(self.inserted(plain, more, plain, names), (1, 0))
+        self.assertEqual(self.inserted(plain, plain, more, names), (0, 1))
+        self.assertEqual(self.lens(plain, more, more, names)["net"], 0)
+
+    def test_a_second_match_of_a_name_already_found_is_inserted(self):
+        names = {"Mira Vale": ["Mira"]}
+        # Both stand inside the place of the one name in the reference.
+        self.assertEqual(self.inserted("We saw Mira Vale today", "We saw Mira Mira today", "We", names), (1, 0))
+        once = "We saw Mira today"
+        self.assertEqual(self.inserted(once, once, once + " Mira", names), (0, 1))
+
+    def test_another_listed_name_in_its_place_is_wrong_and_inserted(self):
+        got = self.lens("We saw Orrin today", "We saw Orrin today", "We saw Vale today", {"Orrin": [], "Vale": []})
+        self.assertEqual((got["broken"], got["inserted_candidate"]), (1, 1))
+
+    def test_a_word_outside_the_list_is_never_inserted(self):
+        self.assertEqual(self.inserted("We saw Orrin", "We saw Orrin Bram", "Bram saw Orrin", {"Orrin": []}), (0, 0))
+
+    def test_without_a_listed_name_there_is_nothing_to_compare(self):
+        got = self.lens("We saw it", "We saw Orrin", "We saw it", {"Orrin": []})
+        self.assertEqual((got["occurrences"], got["net"], got["inserted_baseline"]), (0, 0, 1))
 
 
 class Marks(unittest.TestCase):
@@ -390,6 +467,32 @@ class CommandLine(unittest.TestCase):
         want = {"reference": 17, "candidate": 16, "matched": 16, "wrong": 0, "missing": 1, "extra": 0}
         self.assertEqual(report["counts"]["words"], want)
         self.assertEqual((report["condition"], report["scores"]["names"]["exact_share"]), ("translated", 100.0))
+
+    def test_names_of_two_arms(self):
+        names, spoiled = self.root / "pair.json", self.root / "spoiled.ass"
+        names.write_text('{"Orrin": []}', encoding="utf-8")
+        text = Path(self.finished).read_text(encoding="utf-8")
+        self.assertIn("Orrin", text)
+        spoiled.write_text(text.replace("Orrin", "Oren"), encoding="utf-8")
+        own = self.folders["delivered"]
+        run = lambda withheld, *more: self.run_tool(
+            "names", spoiled, self.finished, "--input", own[0], "--withheld", withheld, *more
+        )
+        done = run(own[1], "--names", names)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("Oren", done.stdout + done.stderr)
+        report = json.loads(done.stdout)
+        counts = report["counts"]
+        self.assertGreater(counts["fixed"], 0)
+        self.assertEqual((counts["fixed"], counts["broken"]), (counts["occurrences"], 0))
+        self.assertEqual((report["baseline_share"], report["candidate_share"], report["narrow"]), (0, 100, True))
+        # A comparison is not a score, so it cannot be pooled as one.
+        path = self.root / "compared.json"
+        path.write_text(done.stdout, encoding="utf-8")
+        self.refused(self.run_tool("pool", path), "not_a_score")
+        self.refused(run(self.folders["surround"][1], "--names", names), "reference_mismatch")
+        names.write_text('{"Orrin": "lantern"}', encoding="utf-8")
+        self.refused(run(own[1], "--names", names), "invalid_names")
 
     def test_another_or_a_changed_reference_gives_no_score(self):
         other = self.folders["surround"][1]

@@ -2,8 +2,10 @@
 
     python3 tools/score_captions.py score CANDIDATE.ass --input DIR --withheld DIR > one.json
     python3 tools/score_captions.py pool one.json two.json
+    python3 tools/score_captions.py names BASE.ass CANDIDATE.ass --input DIR --withheld DIR --names NAMES.json
 
-Implements ``word-cues-v1`` and ``caption-agreement-v1``. Reports hold counts and times, never subtitle text or paths.
+Implements ``word-cues-v1``, ``caption-agreement-v1`` and ``name-lens-v1``. Reports hold counts and times, never
+subtitle text or paths.
 """
 
 import argparse
@@ -39,6 +41,7 @@ SHORT_MS = 1000
 OFFSET_MS = 500
 DRIFT_MS = 300
 DRIFT_STARTS = 50
+FEW_NAMES = 20
 
 
 class InvalidInput(ValueError):
@@ -246,27 +249,48 @@ def check_names(names):
     return spellings
 
 
-def score_names(ref, cand, pairs, spellings):
-    """Every listed name in the reference counts once, and only in an accepted spelling."""
+def find_names(words, spellings):
+    """``(first word, words, name)`` for every listed name, the longest spelling first. A word is used once."""
     longest = max((len(s.split()) for s in spellings), default=0)
-    where = {i: k for k, (i, _) in enumerate(pairs) if i is not None}
-    total = exact = missing = outside = i = 0
-    while i < len(ref):
-        for size in range(min(longest, len(ref) - i), 0, -1):
-            name = spellings.get(bare(ref[i : i + size]))
+    found, i = [], 0
+    while i < len(words):
+        for size in range(min(longest, len(words) - i), 0, -1):
+            name = spellings.get(bare(words[i : i + size]))
             if name:
-                span = pairs[where[i] : where[i + size - 1] + 1]
-                heard = [cand[j] for _, j in span if j is not None]
-                total += 1
-                missing += not heard
-                exact += bool(heard) and spellings.get(bare(heard)) == name
+                found.append((i, size, name))
                 i += size
                 break
         else:
-            word = ref[i]
-            outside += word.raw[0].isupper() and not word.opens and word.text.split("'")[0] != "i"
             i += 1
-    return {"total": total, "exact": exact, "missing": missing, "outside_list": outside}
+    return found
+
+
+def heard_names(ref, cand, pairs, spellings):
+    """Per listed name in the reference: its name, the candidate words at that place, and whether they spell it."""
+    where = {i: k for k, (i, _) in enumerate(pairs) if i is not None}
+    out = []
+    for i, size, name in find_names(ref, spellings):
+        # Words the candidate adds inside the name belong to it.
+        span = [j for _, j in pairs[where[i] : where[i + size - 1] + 1] if j is not None]
+        out.append((name, span, bool(span) and spellings.get(bare([cand[j] for j in span])) == name))
+    return out
+
+
+def score_names(ref, cand, pairs, spellings):
+    """Every listed name in the reference counts once, and only in an accepted spelling."""
+    heard = heard_names(ref, cand, pairs, spellings)
+    listed = {i + k for i, size, _ in find_names(ref, spellings) for k in range(size)}
+    outside = sum(
+        word.raw[0].isupper() and not word.opens and word.text.split("'")[0] != "i"
+        for i, word in enumerate(ref)
+        if i not in listed
+    )
+    return {
+        "total": len(heard),
+        "exact": sum(right for *_, right in heard),
+        "missing": sum(not span for _, span, _ in heard),
+        "outside_list": outside,
+    }
 
 
 def score_turns(ref, cand, matched, cards):
@@ -473,6 +497,46 @@ def score(candidate, reference, *, names=None, speech=None, fps=None, styles=Non
     }
 
 
+# --- name-lens-v1 -----------------------------------------------------------------------------------------------------
+
+
+def inserted_names(cand, heard, spellings):
+    """Listed names an arm writes where the reference has no such name left to match."""
+    free, inserted = set(range(len(heard))), 0
+    at = {j: n for n, (_, span, _) in enumerate(heard) for j in span}
+    for i, size, name in find_names(cand, spellings):
+        n = next((at[j] for j in range(i, i + size) if at.get(j) in free and heard[at[j]][0] == name), None)
+        if n is None:
+            inserted += 1
+        else:
+            free.remove(n)
+    return inserted
+
+
+def compare_names(baseline, candidate, reference, names, *, styles=None, reference_styles=None):
+    """What happened to each listed name of the reference between two arms, from the bytes of three ASS files."""
+    spellings = check_names(names)
+    ref = read_words(read_cards(reference, reference_styles)[0])
+    right, inserted = [], []
+    for data in (baseline, candidate):
+        arm = read_words(read_cards(data, styles)[0])
+        heard = heard_names(ref, arm, align([w.text for w in ref], [w.text for w in arm]), spellings)
+        right.append([one for *_, one in heard])
+        inserted.append(inserted_names(arm, heard, spellings))
+    states = Counter(zip(*right, strict=True))
+    fixed, broken = states[False, True], states[True, False]
+    return {
+        "occurrences": len(right[0]),
+        "fixed": fixed,
+        "broken": broken,
+        "kept_right": states[True, True],
+        "kept_wrong": states[False, False],
+        "net": fixed - broken,
+        "inserted_baseline": inserted[0],
+        "inserted_candidate": inserted[1],
+    }
+
+
 # --- pooling ----------------------------------------------------------------------------------------------------------
 
 
@@ -583,13 +647,48 @@ def load(path):
         raise InvalidInput("invalid_json") from None
 
 
-def one(args):
+def episode(args):
+    """The hidden reference, checked against the folder the tested system was given, with both records."""
     try:
         reference = Path(reference_for(args.input, args.withheld)).read_bytes()
         manifest = load(Path(args.input) / "manifest.json")
         record = load(Path(args.withheld) / "record.json")
+        return reference, manifest.get("condition"), record["input_sha256"], record["reference_sha256"]
     except (Refused, KeyError, TypeError, AttributeError):
         raise InvalidInput("reference_mismatch") from None
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def paired_names(args):
+    reference, condition, input_sha256, reference_sha256 = episode(args)
+    baseline, candidate = (Path(p).read_bytes() for p in (args.baseline, args.candidate))
+    names = load(args.names)
+    styles = [sorted(set(s or [])) for s in (args.style, args.reference_style)]
+    counts = compare_names(
+        baseline, candidate, reference, names, styles=args.style, reference_styles=args.reference_style
+    )
+    return {
+        "schema": "captionarr-names-v1",
+        "scorer": SCORER,
+        "lens": "name-lens-v1",
+        "condition": condition,
+        "input_sha256": input_sha256,
+        "reference_sha256": reference_sha256,
+        "baseline_sha256": digest(baseline),
+        "candidate_sha256": digest(candidate),
+        "settings_sha256": digest(json.dumps([names, *styles], sort_keys=True).encode()),
+        "counts": counts,
+        "baseline_share": share(counts["kept_right"] + counts["broken"], counts["occurrences"]),
+        "candidate_share": share(counts["kept_right"] + counts["fixed"], counts["occurrences"]),
+        "narrow": counts["occurrences"] < FEW_NAMES,
+    }
+
+
+def one(args):
+    reference, condition, input_sha256, reference_sha256 = episode(args)
     candidate = Path(args.candidate).read_bytes()
     names = load(args.names) if args.names else None
     speech = load(args.speech) if args.speech else None
@@ -607,12 +706,12 @@ def one(args):
     return {
         "schema": SCHEMA,
         "scorer": SCORER,
-        "condition": manifest.get("condition"),
-        "input_sha256": record["input_sha256"],
-        "reference_sha256": record["reference_sha256"],
-        "candidate_sha256": hashlib.sha256(candidate).hexdigest(),
+        "condition": condition,
+        "input_sha256": input_sha256,
+        "reference_sha256": reference_sha256,
+        "candidate_sha256": digest(candidate),
         # Names, speech and styles change the score, so two arms must share them. The candidate's style is among them.
-        "settings_sha256": hashlib.sha256(given.encode()).hexdigest(),
+        "settings_sha256": digest(given.encode()),
         "counts": counts,
         "scores": pool([counts]),
     }
@@ -651,9 +750,17 @@ def main():
     s.add_argument("--style", action="append", help="a dialogue style of the candidate")
     s.add_argument("--reference-style", action="append", help="a dialogue style of the reference")
     commands.add_parser("pool", help="pool the scores of several episodes").add_argument("reports", nargs="+")
+    n = commands.add_parser("names", help="show which names a candidate fixes, breaks or inserts against a baseline")
+    n.add_argument("baseline")
+    n.add_argument("candidate")
+    n.add_argument("--input", required=True, help="folder both systems were given")
+    n.add_argument("--withheld", required=True, help="folder with the hidden reference")
+    n.add_argument("--names", required=True, help='JSON file, {"name": ["other accepted spelling"]}')
+    n.add_argument("--style", action="append", help="a dialogue style of both subtitles")
+    n.add_argument("--reference-style", action="append", help="a dialogue style of the reference")
     args = parser.parse_args()
     try:
-        report = one(args) if args.command == "score" else many(args.reports)
+        report = {"score": one, "names": paired_names, "pool": lambda a: many(a.reports)}[args.command](args)
     except (InvalidInput, OSError) as problem:
         code = str(problem) if isinstance(problem, InvalidInput) else "unreadable_input"
         print(json.dumps({"error": code}), file=sys.stderr)
