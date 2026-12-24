@@ -288,6 +288,21 @@ class PooledNames(unittest.TestCase):
         self.assertEqual({s["decision"] for s in got["shows"]}, {"clear"})
         self.assertEqual((got["pooled"]["net"], got["pooled"]["net_95"][0], got["passes"]), (10, 0, False))
 
+    def test_an_episode_with_few_names_counts_but_does_not_judge_its_show(self):
+        harmed = [("f1", "s1", e, 0, 20, 380) for e in "ab"]
+        got = self.study(*harmed, ("f1", "s1", "c", 10, 0, 0))
+        show = got["shows"][0]
+        self.assertEqual((show["loss_pp"], show["loss_95"], show["decision"]), (5, [5, 5], "worse"))
+        self.assertEqual((show["episodes"], show["narrow_episodes"], show["occurrences"]), (3, 1, 810))
+        self.assertEqual((show["net"], got["pooled"]["net"]), (-30, -30))
+        # Twenty names are enough, and a narrow dub does not take the other dub of its source along.
+        show = self.study(("f1", "s1", "a", 0, 1, 19), ("f1", "s1", "b", 0, 1, 19), ("f1", "s1", "b", 0, 19, 0))
+        self.assertEqual((show["shows"][0]["loss_95"], show["shows"][0]["narrow_episodes"]), ([5, 5], 1))
+
+    def test_a_show_with_only_narrow_episodes_is_not_cleared(self):
+        show = self.study(*(("f1", "s1", e, 5, 0, 5) for e in "abc"))["shows"][0]
+        self.assertEqual((show["loss_pp"], show["loss_95"], show["decision"]), (None, None, "inconclusive"))
+
     def test_one_harmed_show_is_not_pooled_away(self):
         good = [(f"f{n}", f"s{n}", f"{n}{e}", 20, 0, 80) for n in range(4) for e in "ab"]
         self.assertTrue(self.study(*good)["passes"])
@@ -616,6 +631,8 @@ class CommandLine(unittest.TestCase):
             ({"lens": "other"}, "another_scorer"),
             ({"condition": "audio_only"}, "mixed_conditions"),
             ({"input_sha256": "elsewhere"}, "episode_not_in_cohort"),
+            ({"input_sha256": 5}, "not_a_name_comparison"),
+            ({"names_sha256": None}, "not_a_name_comparison"),
         ):
             with self.subTest(change=code):
                 broken.write_text(json.dumps(good | change), encoding="utf-8")
@@ -632,6 +649,14 @@ class CommandLine(unittest.TestCase):
             cohort.write_text(json.dumps(dict(list(study.items())[:listed])), encoding="utf-8")
             report = json.loads(run(*made[:4]).stdout)
             self.assertEqual((report["episodes_missing"], report["passes"]), (listed - 4, passes))
+        # One show has one list of names. Another show may have another.
+        for n, code in ((1, "names_differ_in_show"), (0, None)):
+            other = json.loads(made[n].read_text(encoding="utf-8")) | {"names_sha256": "0" * 64}
+            made[n].write_text(json.dumps(other), encoding="utf-8")
+            done = run(*made[:4])
+            self.assertEqual(done.returncode, 2 if code else 0, done.stderr)
+            if code:
+                self.refused(done, code)
         one, two = place.values()
         for wrong in (
             {},

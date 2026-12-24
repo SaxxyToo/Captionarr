@@ -588,14 +588,16 @@ def pool_names(episodes, max_show_loss):
     shows = []
     for show in sorted({place["show"] for place, _ in episodes}):
         part = [e for e in episodes if e[0]["show"] == show]
-        counts, report = row(part)
-        ends = interval(by_cluster(part, "source"), loss)
+        report = row(part)[1]
+        # An episode with few names counts, but a percentage of a few names must not judge its show.
+        sources = by_cluster([e for e in part if e[1]["occurrences"] >= FEW_NAMES], "source")
+        ends = interval(sources, loss)
         decision = "inconclusive"
         if ends and ends[0] > max_show_loss:
             decision = "worse"
         elif ends and ends[1] <= max_show_loss:
             decision = "clear"
-        point = loss(counts["occurrences"], counts["net"])
+        point = loss(*map(sum, zip(*sources, strict=True))) if sources else None
         shows.append(
             {"show": len(shows) + 1, **report, "loss_pp": shown(point), "loss_95": shown(ends), "decision": decision}
         )
@@ -758,6 +760,7 @@ def paired_names(args):
         "baseline_sha256": digest(baseline),
         "candidate_sha256": digest(candidate),
         "settings_sha256": digest(json.dumps([names, *styles], sort_keys=True).encode()),
+        "names_sha256": digest(json.dumps(names, sort_keys=True).encode()),
         "counts": counts,
         "baseline_share": share(counts["kept_right"] + counts["broken"], counts["occurrences"]),
         "candidate_share": share(counts["kept_right"] + counts["fixed"], counts["occurrences"]),
@@ -840,7 +843,7 @@ def many_names(args):
         raise InvalidInput("invalid_limit")
     cohort = check_cohort(load(args.cohort))
     reports = [load(p) for p in args.reports]
-    keys = {"scorer", "lens", "condition", "input_sha256", "counts"}
+    keys = {"scorer", "lens", "condition", "input_sha256", "names_sha256", "counts"}
     if not all(isinstance(r, dict) and r.get("schema") == NAMES_SCHEMA and keys <= r.keys() for r in reports):
         raise InvalidInput("not_a_name_comparison")
     if any((r["scorer"], r["lens"]) != (SCORER, LENS) for r in reports):
@@ -848,6 +851,12 @@ def many_names(args):
     one_condition(reports, "not_a_name_comparison")
     if not {r["input_sha256"] for r in reports} <= cohort.keys():
         raise InvalidInput("episode_not_in_cohort")
+    lists = {}
+    for r in reports:
+        if not isinstance(r["names_sha256"], str):
+            raise InvalidInput("not_a_name_comparison")
+        if lists.setdefault(cohort[r["input_sha256"]]["show"], r["names_sha256"]) != r["names_sha256"]:
+            raise InvalidInput("names_differ_in_show")
     result = pool_names([(cohort[r["input_sha256"]], check_counts(r["counts"])) for r in reports], args.max_show_loss)
     missing = len(cohort) - len(reports)
     return {
