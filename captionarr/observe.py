@@ -55,6 +55,7 @@ class Audio(Stream):
 class Observation:
     picture: Stream
     audio: tuple[Audio, ...]
+    state: tuple = field(default=(), compare=False, repr=False)  # of the file, as from :func:`state`
 
 
 def _probe(video) -> dict:
@@ -120,7 +121,8 @@ def _number(value) -> float:
         return 0.0
 
 
-def _state(video) -> tuple:
+def state(video) -> tuple:
+    """Changes with the file. It tells whether this is still the file that was observed, and identifies nothing."""
     s = os.stat(video)
     return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
 
@@ -129,7 +131,7 @@ def observe(video) -> Observation:
     """Raises :class:`Unusable` instead of describing a file that is damaged, still being copied or has no picture."""
     video = os.path.abspath(video)  # FFmpeg takes "part 1: name.mkv" for a protocol
     try:
-        before = _state(video)
+        before = state(video)
     except OSError as error:
         raise Unusable("unreadable", "the file cannot be opened") from error
     found = _probe(video)
@@ -146,7 +148,7 @@ def observe(video) -> Observation:
     if first + claimed - picture.end > max(SHORT_SECONDS, SHORT_SHARE * claimed):
         raise Unusable("incomplete_video", "the picture ends long before the length the file claims")
     try:
-        after = _state(video)
+        after = state(video)
     except OSError as error:
         raise Unusable("incomplete_video", "the file went away while it was read") from error
     if after != before:
@@ -163,4 +165,4 @@ def observe(video) -> Observation:
                 descriptive=bool(marks.get("visual_impaired") or marks.get("descriptions")),
             )
         )
-    return Observation(picture, tuple(tracks))
+    return Observation(picture, tuple(tracks), before)

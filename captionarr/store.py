@@ -373,8 +373,12 @@ class Store:
         tags = {r["language"] for r in self._all(f"SELECT language FROM track WHERE recording IN ({marks})", *group)}
         return set() if None in tags else tags
 
-    def answer(self, a: int, b: int, answer: str, by: str, evidence: str | None = None) -> None:
-        """Keeps a verdict on two recordings. A newer one replaces it, and ``unknown`` takes it back."""
+    def answer(
+        self, a: int, b: int, answer: str, by: str, evidence: str | None = None, *, if_open: bool = False
+    ) -> None:
+        """Keeps a verdict on two recordings. A newer one replaces it, and ``unknown`` takes it back.
+
+        With ``if_open`` nothing is written if the pair ever got a verdict, or if others decide it by now."""
         if answer not in ANSWERS or not by:
             raise StoreError("a verdict needs an answer and who gave it")
         a, b = sorted((a, b))
@@ -382,6 +386,8 @@ class Store:
             item = self._item_of(a)
             if a == b or item != self._item_of(b):
                 raise StoreError("a verdict compares two recordings of one item")
+            if if_open and (self.answered(a, b) or self.compare(a, b) != "unknown"):
+                return
             others = {pair: v for pair, v in self._verdicts(item).items() if pair != (a, b)}
             one, two = self._group(a, others), self._group(b, others)
             if (answer == "same" and self._apart(one, two, others)) or (answer == "other" and b in one):
@@ -390,6 +396,10 @@ class Store:
                 "INSERT INTO verdict (a, b, answer, given_by, evidence, created) VALUES (?, ?, ?, ?, ?, ?)",
                 *(a, b, answer, by, evidence, time.time()),
             )
+
+    def answered(self, a: int, b: int) -> bool:
+        """Whether anybody ever gave a verdict on exactly these two, also one that was taken back."""
+        return self._one("SELECT 1 FROM verdict WHERE a = ? AND b = ?", *sorted((a, b))) is not None
 
     # --- which dub is wanted ----------------------------------------------------------------------------------------
 
