@@ -37,6 +37,23 @@ flowchart TD
 | Publication | Destination ownership, prior and intended digest, verified installed digest, generation, recovery marker and player visibility. Missing or altered files invalidate delivery status. |
 | Job and cost | Requested action, stage, attempt, checkpoint, input revision, cancel state, reservation, settlement and evidence. A held budget cannot invalidate completed work. |
 
+### What identifies an episode
+
+[`captionarr/store.py`](../captionarr/store.py) keeps four things apart, because each changes on its own. The [decision and its alternatives](decisions/0007-identity-store.md) are recorded.
+
+| Record | What it is | What changes it |
+| --- | --- | --- |
+| `item` | The work and episode a person means, with external IDs | Nothing about a file |
+| `cut` | One picture, by a fingerprint of its packets and when they play | Another cut, or the picture encoded again |
+| `recording` | One audio stream, by a fingerprint of its packets | Another mix, another dub, or the sound encoded again |
+| `source` | One cut with its audio streams, their order, languages, offsets and packet times | Any of these |
+
+A path is only a dated sighting of a source. A renamed video keeps its item, and another video at a known path becomes a new source of the same item. A picture that is already known always decides over the path, and a caller that names another item for it gets a conflict. A file that is still being copied or cannot be read to its end is refused and recorded nowhere.
+
+A **performance** is the group of recordings that verdicts call the same spoken dub. Comparing two recordings gives `same`, `other` or `unknown`. Without a verdict the answer is `unknown`, except that recordings whose files name different languages are `other`. Language tags are brought to one form first, and a tag nobody can read counts as none. `unknown` means ask, never reuse. A verdict that contradicts an earlier one is refused, and every verdict can be taken back.
+
+Later records refer to a **recording**, never to a performance number, and ask for the performance when they compare. The planner's source is the cut and the performance of the chosen stream.
+
 Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
 
 ## Planning and scheduling

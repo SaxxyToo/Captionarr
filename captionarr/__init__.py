@@ -1,0 +1,1 @@
+"""Captionarr, the application."""
