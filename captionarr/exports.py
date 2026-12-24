@@ -119,10 +119,9 @@ def _delivered(store, destination, key):
     if not stream:
         return here, here
     item = db.execute("SELECT item FROM recording WHERE id = ?", (stream["recording"],)).fetchone()[0]
-    # Whatever was renamed to this place is newer than the last delivery here, so the newest one comes first.
-    found = [read("d.id = ?", one) for one in moved(store, destination, item)] + [here]
-    fitting = [row for row in found if row and compatible(store, row["desired_revision"], key)]
-    return here, (fitting or found)[0]
+    found = [read("d.id = ?", one) for one in moved(store, destination, item)] + ([here] if here else [])
+    fitting = [row for row in found if compatible(store, row["desired_revision"], key)]
+    return here, max(fitting or found, key=lambda row: row["id"], default=None)
 
 
 def _check(store, destination, key):

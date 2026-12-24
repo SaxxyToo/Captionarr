@@ -183,4 +183,33 @@ EXPORTS = (
     ("DROP TABLE export_copy",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS)
+# What was heard in one piece of a run, kept at once, so that a stopped run goes on at the next piece. No words is an
+# answer too. Bounds are samples, and ``sound`` is the digest of exactly what the recogniser was given.
+PIECES = (
+    (
+        """CREATE TABLE piece (
+            run INTEGER NOT NULL REFERENCES run (id), n INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
+            sound TEXT NOT NULL, words TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (run, n)
+        ) STRICT""",
+        *_fixed("piece", "run = NEW.run AND n = NEW.n"),
+    ),
+    ("DROP TABLE piece",),
+)
+
+# How a doubtful place was settled. ``question`` is everything the chooser was shown, with the heard text and all the
+# candidates; ``text`` is what these words are to be read as, which is the heard text unless the result is "replaced".
+DECISIONS = (
+    (
+        """CREATE TABLE decision (
+            id INTEGER PRIMARY KEY, transcript INTEGER NOT NULL REFERENCES transcript (id),
+            first INTEGER NOT NULL, last INTEGER NOT NULL, question TEXT NOT NULL, chooser TEXT,
+            result TEXT NOT NULL CHECK (result IN ('replaced', 'kept', 'refused', 'unavailable', 'no_chooser')),
+            text TEXT NOT NULL, why TEXT NOT NULL, created REAL NOT NULL
+        ) STRICT""",
+        "CREATE INDEX decision_transcript ON decision (transcript, first)",
+        *_fixed("decision", "id = NEW.id"),
+    ),
+    ("DROP TABLE decision",),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS)

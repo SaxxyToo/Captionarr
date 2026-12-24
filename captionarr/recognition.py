@@ -22,6 +22,10 @@ from dataclasses import asdict, dataclass, field, fields
 from .store import Store, StoreError, _writing
 
 
+class Finished(StoreError):
+    """The run already has its words, perhaps since a moment ago and from another worker."""
+
+
 @dataclass(frozen=True)
 class Request:
     """The inputs of one run as dispatched, not the defaults of the show. ``None`` means not known.
@@ -133,7 +137,7 @@ def finish(store: Store, run: int, words: Iterable[Word], chunks: Iterable[Chunk
         if not store._one("SELECT 1 FROM run WHERE id = ?", run):
             raise StoreError("there is no such run")
         if store._one("SELECT 1 FROM transcript WHERE run = ?", run):
-            raise StoreError("this run already has its words; begin another one")
+            raise Finished("this run already has its words; begin another one")
         transcript = store._add(
             "INSERT INTO transcript (run, chunks, words, created) VALUES (?, ?, ?, ?)",
             *(run, None if chunks is None else len(chunks), len(words), time.time()),

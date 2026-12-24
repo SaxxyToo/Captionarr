@@ -133,7 +133,7 @@ class Observing(unittest.TestCase):
 
     def test_a_file_that_changes_while_it_is_read_is_refused(self):
         with (
-            mock.patch("captionarr.observe._state", side_effect=[(1, 1, 10, 1), (1, 1, 11, 2)]),
+            mock.patch("captionarr.observe.state", side_effect=[(1, 1, 10, 1), (1, 1, 11, 2)]),
             self.assertRaises(Unusable) as caught,
         ):
             observe(FILES["stereo"])

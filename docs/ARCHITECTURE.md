@@ -54,6 +54,47 @@ A **performance** is the group of recordings that verdicts call the same spoken 
 
 Later records refer to a **recording**, never to a performance number, and ask for the performance when they compare. The planner's source is the cut and the performance of the chosen stream.
 
+### Which sound gets subtitles
+
+[`captionarr/selection.py`](../captionarr/selection.py) answers this for a recorded source. `observe(video)` reads the titles and marks of the audio streams together with their sound, and `select(store, source, seen)` returns the outputs or one question. If what was seen is not that source, because the file was replaced, it is refused. Otherwise the title of a commentary could land on the dub.
+
+| Stream | Class |
+| --- | --- |
+| Marked as commentary, or titled so | `commentary` |
+| Marked for the visually impaired, or titled as audio description | `descriptive` |
+| English by its tag | `dub` |
+| Another language by its tag | `other_language` |
+| No readable language, a title that contradicts the tag, or a title that says there is no speech | `unclear` |
+
+- The default mark and the order of the streams never decide. They are only shown.
+- One performance is one output with every mix of it in the file. Distinct dubs get an output each: `.eng` for the one known first, `.dub-<number>.eng` for the others.
+- Questions, each without outputs: `performance_unknown` with the pairs that need a verdict, `audio_unclear`, `chosen_dub_missing`, `no_english_audio` and `no_audio`. An unclear stream beside a dub is shown and does not stop the dub.
+- A choice made with `Store.choose` wins over every class. If a later file does not carry that dub, or it is not known, that is a question and never another dub.
+- Titles are read with every observation and not stored. They identify nothing.
+
+**Two mixes of one dub.** [`captionarr/sound.py`](../captionarr/sound.py) answers `performance_unknown` where the sound is clear. `settle(store, source, video, seen)` compares the levels in the band of voices over six minutes, in windows of ten seconds, at the shift of up to two seconds that fits best. Music is the same in every language, so the tenth of the windows that agree least decides.
+
+| Pairs from real files | Compared | From 0.80 |
+| --- | ---: | ---: |
+| Two English streams | 74 | 53 |
+| Another language and the English dub | 75, highest 0.71 | 0 |
+
+- From 0.80 the two are kept as `same`, given by `sound`, with the value as evidence. Everything else stays a question. A low value never means `other`. No real example of two different English dubs was available to test.
+- A pair that anybody ever answered is not compared, also if the answer was taken back. An answer that arrives while the sound is compared wins too: this is checked again in the transaction that writes the result.
+- The file has to be the one that was observed (`Observation.state`), before and after listening.
+
+### Episodes that already have captions
+
+[`captionarr/captions.py`](../captionarr/captions.py) applies [decision 0006](decisions/0006-existing-captions.md). The caller recognizes speech of the selected dub in `windows(length)`. `inside(video)` and `beside(store, video)` read the text tracks, and `judge(heard, tracks, windows, choice)` answers `process`, `skip` or `ask` with a verdict for each track.
+
+- **Tracks:** the subtitle streams and files that are English or do not say. Picture-based ones cannot be compared. Files that Captionarr published, by their bytes, and tracks with the mark of a generator never count.
+- **Score of a window:** the smaller of two shares, heard words found in the track and words of the track that were heard. Only runs of at least 4 words count, within 3 seconds.
+- **Score of a track:** the middle one of 12 windows of 30 seconds, so songs may spoil a few. From 0.80 it matches. Up to 0.74 is clearly different, but only if few of the heard words are in the track. If they are there and much of the shown text was not heard, the recognizer missed speech. That is a question, and so are values between the limits, fewer than 100 heard words in all, and speech in fewer than half of the windows.
+- **Captions for another cut** have the right words at other times. They are a question, because they do not fit this video.
+- **Origin of the limits:** 65 development episodes with 217 text tracks. [The measurement](https://github.com/SaxxyToo/Captionarr/issues/69) is on the issue. Shows with other dubs still have to confirm them. On 44 other episodes, all originally English, [the first version](https://github.com/SaxxyToo/Captionarr/pull/85) of the rule missed or doubted 8 of 44 official captions, and matched none of the captions of another episode. [The present one](https://github.com/SaxxyToo/Captionarr/pull/87) still recognizes 36 and asks about the other 8.
+
+Nothing is stored here. Keeping the user's choice is a later task.
+
 ### What was asked and what was heard
 
 [`captionarr/recognition.py`](../captionarr/recognition.py) writes a **run** before the recogniser is called and its **transcript** afterwards, whole or not at all. A run without a transcript never finished and is not offered for reuse. The database refuses to change, delete or extend these rows.
@@ -70,6 +111,41 @@ Later records refer to a **recording**, never to a performance number, and ask f
 - **Times** are stored as the recogniser gave them, from the start of the audio stream, and read from the start of the picture. Whoever decodes the audio must keep its gaps, or every time after a gap is wrong.
 - **Private:** the prompt and the words stay in the database. Errors and printed objects never hold them.
 
+### A speech pass that goes on where it stopped
+
+[`captionarr/speech.py`](../captionarr/speech.py) decodes one stream, cuts it into pieces and gives them to a recogniser one by one. The recogniser is a small interface: samples in, words with times out.
+
+| Step | Rule |
+| --- | --- |
+| Sound | 16 kHz, one channel, in a temporary folder. A gap becomes silence, and so do the samples that an encoder put in front and a decoder skips. In surround only the centre is heard. A file that is not the observed one, or a sound that is not as long as its stream, is refused |
+| Pieces | At most five minutes, cut at the quietest half second of the last minute. The same sound is always cut in the same way. Given windows must not overlap. One that is partly outside the sound is cut to it, and one without any sound is refused |
+| Checkpoint | A `piece` row holds the words of one piece, its bounds and a digest of its samples. No words is an answer too. It is written before the next piece starts and never changes |
+| Going on | The newest unfinished run with the same recognition identity continues at its first missing piece, if `Store.fits()` agrees and every kept piece has the bounds and samples of today. Otherwise a new run starts. An unknown input is never continued |
+| Stopping | `go_on` is called before decoding, before each piece and before the end. If `jobs.renew()` raises there, nothing more is heard and no transcript is written. A piece that was being heard at that moment is still kept, because it is evidence and not a delivery |
+| Finish | All pieces become one transcript in one transaction, with times from the start of the stream |
+
+[`captionarr/whisper.py`](../captionarr/whisper.py) is the first recogniser: faster-whisper on this computer, as an optional install with [`requirements-speech.txt`](../requirements-speech.txt).
+
+- **The model is a local folder** and nothing is ever downloaded. A missing file is named before anything is loaded. The revision is a digest of the names and bytes of its files, so the same model in another folder is the same model. Before and after every load the files are checked against the request. If they changed, the run stops before the piece is kept, and goes on when the same bytes are back.
+- **The processor or graphics card, the way of calculating and the seed** are part of the request, because each can change the words. If the library would calculate in another way than asked, the run stops.
+- **Every piece is heard for itself,** by a freshly loaded model with the same seed. A hard passage is decoded by chance, and that chance goes on inside a loaded model. With one model for all pieces, a run that went on differed by a few words from one that never stopped.
+
+### How a doubtful place is settled
+
+[`captionarr/repair.py`](../captionarr/repair.py) takes ranges of heard words with one or more things they could be instead, and lets a chooser pick one of them or keep what was heard. It never writes text of its own, because free rewriting put more wrong names in than it repaired ([evidence](https://github.com/SaxxyToo/DubTitlerr/issues/622)).
+
+| Part | Rule |
+| --- | --- |
+| Candidate | Comes from the glossary or from another hearing. A translation says what was meant and not what this dub says, so nothing can come from it |
+| What the chooser sees | The heard words, the rest of their sentence up to 12 words on each side, the candidates of this place, the reason for the doubt, and at most two translated lines of the same moment |
+| Answer | The place of one candidate, or keep. Anything else counts as keep and is stored as refused |
+| No chooser, or one that is away | Everything stays as heard and the subtitle is still made. A chooser that was away is asked again next time |
+| No candidate | No question. A stammer, a repeated word or informal spelling is never touched |
+| Marks | Quotes, commas and full stops around the words stay |
+| `decision` | One row for each question: everything that was shown, who chose, the result, the text and the explanation. It never changes. The same chooser is not asked again once it has answered. If two workers ask at the same moment, the first stored answer counts for both |
+
+`repair.readings()` names the ranges that are to be read differently. The heard words and their times stay as they are, and every range still points to them. A word that was never heard cannot be repaired here. That needs a second listen.
+
 Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
 
 ## Planning and scheduling
@@ -81,6 +157,33 @@ Derive a read-only plan from the requested action, revision evidence and observe
 Deduplicate requests by item, performance, action and desired revision. Record a monotonic publication generation. A worker finishing late may retain useful evidence but cannot replace a newer result. Limit concurrency by stage, explicit maxima, VRAM, storage, provider capacity and playback. Prefer manual and newly arriving work, consider missing tracks and viewing, then age work to avoid starvation. Support reordering. Default to active processing after activation, honor quiet windows and reduce contention during streaming, especially transcoding. Use conservative limits if telemetry is missing.
 
 Checkpoint transcription chunks and repair batches. Pause at a safe boundary. Cancellation must fence old workers and protect an in-flight delivery. Resume only compatible checkpoints. Use estimates and reservations per episode, day and month across providers. Hold unpriced paid work when a cap cannot be honored. Reconcile unknown charges before retry. Continue independent jobs. A fallback must satisfy consent, approved provider order, budget and quality requirements.
+
+### Quiet windows and playback signals (C60 and C63)
+
+For each competing stage, evaluate the following rules in order before admitting work and at safe checkpoints.
+Keep the queue and checkpoints intact. Never interrupt a publication or release a reservation by guessing that work stopped.
+
+1. Respect pauses, consent, budget, capacity and resource limits first. Priority cannot bypass them.
+2. During an explicit processing quiet window, defer even a new episode. Use the configured local time zone,
+   including the start and excluding the end. A window crossing midnight continues into the next day.
+   Notification quiet hours are independent.
+3. With no player integration, use only the quiet window and normal configured limits. Do not infer activity
+   from a process name or poll for players. With integration enabled, use fresh aggregate playback and
+   transcoding counts. Any transcode takes precedence over direct play. Treat stale, unavailable or
+   inconsistent readings as unknown and display that state.
+4. Apply the table to stages that compete for playback resources. Other work remains eligible under steps 1 and 2.
+   A single slot means one competing stage across the instance, including work already running.
+
+| Playback signal | Ordinary queue | Newly arrived high-priority episode |
+|---|---|---|
+| Not configured or fresh idle | Normal limits | Normal limits |
+| Unknown | At most one slot | At most one slot |
+| Direct play only | Defer | Use one free slot and record `new_episode_during_playback` |
+| Transcoding | Defer | Defer |
+
+Show the decision and reason on the job. Log a priority exception once per admission with the internal job ID,
+stage, time and aggregate playback state. Omit player identities, titles and paths. Reevaluate when a window,
+signal or available capacity changes. Age deferred work when normal admission resumes.
 
 ## Speech and text
 
@@ -105,7 +208,7 @@ Keep original words, personal edits, important revisions, current and rollback e
 
 ## Renamed sidecars
 
-A library manager often renames a video and its subtitle together. The publisher treats a file at a new place as its own only if its bytes equal the last verified delivery somewhere else for the same item, and that file is gone from there. The recording may differ, because a better release often brings a new name and new audio at once. It must also be newer than our last delivery at this place for the same item, so an older text never comes back as the current one. It may then be replaced like any other owned sidecar. An edited file, a copy whose original is still in place, the text of another item, and an old place that cannot be read all stay refused.
+A library manager often renames a video and its subtitle together. The publisher treats a file at a new place as its own only if its bytes equal the last verified delivery somewhere else for the same item, and that file is gone from there. The recording may differ, because a better release often brings a new name and new audio at once. It must also be newer than our last delivery of the same recording at this place, so an older text never comes back as the current one. It may then be replaced like any other owned sidecar. An edited file, a copy whose original is still in place, the text of another item, and an old place that cannot be read all stay refused.
 
 `exports.inspect` follows the same rename, and asks one thing more: the video must be gone from its old place too. A file with our text under another name, while the video stayed, is somebody's copy. A renamed subtitle is then `skip`, or `restore` if it was lost after the rename, under the rules of the next section.
 

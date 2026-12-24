@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 from .languages import language
@@ -44,17 +44,23 @@ class Audio(Stream):
     position: int  # place among the audio streams of this file
     language: str | None
     channels: int
+    # What the file says about the sound. It identifies nothing, is never stored, and a title stays out of messages.
+    title: str = field(default="", repr=False)
+    default: bool = False
+    comment: bool = False
+    descriptive: bool = False
 
 
 @dataclass(frozen=True)
 class Observation:
     picture: Stream
     audio: tuple[Audio, ...]
+    state: tuple = field(default=(), compare=False, repr=False)  # of the file, as from :func:`state`
 
 
 def _probe(video) -> dict:
-    show = "format=format_name,duration,start_time:stream=codec_type,channels:stream_tags=language"
-    show += ":stream_disposition=attached_pic"
+    show = "format=format_name,duration,start_time:stream=codec_type,channels:stream_tags=language,title"
+    show += ":stream_disposition=attached_pic,default,comment,visual_impaired,descriptions"
     args = ["ffprobe", "-v", "error", "-show_entries", show, "-of", "json", video]
     done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
     if done.returncode:
@@ -115,7 +121,8 @@ def _number(value) -> float:
         return 0.0
 
 
-def _state(video) -> tuple:
+def state(video) -> tuple:
+    """Changes with the file. It tells whether this is still the file that was observed, and identifies nothing."""
     s = os.stat(video)
     return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
 
@@ -124,7 +131,7 @@ def observe(video) -> Observation:
     """Raises :class:`Unusable` instead of describing a file that is damaged, still being copied or has no picture."""
     video = os.path.abspath(video)  # FFmpeg takes "part 1: name.mkv" for a protocol
     try:
-        before = _state(video)
+        before = state(video)
     except OSError as error:
         raise Unusable("unreadable", "the file cannot be opened") from error
     found = _probe(video)
@@ -141,13 +148,21 @@ def observe(video) -> Observation:
     if first + claimed - picture.end > max(SHORT_SECONDS, SHORT_SHARE * claimed):
         raise Unusable("incomplete_video", "the picture ends long before the length the file claims")
     try:
-        after = _state(video)
+        after = state(video)
     except OSError as error:
         raise Unusable("incomplete_video", "the file went away while it was read") from error
     if after != before:
         raise Unusable("incomplete_video", "the file changed while it was read")
     tracks = []
     for n, (s, a) in enumerate(zip(sound, audio, strict=True)):
-        spoken = language(s.get("tags", {}).get("language"))
-        tracks.append(Audio(a.fingerprint, a.start, a.end, a.marks, n, spoken, int(s.get("channels") or 0)))
-    return Observation(picture, tuple(tracks))
+        tags, marks = s.get("tags", {}), s.get("disposition", {})
+        tracks.append(
+            Audio(
+                *(a.fingerprint, a.start, a.end, a.marks, n, language(tags.get("language")), int(s.get("channels") or 0)),
+                title=str(tags.get("title") or ""),
+                default=bool(marks.get("default")),
+                comment=bool(marks.get("comment")),
+                descriptive=bool(marks.get("visual_impaired") or marks.get("descriptions")),
+            )
+        )
+    return Observation(picture, tuple(tracks), before)

@@ -193,17 +193,24 @@ class Store:
 
     def _source(self, cut: int, seen: Observation) -> int | None:
         """The source of this cut with exactly these audio streams, in this order and at these times."""
-        for row in self._all("SELECT id FROM source WHERE cut = ? ORDER BY id", cut):
-            old = self._tracks(row["id"])
-            if len(old) == len(seen.audio) and all(
-                a["fingerprint"] == b.fingerprint
-                and a["language"] == b.language
-                and _near([a["offset"] * 1000], [(b.start - seen.picture.start) * 1000])
-                and _near(json.loads(a["marks"]), b.marks)
-                for a, b in zip(old, seen.audio, strict=True)
-            ):
-                return row["id"]
-        return None
+        rows = self._all("SELECT id FROM source WHERE cut = ? ORDER BY id", cut)
+        return next((row["id"] for row in rows if self._carries(row["id"], seen)), None)
+
+    def _carries(self, source: int, seen: Observation) -> bool:
+        old = self._tracks(source)
+        return len(old) == len(seen.audio) and all(
+            a["fingerprint"] == b.fingerprint
+            and a["language"] == b.language
+            and _near([a["offset"] * 1000], [(b.start - seen.picture.start) * 1000])
+            and _near(json.loads(a["marks"]), b.marks)
+            for a, b in zip(old, seen.audio, strict=True)
+        )
+
+    def is_source(self, source: int, seen: Observation) -> bool:
+        """Whether ``seen`` is this recorded source: the same picture, and the same audio streams in the same order."""
+        cut = self._one("SELECT fingerprint, marks FROM cut WHERE id = ?", self.cut_of(source))
+        picture = cut["fingerprint"] == seen.picture.fingerprint and _near(json.loads(cut["marks"]), seen.picture.marks)
+        return picture and self._carries(source, seen)
 
     def record(self, path, seen: Observation, item: int | None = None) -> Seen:
         """Notes that ``path`` holds this video now.
@@ -366,8 +373,12 @@ class Store:
         tags = {r["language"] for r in self._all(f"SELECT language FROM track WHERE recording IN ({marks})", *group)}
         return set() if None in tags else tags
 
-    def answer(self, a: int, b: int, answer: str, by: str, evidence: str | None = None) -> None:
-        """Keeps a verdict on two recordings. A newer one replaces it, and ``unknown`` takes it back."""
+    def answer(
+        self, a: int, b: int, answer: str, by: str, evidence: str | None = None, *, if_open: bool = False
+    ) -> None:
+        """Keeps a verdict on two recordings. A newer one replaces it, and ``unknown`` takes it back.
+
+        With ``if_open`` nothing is written if the pair ever got a verdict, or if others decide it by now."""
         if answer not in ANSWERS or not by:
             raise StoreError("a verdict needs an answer and who gave it")
         a, b = sorted((a, b))
@@ -375,6 +386,8 @@ class Store:
             item = self._item_of(a)
             if a == b or item != self._item_of(b):
                 raise StoreError("a verdict compares two recordings of one item")
+            if if_open and (self.answered(a, b) or self.compare(a, b) != "unknown"):
+                return
             others = {pair: v for pair, v in self._verdicts(item).items() if pair != (a, b)}
             one, two = self._group(a, others), self._group(b, others)
             if (answer == "same" and self._apart(one, two, others)) or (answer == "other" and b in one):
@@ -383,6 +396,10 @@ class Store:
                 "INSERT INTO verdict (a, b, answer, given_by, evidence, created) VALUES (?, ?, ?, ?, ?, ?)",
                 *(a, b, answer, by, evidence, time.time()),
             )
+
+    def answered(self, a: int, b: int) -> bool:
+        """Whether anybody ever gave a verdict on exactly these two, also one that was taken back."""
+        return self._one("SELECT 1 FROM verdict WHERE a = ? AND b = ?", *sorted((a, b))) is not None
 
     # --- which dub is wanted ----------------------------------------------------------------------------------------
 
@@ -396,13 +413,20 @@ class Store:
                 *(item, recording, by, time.time()),
             )
 
-    def chosen(self, source: int) -> list[int]:
-        """Positions of the audio streams that carry the chosen dub. Empty if none does, or if it is not known."""
-        row = self._one(
+    def _choice(self, source: int):
+        return self._one(
             "SELECT h.recording FROM choice h JOIN cut c ON c.item = h.item JOIN source s ON s.cut = c.id"
             " WHERE s.id = ? ORDER BY h.id DESC LIMIT 1",
             source,
         )
+
+    def has_choice(self, source: int) -> bool:
+        """Whether a dub was chosen for this item, also when this file does not carry it."""
+        return self._choice(source) is not None
+
+    def chosen(self, source: int) -> list[int]:
+        """Positions of the audio streams that carry the chosen dub. Empty if none does, or if it is not known."""
+        row = self._choice(source)
         if not row:
             return []
         return [n for n, r in enumerate(self.recordings(source)) if self.compare(row["recording"], r) == "same"]

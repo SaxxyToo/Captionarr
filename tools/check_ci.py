@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,17 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
 TOOL_EXEMPTIONS = {"__init__", "check_ci"}
+MEDIA_SUFFIXES = {
+    ".mkv", ".mks", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".mpg",
+    ".m2ts", ".mka", ".mp3", ".flac", ".wav", ".m4a", ".m4b", ".aac", ".ac3",
+    ".eac3", ".dts", ".wma", ".ogg", ".opus",
+    ".ass", ".ssa", ".srt", ".vtt", ".ttml", ".smi", ".sup", ".idx", ".sub",
+}
+ALLOWED_MEDIA = {
+    "tests/fixtures/media/tone.wav": "f9bbe28bc5af66266961c931e2cd7ae4b6c3f863428ef2b1ade242690c42d327",
+    "tests/fixtures/media/tone.ass": "dd72ef43d16d14bff0ae390cb4e9c4a40c461e0004765ca6935fa69e1d05f8ef",
+}
+SKIPPED_DIRS = {".git", "__pycache__", ".venv", "node_modules"}
 REMOVAL_LINE = re.compile(r"^\s*Removes?\s+test:\s+`?(tests/[\w./-]+\.py)`?\.?\s*$", re.I)
 
 
@@ -88,6 +100,91 @@ def check_links():
                     errors += 1
     print(f"Markdown: {count} internal links, {errors} failures", flush=True)
     return not errors
+
+
+def media_signature(head):
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return True
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return True
+    if head[:4] == b"RIFF" and head[8:12] in (b"WAVE", b"AVI "):
+        return True
+    if head[:4] in (b"fLaC", b"OggS"):
+        return True
+    if len(head) >= 389:
+        if head[0] == 0x47 and head[188] == 0x47 and head[376] == 0x47:
+            return True
+        if head[4] == 0x47 and head[196] == 0x47 and head[388] == 0x47:
+            return True
+    return False
+
+
+def subtitle_signature(head):
+    try:
+        text = head.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = head.decode("latin-1", "ignore")
+    body = text.lstrip(" \t\r\n\ufeff")
+    low = body[:16].lower()
+    if low.startswith("[script info]") or body[:6].upper() == "WEBVTT":
+        return True
+    lines = body.splitlines()
+    for index in range(min(len(lines) - 1, 4)):
+        if re.fullmatch(r"\s*\d{1,5}\s*", lines[index]) and re.match(
+            r"^\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}",
+            lines[index + 1],
+        ):
+            return True
+    return False
+
+
+def media_files(root):
+    root = Path(root).resolve()
+    if (root / ".git").exists():
+        done = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            capture_output=True, text=True, check=False,
+        )
+        if done.returncode == 0:
+            return [root / name for name in done.stdout.split("\0") if name]
+    found = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIPPED_DIRS)
+        found.extend(Path(base) / name for name in sorted(files))
+    return found
+
+
+def media_problems(root=ROOT):
+    root = Path(root).resolve()
+    bad = []
+    for path in media_files(root):
+        if path.is_symlink() or not path.is_file():
+            continue
+        relative = path.relative_to(root).as_posix()
+        try:
+            with open(path, "rb") as handle:
+                head = handle.read(1024)
+        except OSError:
+            continue
+        if relative in ALLOWED_MEDIA:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != ALLOWED_MEDIA[relative]:
+                bad.append(f"allowlisted media fixture changed: {relative}")
+            continue
+        if subtitle_signature(head):
+            bad.append(f"media file not allowed: {relative} (subtitle text)")
+        elif path.suffix.lower() in MEDIA_SUFFIXES:
+            bad.append(f"media file not allowed: {relative}")
+        elif media_signature(head):
+            bad.append(f"media signature in a non-media file: {relative}")
+    return bad
+
+
+def check_media():
+    problems = media_problems()
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return not problems
 
 
 def modules(suite):
@@ -267,7 +364,7 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     base = args.base or os.environ.get("CHECK_CI_BASE") or None
-    return 0 if check_links() and run_tests(base) else 1
+    return 0 if check_links() and check_media() and run_tests(base) else 1
 
 
 if __name__ == "__main__":
