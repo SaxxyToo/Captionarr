@@ -3,9 +3,11 @@
 import hashlib
 import json
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -22,6 +24,7 @@ import json, sys
 sys.path.insert(0, {tools!r})
 import provision_model
 provision_model.MODELS.update(json.loads({catalogue!r}))
+{before}
 sys.exit(provision_model.main(sys.argv[1:]))
 """
 
@@ -30,7 +33,7 @@ def catalogue(files=None):
     return {"fixture": {"repo": "acme/speech", "commit": COMMIT, "files": dict(FILES if files is None else files)}}
 
 
-class ProvisionTest(unittest.TestCase):
+class Imaginary(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory()
         self.addCleanup(self.work.cleanup)
@@ -46,11 +49,11 @@ class ProvisionTest(unittest.TestCase):
         for name, body in (BODY if files is None else files).items():
             (where / name).write_bytes(body)
 
-    def run_tool(self, *args, said=None):
+    def run_tool(self, *args, said=None, before=""):
         """Run the real tool against an imaginary catalogue and return what a person would see."""
         driver = DRIVER.replace("{tools!r}", repr(str(ROOT / "tools"))).replace(
             "{catalogue!r}", repr(json.dumps(catalogue() if said is None else said))
-        )
+        ).replace("{before}", before)
         return subprocess.run(
             [sys.executable, "-c", driver, *args], cwd=self.dir, text=True, capture_output=True, check=False
         )
@@ -58,6 +61,8 @@ class ProvisionTest(unittest.TestCase):
     def fetched(self):
         return self.run_tool("fixture", "--into", "models", "--source", str(self.mirror))
 
+
+class ProvisionTest(Imaginary):
     def test_the_catalogue_says_what_each_model_costs(self):
         said = subprocess.run([sys.executable, str(TOOL), "--list"], text=True, capture_output=True, check=True)
         self.assertIn("large-v3", said.stdout)
@@ -160,6 +165,104 @@ class ProvisionTest(unittest.TestCase):
         said = self.run_tool("--check", "fixture", "--into", "models")
         self.assertEqual(said.returncode, 1)
         self.assertIn("tokenizer.json", said.stderr)
+
+
+class FailureTest(Imaginary):
+    """Whatever fails, the answer is one line without a path, and a model that worked still works."""
+
+    def refused(self, *args, **more):
+        said = self.run_tool(*args, **more)
+        self.assertEqual(said.returncode, 1, said.stdout + said.stderr)
+        self.assertTrue(said.stderr.startswith("refused: "), said.stderr)
+        self.assertEqual(len(said.stderr.splitlines()), 1, said.stderr)
+        self.assertNotIn(self.work.name, said.stderr)
+        return said.stderr
+
+    def passes_check(self):
+        said = self.run_tool("--check", "fixture", "--into", "models")
+        self.assertEqual(said.returncode, 0, said.stderr)
+
+    def left(self):
+        return sorted(one.name for one in (self.dir / "models").iterdir())
+
+    def stop(self, source, how):
+        """Let one of the renames go wrong: the one that moves ``source``."""
+        return (
+            "import os, errno\nreal = os.replace\ndef broken(a, b):\n"
+            f"    if os.path.basename(a) == {source!r}: {how}\n    return real(a, b)\nos.replace = broken"
+        )
+
+    def test_the_old_model_survives_a_last_step_that_fails(self):
+        self.assertEqual(self.fetched().returncode, 0)
+        kept = self.dir / "models/fixture/mark"
+        for source in (".fixture", ".fixture.json"):  # the new model, and then its record
+            with self.subTest(source=source):
+                kept.write_text("old")
+                full = self.stop(source, "raise OSError(errno.ENOSPC, 'No space left on device', str(a))")
+                again = ("fixture", "--into", "models", "--source", str(self.mirror), "--force")
+                self.assertIn("No space left", self.refused(*again, before=full))
+                self.assertEqual(self.left(), ["fixture", "fixture.json"])
+                self.assertTrue(kept.exists())
+                kept.unlink()
+                self.passes_check()
+
+    def test_a_first_fetch_whose_last_step_fails_leaves_nothing(self):
+        for source in (".fixture", ".fixture.json"):
+            with self.subTest(source=source):
+                full = self.stop(source, "raise OSError(errno.ENOSPC, 'No space left on device', str(a))")
+                self.refused("fixture", "--into", "models", "--source", str(self.mirror), before=full)
+                self.assertEqual(self.left(), [])
+
+    def test_a_run_that_was_killed_in_the_last_step_gives_the_old_model_back(self):
+        for source in (".fixture", ".fixture.json"):
+            with self.subTest(source=source):
+                shutil.rmtree(self.dir / "models", ignore_errors=True)
+                self.assertEqual(self.fetched().returncode, 0)
+                (self.dir / "models/fixture/mark").write_text("old")
+                again = ("fixture", "--into", "models", "--source", str(self.mirror), "--force")
+                self.assertEqual(self.run_tool(*again, before=self.stop(source, "os._exit(9)")).returncode, 9)
+                self.assertIn("already there", self.refused("fixture", "--into", "models"))
+                self.assertTrue((self.dir / "models/fixture/mark").exists())
+                self.assertEqual(self.run_tool(*again).returncode, 0)
+                self.assertEqual(self.left(), ["fixture", "fixture.json"])
+                self.passes_check()
+
+    def test_places_that_cannot_be_used(self):
+        self.assertIn("No such file", self.refused("fixture", "--into", "models", "--source", str(self.dir / "gone")))
+        (self.dir / "file").write_text("not a folder")
+        self.refused("fixture", "--into", "file/models", "--source", str(self.mirror))
+        self.refused("fixture", "--into", "models", "--source", "http://[")
+        (self.dir / "elsewhere").mkdir()
+        (self.dir / "elsewhere/mine").write_text("kept")
+        (self.dir / "models").mkdir(exist_ok=True)
+        (self.dir / "models/fixture").symlink_to(self.dir / "elsewhere")
+        self.assertIn("link", self.refused("fixture", "--into", "models", "--source", str(self.mirror), "--force"))
+        self.assertEqual((self.dir / "elsewhere/mine").read_text(), "kept")
+
+    def test_a_server_that_breaks_off(self):
+        for name, answer in (
+            ("no HTTP", b"hello\r\n\r\n"),
+            ("inside a chunk", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nff\r\nabc"),
+        ):
+            with self.subTest(name), socket.create_server(("127.0.0.1", 0)) as server:
+
+                def serve(server=server, answer=answer):
+                    with server.accept()[0] as line:
+                        line.recv(65536)
+                        line.sendall(answer)
+
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+                self.refused("fixture", "--into", "models", "--source", f"http://127.0.0.1:{server.getsockname()[1]}")
+                thread.join(10)
+                self.assertEqual(self.left(), [])
+
+    def test_records_that_are_json_and_no_record(self):
+        self.assertEqual(self.fetched().returncode, 0)
+        for text in ("[]", "3", '{"digest": "0", "files": []}', '{"digest": "0", "files": {"model.bin": 3}}'):
+            with self.subTest(text):
+                (self.dir / "models/fixture.json").write_text(text)
+                self.assertIn("cannot be read", self.refused("--check", "fixture", "--into", "models"))
 
 
 class CatalogueTest(unittest.TestCase):

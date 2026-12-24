@@ -78,14 +78,15 @@ place, `whisper.Whisper(folder).request().revision` begins `8d64e4da…` for `sm
 missing file is an error before anything is loaded rather than a quiet download.
 
 A failed fetch says which file and why — a wrong length, a wrong digest, an HTTP status — and leaves nothing
-behind, so the same command run again is the remedy rather than being refused as "already there".
+behind, so the same command run again is the remedy rather than being refused as "already there". With `--force`,
+the old model and its record stay until the new ones are in place, and come back if that fails.
 
 ## 3. Say whether it works
 
 ```console
 $ python3 -B tools/check_install.py --model models/small --state state
 ok  ffprobe and ffmpeg are on the path
-ok  a model of 463 MiB
+ok  a model of 464 MiB, all 4 files there
 ok  faster-whisper and ctranslate2 are installed
 ok  the state folder can be written
 ```
@@ -93,10 +94,15 @@ ok  the state folder can be written
 The exit status is 0 when every line says `ok` and 1 when any says `missing`, which is what a container health
 check reads. It loads no model and hashes nothing: it answers "is it there", not "is it any good".
 
+Which files a model needs comes from the record beside its folder, with their sizes, or else from the catalogue
+if the folder has a name from there. For any other folder the line says that only three files were looked at.
+
 | Line | What it means | What to do |
 | --- | --- | --- |
 | `missing: ffmpeg` | a program is not on `PATH` | install FFmpeg, or fix `PATH` |
 | `the model has no tokenizer.json` | not a model folder the library accepts | provision it again, or point `--model` at the right folder |
+| `the model's model.bin has … bytes where its record says …` | the file was changed or cut short | provision it again with `--force` |
+| `the record of … cannot be read` | the file `<name>.json` beside the folder is damaged | provision it again with `--force` |
 | `the model's model.bin is empty` | a download that did not finish | provision it again with the same name |
 | `faster_whisper is not installed` | a model was asked for, so speech is expected | `python3 -m pip install -r requirements-speech.txt` |
 | `the state folder cannot be written` | a run could not keep anything | give the folder to the user that runs Captionarr |
