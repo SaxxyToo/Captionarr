@@ -391,6 +391,10 @@ class Store:
                 *(a, b, answer, by, evidence, time.time()),
             )
 
+    def answered(self, a: int, b: int) -> bool:
+        """Whether anybody ever gave a verdict on exactly these two, also one that was taken back."""
+        return self._one("SELECT 1 FROM verdict WHERE a = ? AND b = ?", *sorted((a, b))) is not None
+
     # --- which dub is wanted ----------------------------------------------------------------------------------------
 
     def choose(self, item: int, recording: int, by: str) -> None:
