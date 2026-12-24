@@ -49,13 +49,20 @@ python3 tools/score_captions.py pool one.json two.json
 
 [Two DubTitlerr versions on the same made-up episodes](predecessor-replay.md) show a known failure and its safe result. It compares states only, no captions are scored.
 
+## Descriptive records
+
+These measure without comparing under a protocol. They give no verdict.
+
+| Record | What | Episodes | Word error |
+| --- | --- | --- | --- |
+| [First complete build](2026-12-24-first-build.md) | Captionarr `a1c085b` beside stored DubTitlerr results | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | 9.44% and 6.10% |
+
 ## Reviewed comparisons
 
 Append one dated row for each reviewed comparison.
 
 | Run ID | Revision pair | Population and exclusions | Outcome | Record |
 | --- | --- | --- | --- | --- |
-| `first-build-2026-12-24`, **descriptive only** | Captionarr `a1c085b`, stored DubTitlerr results | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | No verdict. Word error 9.44% and 6.10%, names 64.95% and 90.36% | [First complete build](2026-12-24-first-build.md) |
 
 Before planning a run, read [what DubTitlerr already tested](predecessor-results.md). Those results are leads and do not belong in this register.
 

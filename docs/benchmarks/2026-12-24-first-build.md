@@ -24,7 +24,9 @@ No reference was empty.
 
 ## Results
 
-129,913 reference words and 2,967 places with a name, pooled.
+129,913 reference words, pooled. That is what is scored, after the words listed below were left out.
+
+**Names are not measured here.** The plan's names list was taken from the hidden references, and [the rules](AGENTS.md) keep them out of any choice of names. Counting names needs a list from another source and a new run.
 
 | Measure | Captionarr | DubTitlerr before repair | DubTitlerr finished |
 | --- | ---: | ---: | ---: |
@@ -32,10 +34,8 @@ No reference was empty.
 | · missing | 2.63% | 2.64% | 2.80% |
 | · extra | 3.79% | 2.12% | 1.28% |
 | · wrong | 3.02% | 2.55% | 2.01% |
-| Names spelled right | 64.95% | 83.72% | 90.36% |
-| Names absent | 129 | 116 | 114 |
 
-The rest compares finished subtitles only.
+The rest compares finished subtitles only. The last column gives the captions' own value where one exists. Drift and moving are separate checks of [caption agreement v1](caption-agreement-v1.md), so an episode can fail one and pass the other.
 
 | Measure | Captionarr | DubTitlerr finished | Captions |
 | --- | ---: | ---: | ---: |
@@ -44,9 +44,10 @@ The rest compares finished subtitles only.
 | Same capitals | 96.06% | 97.82% | |
 | Starts within 0.25 s | 46.41% | 77.27% | |
 | Ends within 0.25 s | 53.26% | 59.73% | |
-| Starts, without drifting episodes | 47.77% of 38 episodes | 80.29% of 48 | |
-| Ends, without drifting episodes | 55.05% | 62.30% | |
-| Episodes moved as a whole | 10 | 9 | |
+| Episodes that do not drift | 38 of 56 | 48 of 56 | |
+| Starts within 0.25 s, in those | 47.77% | 80.29% | |
+| Ends within 0.25 s, in those | 55.05% | 62.30% | |
+| Episodes moved as a whole by over 0.5 s | 10 | 9 | |
 | Starts left out, own and captions' | 4,511 and 6,854 | 3,777 and 4,849 | |
 | Ends left out, own and captions' | 4,253 and 6,596 | 3,372 and 4,444 | |
 | Card breaks, F1 | 78.65 | 85.10 | |
@@ -57,25 +58,25 @@ The rest compares finished subtitles only.
 | Characters a second, median and 95th percentile | 13.6 and 20.6 | 14.6 and 21.2 | |
 | Lines over 42 characters (cards) | 3 | 2 | |
 | Speaker changes shown apart | 109 of 207 | 140 of 214 | |
-| False dashes | 30 of 30 | none judged | |
+| Dashes: shown, judged, false | 40, 30, 30 | 0, 0, 0 | |
 
 **Left out of the word scores:** 8,803 words of the references (2,270 by style, 166 songs, 6,075 descriptions, 292 labels), the same for every side. Of the subtitles, 20 events without words for Captionarr, and 39 events with 213 song words for DubTitlerr finished. Captionarr marks no songs, so any it hears count as extra words.
 
 ## Per show
 
-| Show | Episodes | Name places | Word error: Captionarr, before repair, finished | Names right: the same three |
-| ---: | ---: | ---: | --- | --- |
-| 1 | 4 | 133 | 22.49, 20.81, 19.80 | 76.69, 85.71, 87.22 |
-| 2 | 4 | 122 | 13.28, 10.60, 9.43 | 45.90, 81.15, 87.70 |
-| 3 | 8 | 748 | 7.85, 5.76, 4.90 | 77.94, 89.04, 91.58 |
-| 4 | 4 | 370 | 5.76, 5.97, 4.29 | 79.73, 93.78, 97.57 |
-| 5 | 4 | 226 | 10.00, 8.46, 7.22 | 61.50, 74.34, 77.88 |
-| 6 | 3 | 52 | 8.78, 4.43, 2.63 | 19.23, 86.54, 96.15 |
-| 7 | 7 | 328 | 5.77, 4.43, 4.04 | 60.37, 83.23, 89.94 |
-| 8 | 4 | 254 | 6.96, 6.16, 4.63 | 46.06, 73.23, 88.19 |
-| 9 | 8 | 475 | 12.00, 8.17, 5.72 | 64.00, 76.63, 88.00 |
-| 10 | 4 | 75 | 4.44, 3.05, 2.37 | 20.00, 82.67, 100.00 |
-| 11 | 6 | 184 | 11.02, 7.38, 6.72 | 58.70, 86.96, 94.57 |
+| Show | Episodes | Word error: Captionarr, before repair, finished |
+| ---: | ---: | --- |
+| 1 | 4 | 22.49, 20.81, 19.80 |
+| 2 | 4 | 13.28, 10.60, 9.43 |
+| 3 | 8 | 7.85, 5.76, 4.90 |
+| 4 | 4 | 5.76, 5.97, 4.29 |
+| 5 | 4 | 10.00, 8.46, 7.22 |
+| 6 | 3 | 8.78, 4.43, 2.63 |
+| 7 | 7 | 5.77, 4.43, 4.04 |
+| 8 | 4 | 6.96, 6.16, 4.63 |
+| 9 | 8 | 12.00, 8.17, 5.72 |
+| 10 | 4 | 4.44, 3.05, 2.37 |
+| 11 | 6 | 11.02, 7.38, 6.72 |
 
 ## Captionarr's own check and time
 
@@ -95,8 +96,8 @@ The median episode lasts 24 minutes. Each ran once, in a new process. **The grap
 
 These were found after the scores were known. They are leads, not results.
 
-- **Start times are the largest gap in timing, and the layout is not the cause.** Captionarr's own layout on DubTitlerr's stored words puts 77.52% of starts within 0.25 s, against 46.41% on its own words. That points at the words and their times, see [#113](https://github.com/SaxxyToo/Captionarr/issues/113).
-- **The false dashes are not speaker marks.** The recognizer splits words such as "five-star" and Captionarr writes "five -star", 498 times in 53 of the 56 files. All 40 dashes are such pieces at the start of a line. Joined again in copies, word error stays at 9.42% and no dash is left. Viewers see it all the same.
+- **Start times are the largest gap in timing, and the layout is not the cause.** Captionarr's own layout on DubTitlerr's stored words puts 77.52% of starts within 0.25 s, against 46.41% on its own words. The plan did not ask for timing of this version, so it is in no table. That points at the words and their times, see [#113](https://github.com/SaxxyToo/Captionarr/issues/113).
+- **The false dashes are not speaker marks.** The recognizer splits words such as "five-star" and Captionarr writes "five -star", 498 times in 53 of the 56 files. All 40 dashes in the table are such pieces at the start of a line. The other 10 could not be judged. Joined again in copies, word error stays at 9.42% and no dash is left. Viewers see it all the same.
 - **Shows 9 and 11 hold 40% of the extra words.** The reason is not known yet.
 
 ## How it was measured
@@ -107,17 +108,15 @@ These were found after the scores were known. They are leads, not results.
 | DubTitlerr | Stored results of 23 December 2026: WhisperX with large-v3-turbo and names in the prompt, its repairs, and the layout of its [PR 672](https://github.com/SaxxyToo/DubTitlerr/pull/672). The exact commit was not stored |
 | Before repair | DubTitlerr's stored words in Captionarr's layout |
 | Scorer and packager | `b9b907cb…` and `660b3d0d…` (SHA-256), as in `a1c085b` |
-| Episode list, then names with stored subtitles | `f7972b20…`, `22258873…` |
+| Episode list | `f7972b20…` |
+| Stored subtitles, together with the unused names list | `22258873…` |
 | All results | `7a846109…` |
 | File format | DubTitlerr's stored cards were written as ASS by Captionarr's writer, so times are rounded to 0.01 s. Captionarr writes ASS itself. References in SRT became ASS through FFmpeg |
 | Styles | Every tested subtitle has one style. References: the styles with at least 1% of the dialogue |
-| Names | 325 names, capitalized inside a sentence at least twice in a show's references and not in an English word list. Fixed before the run and equal for all sides |
-
-**The names list comes from the hidden references.** Only the scorer read it. No tested system saw it, and it must never become a glossary or a prompt.
 
 ## Limits
 
-- DubTitlerr was tuned on these shows, so its figures flatter it. Nothing here says how either does on a new show.
+- **Departure from [caption agreement v1](caption-agreement-v1.md):** its measures are meant for shows not used for tuning. DubTitlerr was tuned on these, so its figures flatter it. Nothing here says how either does on a new show.
 - Nobody knows who made the references ([#118](https://github.com/SaxxyToo/Captionarr/issues/118)), and [captions have errors too](predecessor-results.md#read-this-first-the-captions-are-also-wrong).
 - Several things differ at once: recognizer, names, repair and layout. No difference has one proven cause.
 - There are no intervals, and nobody listened or watched. The model is the turbo one, so this says nothing about large-v3.
