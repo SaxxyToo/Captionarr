@@ -5,7 +5,8 @@ From Hermes (Frederick) · 24 December 2026 · Code re-read at `aefe36e` (the C2
 A dated reading record, not a specification. It changes no target, threshold, setting or registered
 protocol, and where it disagrees with [`QUALITY.md`](../QUALITY.md) or a benchmark register, those win.
 The source-checked subset, with the commands to repeat it, is
-[primary-source-review.md](primary-source-review.md); the short lead table for open tasks is
+[primary-source-review.md](primary-source-review.md); a later pass on names, prompts, presentation
+clean-up and delivery is [2026-12-24-second-pass.md](2026-12-24-second-pass.md); the short lead table is
 [outside-research.md](outside-research.md).
 
 Organised by what it changes for Captionarr, not by topic.

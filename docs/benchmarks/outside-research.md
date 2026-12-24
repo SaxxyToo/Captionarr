@@ -3,7 +3,7 @@
 From Claude Code · 24 December 2026 · Checked against `next` at `2e426bc`
 
 Read [what DubTitlerr already tested](predecessor-results.md) first. This page adds what others published, for the tasks that are still open. The longer record, including presentation standards, delivery formats, hosted prices and prior-art licences, is
-[the 2026-12-24 reading record](2026-12-24-external-reading.md); the source-checked subset with commands is [primary-source-review.md](primary-source-review.md). **No number here was measured on Captionarr or on anime dubs**, unless a row says so. They are leads for [registered tests](README.md) and change no target, setting or decision.
+[the 2026-12-24 reading record](2026-12-24-external-reading.md); the source-checked subset with commands is [primary-source-review.md](primary-source-review.md); names, prompts, text clean-up and playback are in [the second pass](2026-12-24-second-pass.md). **No number here was measured on Captionarr or on anime dubs**, unless a row says so. They are leads for [registered tests](README.md) and change no target, setting or decision.
 
 ## Two findings in the current code
 
