@@ -39,7 +39,7 @@ class Doubt:
 
     first: int
     last: int
-    reason: str
+    reason: str = field(repr=False)
     candidates: tuple[Candidate, ...]
 
 
@@ -59,7 +59,7 @@ class Question:
     before: str = field(repr=False)
     heard: str = field(repr=False)
     after: str = field(repr=False)
-    reason: str
+    reason: str = field(repr=False)
     candidates: tuple[Candidate, ...]
     translation: tuple[str, ...] = field(repr=False)  # of the same moment, to compare the meaning only
 
@@ -162,25 +162,30 @@ def settle(
         if not _storable(asked):
             raise StoreError("a doubt or a translated line holds something that cannot be stored")
         name = chooser.name if chooser else None
-        known = store._one(
-            "SELECT id FROM decision WHERE transcript = ? AND first = ? AND last = ? AND question = ? AND chooser IS ?"
-            " AND result IN ('replaced', 'kept', 'no_chooser')",
-            *(transcript, doubt.first, doubt.last, asked, name),
-        )
-        if known:
-            out.append(known["id"])
-            continue
-        go_on()
-        result, text, why = _decide(chooser, question)
-        with _writing(store.db):
-            out.append(
-                store._add(
-                    "INSERT INTO decision (transcript, first, last, question, chooser, result, text, why, created)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    *(transcript, doubt.first, doubt.last, asked, name, result, text, why, time.time()),
-                )
-            )
+        key = (transcript, doubt.first, doubt.last, asked, name)
+        known = _known(store, key)
+        if known is None:
+            go_on()
+            result = _decide(chooser, question)  # may take long, so nothing is locked meanwhile
+            with _writing(store.db):
+                known = _known(store, key)  # another worker may have been faster, and the first decision counts
+                if known is None:
+                    known = store._add(
+                        "INSERT INTO decision (transcript, first, last, question, chooser, result, text, why, created)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        *(*key, *result, time.time()),
+                    )
+        out.append(known)
     return out
+
+
+def _known(store: Store, key: tuple) -> int | None:
+    row = store._one(
+        "SELECT id FROM decision WHERE transcript = ? AND first = ? AND last = ? AND question = ? AND chooser IS ?"
+        " AND result IN ('replaced', 'kept', 'no_chooser')",
+        *key,
+    )
+    return row["id"] if row else None
 
 
 def _decide(chooser: Chooser | None, question: Question) -> tuple[str, str, str]:

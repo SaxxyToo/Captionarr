@@ -142,7 +142,7 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | No chooser, or one that is away | Everything stays as heard and the subtitle is still made. A chooser that was away is asked again next time |
 | No candidate | No question. A stammer, a repeated word or informal spelling is never touched |
 | Marks | Quotes, commas and full stops around the words stay |
-| `decision` | One row for each question: everything that was shown, who chose, the result, the text and the explanation. It never changes. The same chooser is not asked the same question twice |
+| `decision` | One row for each question: everything that was shown, who chose, the result, the text and the explanation. It never changes. The same chooser is not asked again once it has answered. If two workers ask at the same moment, the first stored answer counts for both |
 
 `repair.readings()` names the ranges that are to be read differently. The heard words and their times stay as they are, and every range still points to them. A word that was never heard cannot be repaired here. That needs a second listen.
 

@@ -1,5 +1,6 @@
 """C22: a doubtful place is settled by a choice between candidates, and by nothing else. All dialogue is made up."""
 
+import contextlib
 import dataclasses
 import json
 import unittest
@@ -8,7 +9,7 @@ from captionarr import recognition as rec
 from captionarr import repair
 from captionarr.recognition import Word
 from captionarr.repair import Answer, Candidate, Doubt, Line, Reading, Unavailable, readings, settle
-from captionarr.store import StoreError
+from captionarr.store import Store, StoreError
 from tests.test_recognition import Fresh
 
 SAID = "Stop! N-no, no, no... Gonna tell Zif Corl, okay? He knows. " + " ".join(f"w{n}" for n in range(40))
@@ -65,7 +66,8 @@ class Repair(Fresh):
         self.assertEqual([c.text for c in second.candidates], ["wax"])  # never those of another doubt
 
     def test_a_quotation_mark_does_not_hide_the_end_of_a_sentence(self):
-        said = [Word(" " + text, n, n + 0.5) for n, text in enumerate('"Go now!" Zif left. (Why?) Nobody knows.'.split())]
+        said = '"Go now!" Zif left. (Why?) Nobody knows.'.split()
+        said = [Word(" " + text, n, n + 0.5) for n, text in enumerate(said)]
         self.transcript, chooser = self.heard(words=said), Made(Answer(None, ""))
         self.settle(chooser, Doubt(2, 2, "", NAME.candidates))
         self.assertEqual((chooser.shown[0].before, chooser.shown[0].after), ("", "left."))
@@ -150,6 +152,27 @@ class Repair(Fresh):
         self.settle(again)
         self.assertEqual(len(again.shown), 1)
 
+    def test_two_workers_get_the_first_decision(self):
+        for late in (Answer(0, "late"), Answer(None, "late"), Answer(9, "late"), Unavailable()):
+            for moment in ("choosing", "go_on"):
+                with self.subTest(late=late, moment=moment), contextlib.closing(Store(self.root / "state")) as other:
+                    name, first = f"{late!r} {moment}", []
+
+                    def faster(name=name, other=other, first=first):
+                        first.extend(settle(other, self.transcript, [NAME], Made(Answer(1, "first"), name=name)))
+
+                    slow = Made(late, name=name)
+                    if moment == "choosing":
+                        choose = slow.choose
+                        slow.choose = lambda q, choose=choose, faster=faster: (faster(), choose(q))[1]
+                        ids = self.settle(slow)
+                    else:
+                        ids = self.settle(slow, go_on=faster)
+                    self.assertEqual(ids, first)
+                    self.assertEqual(self.settle(Made(name=name)), first)
+                    self.assertEqual([r.text for r in readings(self.store, self.transcript, ids)], ["Ziff Coral,"])
+                    self.assertEqual(sum(r["chooser"] == name for r in self.rows()), 1)
+
     def test_a_stop_keeps_what_was_decided(self):
         calls = []
 
@@ -204,14 +227,17 @@ class Repair(Fresh):
             readings(self.store, other, first)
 
     def test_decisions_never_change_and_stay_private(self):
-        ids = self.settle(Made(Answer(0, "secret why")), translation=[MEANT])
+        doubt = dataclasses.replace(NAME, reason="hidden reason")
+        ids = self.settle(Made(Answer(0, "secret why")), doubt, translation=[MEANT])
         for change in ("UPDATE decision SET text = 'x'", "DELETE FROM decision"):
             with self.assertRaisesRegex(Exception, "never changes"):
                 self.store.db.execute(change)
         chooser = Made(Answer(0, "secret why"), name="other")
-        self.settle(chooser, translation=[MEANT])
-        shown = repr([chooser.shown, NAME, MEANT, Answer(0, "secret why"), readings(self.store, self.transcript, ids)])
-        for private in ("Zyph", "Zif", "Coral", "captain", "secret", "Gonna", "okay"):
+        self.settle(chooser, doubt, translation=[MEANT])
+        self.assertEqual(chooser.shown[0].reason, "hidden reason")
+        self.assertIn("hidden reason", self.rows()[0]["question"])
+        shown = repr([chooser.shown, doubt, MEANT, Answer(0, "secret why"), readings(self.store, self.transcript, ids)])
+        for private in ("Zyph", "Zif", "Coral", "captain", "secret", "hidden", "Gonna", "okay"):
             self.assertNotIn(private, shown)
 
 
