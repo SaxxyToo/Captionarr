@@ -123,6 +123,17 @@ class Names(unittest.TestCase):
         # Alias right, "Red gate" wrong case, "orrin" wrong case, the last one missing. Vale is not listed.
         self.assertEqual(got, {"total": 4, "exact": 1, "missing": 1, "outside_list": 1})
 
+    def test_a_possessive_in_capitals_is_still_the_name(self):
+        names = {"ORRIN": []}
+        for text in ("ORRIN'S LAMP.", "ORRIN’S LAMP."):
+            with self.subTest(text=text):
+                got = score(ass((1, 5, text)), ass((1, 5, text)), names=names)["names"]
+                self.assertEqual((got["total"], got["exact"]), (1, 1))
+        # A plural is another word, and capitals still matter: "Orrin" is not how this show writes it.
+        self.assertEqual(score(REFERENCE, ass((1, 5, "THE ORRINS' LAMP.")), names=names)["names"]["total"], 0)
+        got = score(ass((1, 5, "Orrin's LAMP.")), ass((1, 5, "ORRIN'S LAMP.")), names=names)["names"]
+        self.assertEqual((got["total"], got["exact"]), (1, 0))
+
     def test_lists_that_contradict_themselves_are_refused(self):
         for names in ({"A": ["C"], "B": ["C"]}, {"A": "B"}, {"-": []}, ["A"]):
             with self.subTest(names=names), self.assertRaisesRegex(InvalidInput, "invalid_names"):
