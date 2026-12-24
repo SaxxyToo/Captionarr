@@ -163,6 +163,40 @@ class RenamedExports(unittest.TestCase):
                 self.restore(key)
         self.assertFalse(self.new.exists())
 
+    def other_recording(self, seen, video, destination, text):
+        """Another file of the same episode with its own delivered subtitle. Returns its key and recording."""
+        source = self.store.record(video, seen, self.e.t.item).source
+        key, recording = exports.revision(self.store, video, 0, STAGES), self.store.recordings(source)[0]
+        with mock.patch.object(self.e.t, "recording", recording):
+            job, attempt = self.e.t.reserve(destination, revision=key)
+            self.e.t.put(job, attempt, text, destination)
+            jobs.complete(self.store, job_id=job, worker="w-1", attempt=attempt, now=fixtures.T0)
+        return key, recording
+
+    def test_a_cut_that_takes_the_place_of_another_keeps_its_subtitle(self):
+        cut = dataclasses.replace(SEEN, picture=dataclasses.replace(SEEN.picture, fingerprint="longer cut"),
+                                  audio=(dataclasses.replace(SEEN.audio[0], fingerprint="longer audio"),))
+        self.other_recording(cut, MOVED, self.new, b"longer")
+        self.store.gone(MOVED)
+        self.new.unlink()
+        key = self.move()
+        self.assertEqual(self.inspect(key).work, "skip")
+        job, attempt = self.e.t.reserve(self.new, revision=key)
+        self.assertEqual(self.e.t.put(job, attempt, b"newer", self.new)["state"], "verified")
+
+    def test_of_two_mixes_the_newest_text_counts(self):
+        """The mix at this place was delivered last, so the older text of the other mix is not restored."""
+        mix = with_sound(MIX)
+        _, recording = self.other_recording(mix, MOVED, self.new, b"mix")
+        self.store.answer(self.e.t.recording, recording, "same", "owner")
+        self.store.gone(MOVED)
+        self.new.unlink()
+        key = self.move()  # brings the older text along
+        self.new.unlink()
+        self.assertEqual(self.inspect(key).work, "restore")
+        self.assertEqual(self.restore(key)["state"], "verified")
+        self.assertEqual(self.new.read_bytes(), b"mix")
+
     def test_two_copies_of_one_episode_keep_their_own_subtitle(self):
         """Another cut of the episode has its own text; losing both files must not mix them up."""
         cut = dataclasses.replace(SEEN, picture=dataclasses.replace(SEEN.picture, fingerprint="longer cut"),
