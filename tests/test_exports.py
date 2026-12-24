@@ -215,7 +215,7 @@ class Exports(unittest.TestCase):
         job, attempt = self.t.reserve(revision=self.key)
         self.store.record(VIDEO, fixtures.Observation(
             fixtures.Stream("other-cut", 0.0, 10.0, (10000,)),
-            (fixtures.Audio("audio-1", 0.0, 10.0, (10000,), position=0, language="eng", channels=2),),
+            (fixtures.Audio("other-sound", 0.0, 10.0, (10000,), position=0, language="eng", channels=2),),
         ))
         with self.assertRaises(publish.Refused):
             self.t.put(job, attempt, b"stale")
