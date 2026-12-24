@@ -26,6 +26,8 @@ REPAIR = {
     "sync": "Check speech times against the picture and realign the affected span.",
 }
 
+OUTSIDE = 50  # more than one word in so many wholly outside the picture means that they do not belong to it
+
 NEXT = {
     "recover": "Reconcile the interrupted write before replacing anything.",
     "restore": "Restore the verified compatible export through the publisher.",
@@ -80,15 +82,16 @@ def check(
                 return hold(reason, "Confirm the performance and timing or transcribe the selected stream.")
             words = recognition.words_of(store, transcript)
             readings = repair.readings(store, transcript, decisions)
-            doubts = [store._one("SELECT first, result FROM decision WHERE id = ?", n) for n in decisions]
+            doubts = [store._one("SELECT first, last, result FROM decision WHERE id = ?", n) for n in decisions]
     except StoreError:
         return hold("missing_input", "Verify the track, transcript and correction records together.")
 
     if not words:
         return recover("coverage")
-    if any(w.start is not None and not (0 <= w.start <= w.end <= duration) for w in words):
-        return recover("sync")
-    if not any(w.start is not None for w in words):
+    timed = [w for w in words if w.start is not None]
+    # Sound often starts a little before the picture and can go on for seconds after it. The renderer handles both.
+    outside = sum(w.end <= 0 or w.start >= duration for w in timed)
+    if not timed or outside * OUTSIDE > len(timed):
         return recover("sync")
     if (not isinstance(layout, render.Layout) or type(layout.width) is not int or layout.width <= 0
             or type(layout.single) is not int or layout.single < 0
@@ -107,14 +110,11 @@ def check(
         return hold("invalid_output", "Choose an output format that can represent these times.")
     if data != render.ass(cues) or any(b < 32 and b != 10 for b in data):
         return hold("invalid_output", "Render again from the selected words, corrections and layout.")
-    for cue in cues:
-        timed = [words[n] for n in cue.words if words[n].start is not None]
-        if timed and (min(w.start for w in timed) * 100 > cue.end or max(w.end for w in timed) * 100 < cue.start):
-            return recover("sync")
     if findings:
         return recover(findings[0])
 
-    review = {r["first"] for r in doubts if r["result"] != "replaced"}
+    # What a chooser replaced or kept is answered. The rest is still open.
+    review = {n for r in doubts if r["result"] not in ("replaced", "kept") for n in range(r["first"], r["last"] + 1)}
     review.update(i for i, w in enumerate(words)
                   if w.start is not None and (w.end - w.start) * 100 > render.LONGEST)
     if review:

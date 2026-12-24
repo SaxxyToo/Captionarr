@@ -90,6 +90,49 @@ class Validation(Fresh):
             result = self.check(transcript=self.heard(words=words))
             self.assertEqual((result.work, result.reason), ("recover", reason))
 
+    def heard_and_rendered(self, words, offset=0.0):
+        """The check of these words in a video of 20 seconds of its own."""
+        name = f"{offset} {words}"
+        source = self.store.record(self.root / "own.mkv", video(picture=name, sound=name, offset=offset)).source
+        heard = self.heard(source=source, words=words)
+        data = render.ass(render.cues(render.shown(recognition.words_of(self.store, heard)), duration=20))
+        return self.check(track=Track(source, 1), transcript=heard, data=data)
+
+    def test_a_short_word_that_is_shown_a_little_late_is_no_drift(self):
+        words = [Word("wait", 1.0, 1.25), Word("what?", 1.27, 1.42), Word("go.", 1.42, 1.58)]
+        late = render.cues(render.shown(words), duration=20)[1]
+        self.assertGreater(late.start, 158)  # the renderer lets the cue before it be read
+        self.assertEqual(self.heard_and_rendered(words).reason, "verified")
+
+    def test_sound_may_start_before_the_picture_and_end_after_it(self):
+        self.assertEqual(self.heard_and_rendered([Word("Hey.", 0.0, 0.4)], offset=-0.043).reason, "verified")
+        self.assertEqual(self.heard_and_rendered([Word("Bye.", 19.6, 20.02)]).reason, "verified")
+
+    def test_only_many_words_outside_the_picture_stop_it(self):
+        inside = [Word("yes", n * 0.3, n * 0.3 + 0.2) for n in range(49)]
+        after = [Word("late", 20 + n * 0.3, 20.2 + n * 0.3) for n in range(2)]
+        self.assertEqual(self.heard_and_rendered(inside + after[:1]).work, "publish")
+        self.assertEqual(self.heard_and_rendered(inside[1:] + after[:1]).reason, "sync")
+        self.assertEqual(self.heard_and_rendered(inside + after).reason, "sync")
+        self.assertEqual(self.heard_and_rendered([Word("early", 0, 0.5), Word("yes", 3, 4)], offset=-1).reason, "sync")
+
+    def test_review_names_every_open_word_and_no_answered_one(self):
+        from tests.test_repair import Made
+
+        doubt = repair.Doubt(0, 1, "name", (repair.Candidate("Fable", "glossary"),))
+        for chooser, marked in (
+            (None, (0, 1)),
+            (Made(repair.Unavailable()), (0, 1)),
+            (Made(repair.Answer(9, "no such")), (0, 1)),
+            (Made(repair.Answer(None, "heard right")), ()),
+            (Made(repair.Answer(0, "known")), ()),
+        ):
+            with self.subTest(marked=marked):
+                self.transcript = self.heard()
+                ids = repair.settle(self.store, self.transcript, [doubt], chooser)
+                got = self.check(decisions=tuple(ids), data=self.rendered(self.transcript, ids))
+                self.assertEqual((got.work, got.review), ("publish", marked))
+
     def test_stammer_is_preserved_and_a_long_word_can_be_reviewed(self):
         heard = self.heard(words=[Word("no", 1, 1.5), Word("no", 1.5, 2), Word("no", 2, 10.6)])
         data = self.rendered(heard)
