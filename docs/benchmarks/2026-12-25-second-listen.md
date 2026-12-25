@@ -2,7 +2,7 @@
 
 From Claude Code, 25 December 2026. Rules agreed with Codex before the run: [#186](https://github.com/saxlabdev/Captionarr/issues/186).
 
-**Outcome: no.** Both versions fail, so no second listen is built. A mark for review, tried on the same data, would be wrong about three times in four.
+**Outcome: no.** Both versions fail, so no second listen is built. A mark for review from the sound alone would be wrong about three times in four. With a translated line in the same gap it was right in 60%, which is a lead found afterwards.
 
 This is a development test on shows already used for tuning. **It has no registered protocol ID,** so it is a lead and no result under a protocol. It measures **agreement with captions** of unknown origin. Nobody checked the added lines by ear.
 
@@ -65,7 +65,15 @@ Change in word error by show, 1 to 11. **Here a minus is better,** while conditi
 | 40 s and more | 50 | 2,308 | 15 | 10 and 12 | 139 and 57 |
 | **All** | **863** | **18,658** | **167** | **110 and 137** | **1,108 and 640** |
 
-These are words as heard. The scorer splits and joins a few and counts 1,105 and 639.
+These are pieces as heard, and three units appear in this record:
+
+| Unit | L | V |
+| --- | ---: | ---: |
+| Pieces as heard | 1,108 | 640 |
+| Words by the scorer's rule, each piece for itself. **Condition 2 uses these, as fixed before the run** | 1,105 | 639 |
+| Words in the finished subtitle, as the change in missing and extra words shows | 1,104 | 638 |
+
+The last step is one word in one episode, the same in both versions: it was heard in two pieces, and the subtitle joins them.
 
 **Made-up sound,** 30 s each. V kept nothing anywhere. Words kept by L:
 
@@ -86,6 +94,17 @@ These are words as heard. The scorer splits and joins a few and counts 1,105 and
 ## Could the detector mark gaps for a person?
 
 Looked at after the result, so only an indication. With at least 0.5 s of detected speech, 259 of 863 gaps would be marked, about five for each episode. 67 of them (26%) hold a missed caption, and together they cover 141 of the 333 missed captions. A higher limit up to 8 s does not get above 31%. **That is too many false marks to be worth a person's time.**
+
+**With a translated line it looks better.** Codex proposed this look after the result. It uses only the translation track that `package_inputs.py` had accepted, and a line counts if it lies inside the gap, within 250 ms, and is not styled or placed as a sign or a song:
+
+| Mark | Gaps marked | For each episode | Hold a missed caption | Of the 167 affected gaps | Of the 333 missed captions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Detected speech | 259 | 4.8 | 67 (26%) | 40% | 141 |
+| **Detected speech and a translated line** | **62** | **1.1** | **37 (60%)** | **22%** | **93** |
+| Detected speech without such a line | 197 | 3.6 | 30 (15%) | 18% | 48 |
+| A translated line alone | 195 | 3.6 | 70 (36%) | 42% | 168 |
+
+A translated line is no proof that this dub says anything there, so it may only point a person to a place and never give words. It misses most gaps and needs a translation. **The numbers come from the same episodes that suggested the idea.** Before a mark is built, the rule has to be fixed and tried on others.
 
 ## What it says, and what not
 
