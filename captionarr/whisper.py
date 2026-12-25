@@ -10,7 +10,7 @@ import hashlib
 import importlib
 import os
 import pathlib
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from .recognition import Request, Word
 from .speech import RATE, Limits, Passage
@@ -22,6 +22,7 @@ SETTINGS = {"beam_size": 7, "best_of": 7, "condition_on_previous_text": False, "
 # sets one here makes it part of the request, and all stored speech is heard again.
 LIMITS = ("log_prob_threshold", "compression_ratio_threshold", "no_speech_threshold")
 COMPUTE = {"cuda": "float16", "cpu": "int8_float32"}  # by their full names; "int8" would mean another one on each
+ROOM = 223  # tokens of names. The library cuts what is longer without a word
 SEED = 0  # hard passages are decoded by chance
 
 
@@ -66,10 +67,27 @@ def _digest(folder: pathlib.Path) -> tuple[str, dict[str, tuple]]:
 
 
 class Whisper:
-    """A :class:`speech.Recognizer`. The model is loaded when a piece is heard, and not to look up old words."""
+    """A :class:`speech.Recognizer`. The model is loaded when a piece is heard, and not to look up old words.
 
-    def __init__(self, folder, *, device: str | None = None, compute: str | None = None, language="en", prompt=""):
+    ``prompt`` reaches only the beginning of a piece. ``names`` are given to every window of 30 seconds, the most
+    important first: those from the first one without room on are left out, and the request holds what was sent."""
+
+    def __init__(
+        self,
+        folder,
+        *,
+        device: str | None = None,
+        compute: str | None = None,
+        language="en",
+        prompt="",
+        names: Iterable[str] = (),
+    ):
         self.folder, self.language, self.prompt = pathlib.Path(folder), language, prompt
+        if isinstance(names, str):
+            raise ValueError("names are a list, not one text")
+        self.names = tuple(dict.fromkeys(name for n in names if (name := " ".join(n.split()))))
+        if self.names and prompt:
+            raise ValueError("give a prompt or names, not both")
         self._runtime = _library("ctranslate2")
         self.device = device or ("cuda" if self._runtime.get_cuda_device_count() else "cpu")
         if self.device not in COMPUTE:
@@ -81,7 +99,21 @@ class Whisper:
         versions = f"faster-whisper {_library('faster_whisper').__version__}, ctranslate2 {self._runtime.__version__}"
         how = {**SETTINGS, "device": self.device, "compute": self.compute, "seed": SEED}
         revision, self._read = _digest(self.folder)
-        return Request(versions, "whisper", revision, self.language, self.prompt, {}, how)
+        prompt = self.prompt
+        if self.names and (prompt := self._fitting()):
+            how["prompt_as"] = "hotwords"  # only then, so that a run without names stays the same run
+        return Request(versions, "whisper", revision, self.language, prompt, {}, how)
+
+    def _fitting(self) -> str:
+        """The names from the first on, as many whole ones as there is room for, counted as the library does."""
+        count = _library("tokenizers").Tokenizer.from_file(str(self.folder / "tokenizer.json"))
+        sent = ""
+        for name in self.names:
+            more = f"{sent}, {name}" if sent else name
+            if len(count.encode(f" {more}", add_special_tokens=False).ids) > ROOM:
+                break
+            sent = more
+        return sent
 
     def request(self) -> Request:
         return self._request
@@ -109,8 +141,10 @@ class Whisper:
         # As numbers and not as a file, which the library would decode once more with yet another library.
         sound = _library("numpy").frombuffer(samples, "<i2").astype("float32") / 32768
         length = len(samples) / 2 / RATE
+        asked = self.request()
+        way = asked.settings.get("prompt_as", "initial_prompt")
         segments, info = self._model().transcribe(
-            sound, language=self.language or None, initial_prompt=self.prompt or None, word_timestamps=True, **SETTINGS
+            sound, language=self.language or None, **{way: asked.prompt or None}, word_timestamps=True, **SETTINGS
         )
         used = {name: getattr(info.transcription_options, name) for name in LIMITS}  # as used, not as documented
         yield Limits(used, f"defaults of faster-whisper {_library('faster_whisper').__version__}")
