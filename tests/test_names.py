@@ -4,8 +4,8 @@ import random
 import unittest
 from dataclasses import replace
 
-from captionarr.glossary import Scope, Spelling, resolve
-from captionarr.names import Unknown, select
+from captionarr.glossary import Choice, Scope, Spelling, resolve
+from captionarr.names import Unknown, hint, select
 from captionarr.recognition import Word
 from captionarr.repair import Answer, readings, settle
 from tests.test_recognition import Fresh
@@ -201,6 +201,74 @@ class Names(unittest.TestCase):
             self.assertEqual({(f.term.text, f.heard, f.doubted) for f in again.found},
                              {(f.term.text, f.heard, f.doubted) for f in first.found})  # fmt: skip
             self.assertEqual(again.unknown, first.unknown)
+
+
+class Hints(unittest.TestCase):
+    """Which names a second hearing is given, by what the translation says."""
+
+    CAST = terms(
+        ("Mira Vale", ("Mirror",)), ("Orrin", ("Orange",)), ("Hope", ()), ("Sable-Harbor", ()),
+        ("Quillon", (), {"accepted": ("Quill",)}), ("Prince of Tull", ()),
+    )  # fmt: skip
+
+    def sent(self, *lines, given=CAST):
+        return [(n.text, n.times) for n in hint(given, lines).names]
+
+    def test_only_names_of_this_episode_the_most_frequent_first(self):
+        found = self.sent("Orrin's here!", "Wait, Orrin-san.", "Mira Vale? No.")
+        self.assertEqual(found, [("Orrin", 2), ("Mira Vale", 1)])
+        self.assertEqual(self.sent("Sable Harbor", "the Sable-Harbor—Quill"), [("Sable-Harbor", 2), ("Quill", 1)])
+        self.assertEqual(self.sent("Nobody."), [])
+        self.assertEqual(self.sent(), [])
+
+    def test_a_part_of_a_name_is_sent_as_it_stands_there(self):
+        self.assertEqual(self.sent("Mira!", "Lord Vale", "Tull", "the prince"), [("Mira", 1), ("Tull", 1), ("Vale", 1)])
+        two = terms(("Mira Vale", ()), ("Orrin Vale", ()), ("Vess", ()), ("Vess Tan", ()), ("Al Of The", ()))
+        (vale,), (vess,), none = (hint(two, [line]).names for line in ("Vale", "Vess", "Al Of The Tan of"))
+        self.assertEqual([t.text for t in vale.terms], ["Mira Vale", "Orrin Vale"])
+        self.assertEqual([t.text for t in vess.terms], ["Vess"])  # the whole name, not a part of the other
+        self.assertEqual([n.text for n in none], ["Al Of The", "Tan"])
+        self.assertEqual(self.sent("Al, Of, The", given=two), [])  # too short, or says nothing alone
+
+    def test_a_word_that_is_also_written_small_is_not_sent(self):
+        self.assertEqual(self.sent("Hope is here.", "I hope so. Orrin?"), [("Orrin", 1)])
+        self.assertEqual(hint(self.CAST, ["Hope is here.", "I hope so."]).common, ("Hope",))
+        self.assertEqual(self.sent("an orrin", "mira vale", "Mira vale"), [])
+        self.assertEqual(self.sent("Hope is here."), [("Hope", 1)])
+
+    def test_no_name_goes_over_two_lines_or_a_comma(self):
+        self.assertEqual(self.sent("Mira", "Vale", "Mira, Vale"), [("Mira", 2), ("Vale", 2)])
+
+    def test_a_translation_shows_who_is_there_and_not_how_the_name_is_spelled(self):
+        here = {"source": "wiki_metadata", "scope": HERE}
+        both = [Spelling("1", "Orrin", **here), Spelling("1", "Olin", "translation_evidence", HERE),
+                Spelling("1", "Oren", "suggestion", HERE), Spelling("2", "Olin Vale", **here),
+                Spelling("3", "Hope", **here), Spelling("3", "Nozomi", "translation_evidence", HERE)]  # fmt: skip
+        given = resolve(both, [], HERE)
+        self.assertEqual(self.sent("Olin!", given=given), [("Orrin", 1)])
+        self.assertEqual(self.sent("Oren and Orange!", given=given), [])
+        self.assertEqual(self.sent("Nozomi", given=given), [("Hope", 1)])
+        self.assertEqual(self.sent("Nozomi, I hope", given=given), [])
+        other = [Spelling("1", "Velda", **here), Spelling("1", "Grace", "official_localization", HERE)]
+        self.assertEqual(self.sent("Grace", given=resolve(other, [], HERE)), [("Velda", 1)])
+        self.assertEqual(self.sent("Grace, say grace", given=resolve(other, [], HERE)), [])
+        mine = resolve(both, [Choice("Orryn", HERE, name="1")], HERE)
+        self.assertEqual(self.sent("Olin and Orrin", given=mine), [("Orryn", 2)])
+        self.assertEqual([t.source for t in hint(mine, ["Olin"]).names[0].terms], ["personal"])
+
+    def test_a_name_that_only_a_translation_or_a_suggestion_has_is_never_sent(self):
+        for source in ("translation_evidence", "suggestion"):
+            given = terms(("Orrin", ("Orange",), {"source": source}))
+            self.assertEqual(self.sent("Orrin", "Orange", given=given), [])
+
+    def test_the_order_of_the_input_does_not_matter_and_nothing_private_is_printed(self):
+        lines = ["Mira Vale", "Orrin", "Mira", "Quill and Hope", "Sable Harbor", "a hope"]
+        first = hint(self.CAST, lines)
+        again = hint(self.CAST[::-1], lines[::-1])
+        self.assertEqual([(n.text, n.times) for n in again.names], [(n.text, n.times) for n in first.names])
+        self.assertEqual(again.common, first.common)
+        for text in ("Mira", "Orrin", "Hope", "Quill"):
+            self.assertNotIn(text, repr(first))
 
 
 class Chosen(Fresh):
