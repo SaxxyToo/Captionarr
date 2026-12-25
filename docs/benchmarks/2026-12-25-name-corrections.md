@@ -2,7 +2,7 @@
 
 From Claude Code, 25 December 2026. Rules agreed with Codex before the run: [#192](https://github.com/saxlabdev/Captionarr/issues/192). The comments there hold the counts posted before listening. This follows the lead X of [names first](2026-12-25-names-first.md).
 
-**Outcome: passes in both shows.** Many more names are right, hardly any are invented, and nothing else gets clearly worse. A pull request may now build it as a source of corrections for the repair step, **off by default**. Two shows do not switch it on.
+**Outcome: passes in both shows.** 458 more of the 1,350 listed names are right, the name lens counts seven additional insertions, and every other limit is met. A pull request may now build it as a source of corrections for the repair step, **off by default**. Two shows do not switch it on.
 
 This is a development test **without a registered protocol ID,** so it is a lead and no result under a protocol. It measures **agreement with captions** of unknown origin. Nobody checked the names by ear. Both shows had been used before, for start times, but these episodes had not been heard and the shows had not been used for names.
 
@@ -69,7 +69,7 @@ X has no hearing time of its own: it needs N and S. For one episode, the median 
 
 "Invented" is what [name lens v1](name-lens-v1.md) calls inserted: a listed name in the subtitle with no such name at that place in the captions.
 
-**Condition 2 is no second safeguard.** It is the difference of condition 1 as a share of the listed names, with a limit and narrow episodes of its own.
+**Conditions 1 and 2 use the same fixed and broken counts.** Condition 2 also checks whether the result holds within the loss limit after excluding episodes with fewer than 20 listed names.
 
 **S alone would not pass:** in both shows many cues begin and end at other words, and in show 2 it also invents names and makes more errors in other words.
 
