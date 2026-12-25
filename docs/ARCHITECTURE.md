@@ -258,7 +258,9 @@ Two connections were missing and are now part of the package. `exports.published
 | A new cut, and the work fails | The old files stay in place, are reported as `incompatible` and `revision_changed`, and never count as the new build |
 | Captions of the dub inside the video | It stops before the full speech pass |
 
-Not joined yet, because nothing makes the input: doubtful words for the repair step (C30, C32), and an assessment of the speech for `validation.check`, whose `findings` stay empty. Missing speech is therefore not noticed. The layout uses its default frame rate, because an observation does not hold the one of the video.
+The [episode demo](../tools/demonstrate_episode.py) uses the average frame rate that [observation](../captionarr/observe.py) reads from the picture stream. If the rate is missing or invalid, the layout falls back to 24000/1001 fps. An explicit layout passed to `run` takes precedence. The same layout determines the render revision, cue timing and validation. Changing it can trigger a new render while reusing the stored words.
+
+Two steps still need connecting. The demo does not pass the [name selector](../captionarr/names.py)'s doubts to repair (C31). It also passes `findings=()` to `validation.check` without assessing the speech (C32). A verified subtitle can therefore still omit speech that the recogniser missed.
 
 ## Commit, interruption and restore
 
