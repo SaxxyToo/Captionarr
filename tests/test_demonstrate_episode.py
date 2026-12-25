@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from captionarr import exports, jobs, publish, render, speech
+from captionarr import exports, jobs, publish, recognition, render, speech
 from captionarr.recognition import Request, Word
 from captionarr.store import Store
 from tests.fixtures.episodes import generate
@@ -183,6 +183,17 @@ class Demonstration(unittest.TestCase):
             self.assertEqual(self.go(listener=Listener(broken=True), layout=render.Layout(width=16)), "done")
         self.assertEqual(self.work(), ["render", "skip"])
         self.assertTrue(self.subtitle.read_bytes() != before)
+
+    def test_silence_is_only_skipped_when_the_layout_asks_for_it(self):
+        self.go()
+        before = self.subtitle.read_bytes()
+        with mock.patch.object(speech, "silence_of", side_effect=lambda store, n: [0.1] * len(recognition.words_of(store, n))):
+            self.assertEqual(self.go(listener=Listener(broken=True)), "done")
+            self.assertEqual((self.work(), self.subtitle.read_bytes()), (["skip"], before))
+            layout = render.Layout(skip_silence=True)
+            self.assertEqual(self.go(listener=Listener(broken=True), layout=layout), "done")
+        self.assertEqual(self.work(), ["render", "skip"])
+        self.assertNotEqual(self.subtitle.read_bytes(), before)
 
     def test_a_lost_subtitle_is_restored_and_a_changed_one_is_left_alone(self):
         self.go()

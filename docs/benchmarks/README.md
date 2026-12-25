@@ -70,6 +70,12 @@ These decide whether an idea is worth building. They use shows already used for 
 | [Whole shift](2026-12-24-whole-shift.md) | Does it help to show every subtitle later, with its end? | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | Does not pass. Starts 46.40% to 65.56%, ends 53.27% to 51.26% |
 | [Word aligner](2026-12-24-word-aligner.md) | Does a second model that matches the words to the sound help? | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | Does not pass. Starts 46.40% to 78.26%, ends 53.27% to 61.19%, but one show loses 20.40 points of ends |
 
+## Tests on unused shows
+
+| Record | Question | Episodes | Outcome |
+| --- | --- | --- | --- |
+| [Starts from the sound](2026-12-25-sound-starts.md) | Does skipping the quiet beginning of a word help on shows that had no part in it? | 8 drawn from 2 unused shows, 8 scored | Passes. Starts 46.39% to 78.27%, ends 66.73% to 74.24%, fast cards 4.76% to 6.02%. Blind playback is still open |
+
 ## Reviewed comparisons
 
 Append one dated row for each reviewed comparison.

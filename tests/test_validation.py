@@ -1,6 +1,8 @@
 """C24. A well-formed subtitle can still belong to another performance."""
 
-from captionarr import planner, recognition, render, repair, validation
+from unittest import mock
+
+from captionarr import planner, recognition, render, repair, speech, validation
 from captionarr.planner import Delivery, Request, Revision, Track
 from captionarr.recognition import Word
 from tests.test_recognition import Fresh, SECRET, video
@@ -31,6 +33,18 @@ class Validation(Fresh):
         args = dict(track=self.track, transcript=self.transcript, plan=planned(), data=self.data,
                     duration=20, findings=(), attempts=0)
         return validation.check(self.store, **(args | changes))
+
+    def test_a_file_that_skips_silence_is_checked_with_the_measured_silence(self):
+        words = recognition.words_of(self.store, self.transcript)
+        layout, silence = render.Layout(skip_silence=True), [0.1] * len(words)
+        moved = render.ass(render.cues(render.shown(render.voiced(words, silence)), layout, 20))
+        self.assertNotEqual(moved, self.data)
+        with mock.patch.object(speech, "silence_of", return_value=silence):
+            self.assertEqual(self.check(data=moved, layout=layout).reason, "verified")
+            self.assertEqual(self.check(data=self.data, layout=layout).reason, "invalid_output")
+            self.assertEqual(self.check(data=moved).reason, "invalid_output")
+        self.assertEqual(self.check(layout=layout).reason, "verified")  # unknown silence moves nothing
+        self.assertEqual(self.check(layout=render.Layout(skip_silence=1)).reason, "invalid_output")
 
     def test_valid_bytes_for_another_stream_cannot_publish(self):
         other = self.store.record(self.root / "b.mkv", video(picture="other", sound="new")).source

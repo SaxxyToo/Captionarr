@@ -88,6 +88,7 @@ def check(
             audio_start = run["offset"]
             audio_end = audio_start + json.loads(audio["marks"])[-1] / 1000
             words = recognition.words_of(store, transcript)
+            silence = speech.silence_of(store, transcript)
             readings = repair.readings(store, transcript, decisions)
             doubts = [store._one("SELECT first, last, result FROM decision WHERE id = ?", n) for n in decisions]
     except StoreError:
@@ -106,10 +107,11 @@ def check(
         return recover("sync")
     if (not isinstance(layout, render.Layout) or type(layout.width) is not int or layout.width <= 0
             or type(layout.single) is not int or layout.single < 0
-            or type(layout.fps) not in (int, float) or not math.isfinite(layout.fps) or layout.fps <= 0):
+            or type(layout.skip_silence) is not bool or type(layout.fps) not in (int, float) or not math.isfinite(layout.fps) or layout.fps <= 0):
         return hold("invalid_output", "Check the layout and frame rate.")
     try:
-        cues = render.cues(render.shown(words, voices, readings), layout, duration)
+        placed = render.voiced(words, silence) if layout.skip_silence else words
+        cues = render.cues(render.shown(placed, voices, readings), layout, duration)
     except (render.RenderError, OverflowError):
         return hold("invalid_output", "Repair the cue timing and render again.")
     if [n for cue in cues for n in cue.words] != list(range(len(words))):

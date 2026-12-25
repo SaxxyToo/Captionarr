@@ -14,7 +14,7 @@ from unittest import mock
 
 from captionarr import jobs, recognition, speech
 from captionarr.observe import Unusable, observe
-from captionarr.migrations import MIGRATIONS, SIGNALS
+from captionarr.migrations import MIGRATIONS, SIGNALS, SILENCE
 from captionarr.recognition import Request, Word
 from captionarr.speech import Limits, Passage
 from captionarr.store import Store, StoreError, migrate
@@ -425,6 +425,49 @@ class Speech(unittest.TestCase):
         both = self.hear(Strict(language="other"))  # it goes on where the older one stopped
         self.assertEqual(speech.limits_of(self.store, both), [None] + [limits] * (len(self.result(both)[1]) - 1))
         self.assertEqual(self.result(both), self.result(plain))
+
+    def test_the_quiet_beginning_of_a_word_is_measured_and_its_time_stays(self):
+        class Early(Tones):  # as a real one often does, it starts a word in the pause before it
+            def hear(self, samples):
+                return [dataclasses.replace(w, start=max(0.0, w.start - 0.3)) for w in super().hear(samples)]
+
+        exact, early = self.hear(Tones()), self.hear(Early(), fresh=True)
+        self.assertEqual(speech.silence_of(self.store, exact), [0.0] * len(TONES))
+        said, starts = speech.silence_of(self.store, early), [w.start for w in recognition.words_of(self.store, early)]
+        for start, quiet, (tone, _) in zip(starts, said, TONES, strict=True):
+            self.assertAlmostEqual(start, max(0.0, tone - 0.3), delta=0.02)
+            self.assertAlmostEqual(start + quiet, tone, delta=0.02)
+        self.assertEqual(self.hear(Early()), early)  # the measuring is no part of the question
+
+    def test_the_limits_of_a_quiet_beginning(self):
+        def measured(*parts, start=0.0, end=None):
+            samples = array.array("h", [v for level, steps in parts for v in [level, -level] * (steps * 80)])
+            word = [SECRET, start, len(samples) / speech.RATE if end is None else end, None]
+            return speech._silence(speech.Piece(0, len(samples), samples.tobytes()), [word])[0]
+
+        self.assertEqual(measured((100, 10), (3000, 20)), 0.1)
+        self.assertEqual(measured((100, 9), (3000, 20)), 0.0)  # under 100 ms
+        self.assertEqual(measured((900, 20), (3000, 20)), 0.2)  # 10.5 dB weaker
+        self.assertEqual(measured((1000, 20), (3000, 20)), 0.0)  # 9.5 dB weaker, so it may be speech or music
+        self.assertEqual(measured((0, 40)), 0.0)  # nothing is louder than the rest
+        self.assertEqual(measured((100, 20), (3000, 4), (100, 20), end=0.04), 0.0)  # too short to tell
+        self.assertEqual(measured((100, 30), (3000, 20), start=0.1), 0.2)  # it counts from the word, not the piece
+        piece = speech.Piece(0, 1600, bytes(3200))
+        self.assertEqual(speech._silence(piece, [[SECRET, None, None, None]]), [0.0])
+
+    def test_silence_that_nobody_measured_is_unknown(self):
+        migrate(self.store.db, self.state, MIGRATIONS.index(SILENCE))
+        run = recognition.begin(self.store, self.source, 0, Tones().asked)
+        self.store._add(
+            "INSERT INTO piece (run, n, first, last, sound, words, created) VALUES (?, 0, 0, 1600, 'x', ?, 1.0)",
+            *(run, json.dumps([["a", 0.0, 0.1, None]])),
+        )
+        migrate(self.store.db, self.state)
+        old = recognition.finish(self.store, run, [Word("a", 0.0, 0.1)])
+        self.assertEqual(speech.silence_of(self.store, old), [None])
+        other = recognition.begin(self.store, self.source, 0, Tones().asked)
+        bare = recognition.finish(self.store, other, [Word("a", 0.0, 0.1), Word("b", 0.2, 0.3)])
+        self.assertEqual(speech.silence_of(self.store, bare), [None, None])  # words without any piece
 
     def test_impossible_limits_are_refused(self):
         good = Limits({"a": 1.0}, "tones 1")

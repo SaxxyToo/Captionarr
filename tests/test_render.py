@@ -54,6 +54,17 @@ class Layouts(unittest.TestCase):
     def test_the_revision_names_the_layout(self):
         self.assertEqual(render.revision(), render.revision(Layout()))
         self.assertNotEqual(render.revision(), render.revision(Layout(width=32)))
+        self.assertNotEqual(render.revision(), render.revision(Layout(skip_silence=True)))
+        self.assertEqual(render.revision(), "ass-2-05f8b9358e42bbf7")  # a finished file is not made again
+
+    def test_a_word_can_start_where_it_is_heard(self):
+        words = [Word("a", 1.0, 2.0), Word("b", 1.5, 1.7), Word("c", 3.0, 3.1), Word("d", None, None), Word("e", 5.0, 6.0)]
+        moved = render.voiced(words, [0.3, 0.5, 0.05, 0.2, None])
+        self.assertEqual([w.start for w in moved], [1.3, 1.7 - render.LEFT, 3.1 - render.LEFT, None, 5.0])
+        self.assertEqual([(w.text, w.end) for w in moved], [(w.text, w.end) for w in words])
+        self.assertEqual(render.voiced(words, [0.9, 0, 0, 0, 0])[0].start, 1.5)  # not past the next word
+        short = [Word("a", 1.0, 1.05)]
+        self.assertEqual(render.voiced(short, [0.2]), short)  # never earlier than it was heard
 
     def test_sentences_and_pauses_end_a_subtitle(self):
         made = cues(shown(spoken("Hold the door open. Where did everyone go today?")))

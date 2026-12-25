@@ -32,6 +32,7 @@ DELAY = 50  # the most a start moves later so that a short one before it can be 
 LONGEST = 700
 VISIBLE = 5  # crowded words get at least this
 READ = 20  # characters a second
+LEFT = 0.08  # seconds of a word that stay when its quiet beginning is skipped
 
 
 class RenderError(Exception):
@@ -55,6 +56,7 @@ class Layout:
     width: int = 42
     single: int = 32  # up to this many characters stay on one line
     fps: float = 24000 / 1001
+    skip_silence: bool = False  # a word starts where it is heard, as ``voiced`` says. A trial, see #174
 
     def frames(self, count: int) -> int:
         return math.ceil(count * 100 / self.fps - 1e-9)
@@ -70,8 +72,25 @@ class Cue:
 
 def revision(layout: Layout = Layout()) -> str:
     """The ``render`` stage of ``planner.Stages``."""
-    text = json.dumps({"version": VERSION, "weights": breaks.WEIGHTS, **asdict(layout)}, sort_keys=True)
+    values = asdict(layout)
+    if not layout.skip_silence:
+        del values["skip_silence"]  # files from before it existed are still the same
+    text = json.dumps({"version": VERSION, "weights": breaks.WEIGHTS, **values}, sort_keys=True)
     return f"ass-{VERSION}-" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def voiced(words: Sequence[Word], silence: Sequence[float | None]) -> list[Word]:
+    """The words without the quiet beginning of each, for ``Layout.skip_silence``. The heard times stay in the store.
+
+    A start only ever moves later, never past the next heard start, and the end stays. Unknown silence moves nothing."""
+    out = []
+    for n, (word, quiet) in enumerate(zip(words, silence, strict=True)):
+        if word.start is not None and quiet:
+            following = words[n + 1].start if n + 1 < len(words) else None
+            latest = word.end - LEFT if following is None else min(word.end - LEFT, following)
+            word = replace(word, start=max(word.start, min(word.start + quiet, latest)))
+        out.append(word)
+    return out
 
 
 def shown(
