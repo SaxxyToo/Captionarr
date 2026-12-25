@@ -222,13 +222,14 @@ def _signals(p: Passage, length: float) -> list[float | None]:
 
 
 def _keep(store: Store, run: int, n: int, piece: Piece, words: list[list], signals=None, limits=None) -> None:
+    silence = _silence(piece, words)  # takes a moment, so not while others wait to write
     with _writing(store.db):
         if n not in _kept(store, run):  # a worker that took over may have been faster
             store._add(
                 "INSERT INTO piece (run, n, first, last, sound, words, signals, limits, silence, created)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 *(run, n, piece.first, piece.last, piece.sound, json.dumps(words, ensure_ascii=False)),
-                *(None if said is None else json.dumps(said) for said in (signals, limits, _silence(piece, words))),
+                *(None if said is None else json.dumps(said) for said in (signals, limits, silence)),
                 time.time(),
             )
 

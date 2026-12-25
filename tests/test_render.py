@@ -63,6 +63,8 @@ class Layouts(unittest.TestCase):
         self.assertEqual([w.start for w in moved], [1.3, 1.7 - render.LEFT, 3.1 - render.LEFT, None, 5.0])
         self.assertEqual([(w.text, w.end) for w in moved], [(w.text, w.end) for w in words])
         self.assertEqual(render.voiced(words, [0.9, 0, 0, 0, 0])[0].start, 1.5)  # not past the next word
+        gap = [Word("a", 0.0, 1.0), Word("b", None, None), Word("c", None, None), Word("d", 0.4, 0.6)]
+        self.assertEqual([w.start for w in render.voiced(gap, [0.8, 0, None, 0])], [0.4, None, None, 0.4])
         short = [Word("a", 1.0, 1.05)]
         self.assertEqual(render.voiced(short, [0.2]), short)  # never earlier than it was heard
 

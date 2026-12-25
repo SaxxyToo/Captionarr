@@ -82,15 +82,17 @@ def revision(layout: Layout = Layout()) -> str:
 def voiced(words: Sequence[Word], silence: Sequence[float | None]) -> list[Word]:
     """The words without the quiet beginning of each, for ``Layout.skip_silence``. The heard times stay in the store.
 
-    A start only ever moves later, never past the next heard start, and the end stays. Unknown silence moves nothing."""
+    A start only ever moves later, never past the next heard start, and the end stays. Words without a time in between
+    do not lift that bound. Unknown silence moves nothing."""
     out = []
-    for n, (word, quiet) in enumerate(zip(words, silence, strict=True)):
-        if word.start is not None and quiet:
-            following = words[n + 1].start if n + 1 < len(words) else None
-            latest = word.end - LEFT if following is None else min(word.end - LEFT, following)
-            word = replace(word, start=max(word.start, min(word.start + quiet, latest)))
+    following = math.inf
+    for word, quiet in reversed(list(zip(words, silence, strict=True))):
+        heard = word.start
+        if heard is not None and quiet:
+            word = replace(word, start=max(heard, min(heard + quiet, word.end - LEFT, following)))
         out.append(word)
-    return out
+        following = following if heard is None else heard
+    return out[::-1]
 
 
 def shown(
