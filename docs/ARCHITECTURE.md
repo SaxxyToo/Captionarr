@@ -198,7 +198,7 @@ A failed second hearing stops the output, so that a subtitle without the correct
 | Capitals | A small letter does not match a form with a capital: an orange is a fruit, also if `Orange` is a mishearing. A difference in capitals alone is never a doubt |
 | Unknown | Words with a capital inside a sentence that no spelling knows and that are never written small, the most frequent first. They stay as heard and wait for a person |
 
-**The names for a second hearing** come from `names.hint`. It takes the spellings that hold for the episode and the lines of its translation, and gives the names to send, the most frequent first, each with the entries and sources it comes from. Given the translations of the show's other episodes too, it uses the rules by which the [test on two shows](benchmarks/2026-12-25-name-corrections.md) chose its names. Without them it sends more: 398 names in place of 363 on the 37 episodes of that test, and what the others do is not measured.
+**The names for a second hearing** come from `names.hint`. It takes the spellings that hold for the episode and the lines of its translation, and gives the names to send, the most frequent first, each with the entries and sources it comes from. Given the translations of the show's other episodes too, it uses the rules by which the [test on two shows](benchmarks/2026-12-25-name-corrections.md) chose its names. On the 37 episodes of that test it then sends 381 names in place of 363, and without them 398. Most of the 19 that remain stand only in capitals there, which that test did not count. One name is missed. What the difference does to the words is not measured.
 
 | Part | Rule |
 | --- | --- |
@@ -206,7 +206,7 @@ A failed second hearing stops the output, so that a subtitle without the correct
 | What the translation says | Which names are in the episode, and never how one is spelled. If it has the spelling of another source for the same name, the one that holds for the dub is sent. Without a translation no name is sent, and there is no second hearing |
 | Parts | A part of a longer name that stands alone, such as a first name, is sent alone, from three letters on. The whole name goes first |
 | Accepted forms | A form that a source accepts is sent as it stands in the translation: `Quill` and not `Quillon` |
-| Other episodes | `others` brings no name into this episode. A word that any of them writes small is not sent, and the order is that of the whole show. They have to be translations. Captions of the dub never go in, because they are what a result is measured by |
+| Other episodes | `others` brings no name into this episode. A single word that any of them writes small is not sent. A longer name is, also if one of its words is an ordinary one: `Mira Vale` stays when another episode has `vale`. The order is that of the whole show. They have to be translations. Captions of the dub never go in, because they are what a result is measured by |
 | Signs | A name that is only on a sign counts too |
 | Capitals | Every word needs its capital. A single word that a translation also writes small, such as `Hope`, is not sent. It is given in `common` |
 | Hyphens | Count as spaces here, so `Orrin-san` has `Orrin` |
@@ -305,7 +305,7 @@ Two connections were missing and are now part of the package. `exports.published
 
 The [episode demo](../tools/demonstrate_episode.py) uses the average frame rate that [observation](../captionarr/observe.py) reads from the picture stream. If the rate is missing or invalid, the layout falls back to 24000/1001 fps. An explicit layout passed to `run` takes precedence. The same layout determines the render revision, cue timing and validation. Changing it can trigger a new render while reusing the stored words.
 
-The option `--names` hears the episode once more with a list of names and passes the [doubts of that hearing](#a-second-hearing-with-names) to repair. With `--glossary` the names come from a glossary file and the personal choices instead, [chosen by the translation](#which-names-are-in-an-episode). `--others` takes the translations of the show's other episodes as subtitle files. Two steps still need connecting. The demo does not pass the [name selector](../captionarr/names.py)'s doubts to repair (C31). It also passes `findings=()` to `validation.check` without assessing the speech (C32). A verified subtitle can therefore still omit speech that the recogniser missed.
+The option `--names` hears the episode once more with a list of names and passes the [doubts of that hearing](#a-second-hearing-with-names) to repair. With `--glossary` the names come from a glossary file and the personal choices instead, [chosen by the translation](#which-names-are-in-an-episode). `--others` takes the translations of the show's other episodes as subtitle files. Each known mishearing that the [name selector](../captionarr/names.py) finds in the words is left open and listed for review. It changes no word, because it says that a word can be wrong and not that it is wrong here. Where the second hearing doubts the same word, only that doubt counts. One step still needs connecting. The demo passes `findings=()` to `validation.check` without assessing the speech (C32). A verified subtitle can therefore still omit speech that the recogniser missed.
 
 ## Commit, interruption and restore
 

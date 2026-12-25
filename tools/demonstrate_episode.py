@@ -183,15 +183,23 @@ class Episode:
         raise Held("no_progress")
 
     def correct(self, position, transcript):
-        """The decisions on doubtful words. Only a second hearing with names finds any here, and only if asked for."""
-        if self.named is None:
-            return []
-        again = self.hear(position, named=True)
-        asked = recognition.request_of(self.store, again)
-        sent = asked.prompt.split(", ") if asked.settings.get("prompt_as") == "hotwords" else []
-        found = second.doubts(
-            recognition.words_of(self.store, transcript), recognition.words_of(self.store, again), sent)  # fmt: skip
-        return repair.settle(self.store, transcript, found, second.Names())
+        """The decisions on doubtful words, of a second hearing with names and of a glossary."""
+        words, heard = recognition.words_of(self.store, transcript), ()
+        if self.named is not None:
+            again = self.hear(position, named=True)
+            asked = recognition.request_of(self.store, again)
+            sent = asked.prompt.split(", ") if asked.settings.get("prompt_as") == "hotwords" else []
+            heard = second.doubts(words, recognition.words_of(self.store, again), sent)
+        decisions = repair.settle(self.store, transcript, heard, second.Names())
+        if self.terms:
+            found = names.select(self.terms, words)
+            # Where both doubt a word, the one that listened again goes first. A known mishearing says only that a word
+            # can be wrong, not that it is wrong here, so nobody chooses and it stays open for a person.
+            known = [d for d in found.doubts if all(d.last < h.first or h.last < d.first for h in heard)]
+            decisions += repair.settle(self.store, transcript, known, None)
+            self.trace("glossary", heard=sum(bool(f.heard) for f in found.found), doubts=len(found.doubts),
+                       listed=len(known), unknown=len(found.unknown))  # fmt: skip
+        return decisions
 
     def recognized(self, transcript):
         """The recognition stage names what the words were heard with, also when the recogniser is another one now."""
@@ -289,7 +297,8 @@ def run(store, video, recognizer, trace, *, layout=None, videos=None, signs_too=
     ``signs_too`` also shows the signs and lyrics of a translated track. It is off until real episodes were measured.
     ``named`` is a recogniser with names, for a second hearing that may correct the first at a name. It is off too, and
     says nothing about a subtitle that is there already. Instead of it, ``terms`` are what ``glossary.resolve`` gave for
-    this episode, and ``hearing`` makes such a recogniser from the names of them that a translation has.
+    this episode, and ``hearing`` makes such a recogniser from the names of them that a translation has. Their known
+    mishearings are left open for review.
     ``others`` are the lines of the translations of the show's other episodes.
     ``videos`` is a folder for a second copy of the video with the subtitle inside. A failure leaves what was published
     before. Whether that still belongs to this video is in the trace and in the store, and never assumed."""

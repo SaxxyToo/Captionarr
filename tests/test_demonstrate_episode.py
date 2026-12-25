@@ -334,6 +334,43 @@ class Demonstration(unittest.TestCase):
                 self.assertEqual(self.of("repair"), [{"decisions": 0, "replaced": 0}])
                 self.assertNotIn("Orrin", self.subtitle.read_text("utf-8"))
 
+    def test_a_known_mishearing_is_listed_for_review_and_changes_nothing(self):
+        def terms(source="approved_community"):
+            here = glossary.Scope(series="s")
+            return glossary.resolve([
+                glossary.Spelling("1", "Orrin", source, here, misheard=(DUB[3][2], DUB[4][2])),
+                glossary.Spelling("2", "Vess", source, here, misheard=(f"{DUB[50][2]} {DUB[51][2]}",)),
+                glossary.Spelling("3", "Tull", source, here, accepted=(DUB[60][2],)),
+            ], [], here)  # fmt: skip
+
+        def rows():
+            with Store(self.folder / "state") as store:
+                return [tuple(row) for row in store.db.execute("SELECT first, last, result FROM decision ORDER BY id")]
+
+        nobody = mock.Mock(side_effect=AssertionError)
+        self.assertEqual(self.go(), "done")  # without a translation, so there is no second hearing
+        usual, self.folder = self.subtitle.read_bytes(), self.root / "listed"
+        self.assertEqual(self.go(terms=terms(), hearing=nobody, videos=True), "done")
+        self.assertEqual(self.subtitle.read_bytes(), usual)
+        self.assertEqual(self.of("glossary"), [{"heard": 1, "doubts": 3, "listed": 3, "unknown": 0}] * 2)
+        self.assertEqual(self.of("repair"), [{"decisions": 3, "replaced": 0}] * 2)
+        self.assertEqual([(c["reason"], c["review"]) for c in self.of("check")], [("minor_doubt", 4)] * 2)
+        self.assertEqual(rows(), [(3, 3, "no_chooser"), (4, 4, "no_chooser"), (50, 51, "no_chooser")])  # for both
+        self.assertEqual(self.go(terms=terms(), hearing=nobody, videos=True), "done")
+        self.assertEqual((self.work(), len(rows())), (["skip"], 3))
+        # Where a second hearing doubts the same word, its answer holds
+        self.folder = self.root / "both"
+        self.assertEqual(self.go("names", terms=terms(), hearing=lambda chosen: Named()), "done")
+        self.assertEqual(self.of("glossary"), [{"heard": 1, "doubts": 3, "listed": 2, "unknown": 0}])
+        self.assertEqual(self.of("repair"), [{"decisions": 6, "replaced": 1}])
+        self.assertEqual(rows()[0], (3, 3, "replaced"))
+        # A name that only a suggestion or a translation has is no reason to doubt a word
+        for source in ("suggestion", "translation_evidence"):
+            with self.subTest(source):
+                self.folder = self.root / source
+                self.assertEqual(self.go(terms=terms(source), hearing=nobody), "done")
+                self.assertEqual(self.of("repair"), [{"decisions": 0, "replaced": 0}])
+
     def test_the_translations_of_other_episodes_are_read_from_files(self):
         one, two, bad = (self.root / name for name in ("one.ass", "two.SRT", "empty.ass"))
         one.write_text(styled(("Signs", 1, 2, "Vess Inn")), "utf-8")
