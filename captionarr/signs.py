@@ -223,8 +223,9 @@ def place(
     Where there is none, a line loses time at one end, and it is left out if less than ``LEAST`` would remain. A lyric
     that the dialogue holds already is left out. One line can have several changes. ``duration`` is the
     length of the picture in seconds."""
-    # Keep only whole hundredths. Binary multiplication can turn 4.35 seconds into 434.999...
-    limit = None if duration is None else int(Decimal(str(duration)) * 100)
+    # Picture timestamps are in milliseconds. Round their difference to microseconds to discard
+    # subtraction noise (263.931 - 0.021), then truncate to whole hundredths in decimal.
+    limit = None if duration is None else int(Decimal(str(round(duration, 6))) * 100)
     taken: list[list[tuple[int, int]]] = [[] for _ in range(ROWS)]
     top, changes = [], []
     for n, line in sorted(enumerate(lines), key=lambda x: (x[1].kind != "sign", x[1].start, x[1].end, x[0])):

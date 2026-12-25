@@ -188,6 +188,15 @@ class Placing(unittest.TestCase):
                 self.assertEqual(changes[-1], Change(signs.ROWS, "shortened" if fits else "left_out", "no_room"))
         self.assertEqual(signs.place([lyric], [], 4.35), ((Top("lyric", 0, 435, ("River",), 0),), ()))
 
+    def test_picture_duration_from_nonzero_start_keeps_the_last_second(self):
+        full = [Line("sign", 0, 26291, str(n)) for n in range(signs.ROWS)]
+        lyric = Line("lyric", 0, 26391, "River")
+        for end, fits in ((263.930, False), (263.931, True), (263.932, True)):
+            with self.subTest(end=end):
+                top, _ = signs.place([*full, lyric], [], end - 0.021)
+                shown = [(t.start, t.end) for t in top if t.kind == "lyric"]
+                self.assertEqual(shown, [(26291, 26391)] if fits else [])
+
     def test_nothing_is_shown_outside_the_picture(self):
         lines = [Line("sign", -50, 200, "A"), Line("sign", 900, 1200, "B"), Line("sign", 1000, 1200, "C")]
         got, changes = signs.place(lines, [], duration=10)
