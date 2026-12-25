@@ -57,9 +57,15 @@ class Adapter(unittest.TestCase):
         self.calls, self.words, self.real = [], [word(" Hello", 0.1, 0.5)], None
         library = types.SimpleNamespace(__version__="1", WhisperModel=self.load)
         numpy = types.SimpleNamespace(frombuffer=frombuffer)
-        patch = mock.patch.dict("sys.modules", {"ctranslate2": self.runtime, "faster_whisper": library, "numpy": numpy})
+        count = types.SimpleNamespace(Tokenizer=types.SimpleNamespace(from_file=self.tokenizer))
+        fakes = {"ctranslate2": self.runtime, "faster_whisper": library, "numpy": numpy, "tokenizers": count}
+        patch = mock.patch.dict("sys.modules", fakes)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def tokenizer(self, file):  # one token for each letter
+        self.assertEqual(file, str(self.folder / "tokenizer.json"))
+        return types.SimpleNamespace(encode=lambda text, add_special_tokens: types.SimpleNamespace(ids=list(text)))
 
     def fill(self, folder):
         folder.mkdir()
@@ -122,6 +128,29 @@ class Adapter(unittest.TestCase):
     def test_empty_means_none(self):
         list(Whisper(self.folder, language="").hear(SAMPLES))
         self.assertEqual((self.calls[-1][2]["language"], self.calls[-1][2]["initial_prompt"]), (None, None))
+
+    def test_names_go_to_every_window_and_are_kept_as_sent(self):
+        ears = Whisper(self.folder, names=["Orrin  Vale", "", "Kessa", "Orrin Vale"])
+        list(ears.hear(SAMPLES))
+        how, asked = self.calls[-1][2], ears.request()
+        self.assertEqual((how["hotwords"], asked.prompt), ("Orrin Vale, Kessa",) * 2)
+        self.assertNotIn("initial_prompt", how)  # it would reach the first window only
+        self.assertEqual(asked.settings["prompt_as"], "hotwords")
+        self.assertNotIn("Kessa", repr(asked))
+        self.assertNotEqual(asked, Whisper(self.folder, prompt=asked.prompt).request())  # another way, another run
+        for none in ((), [" "]):
+            self.assertEqual(Whisper(self.folder, names=none).request(), Whisper(self.folder).request())
+        with self.assertRaises(ValueError):
+            Whisper(self.folder, names=["Kessa"], prompt="Names: Kessa")
+        with self.assertRaises(ValueError):
+            Whisper(self.folder, names="Kessa")
+
+    def test_names_without_room_are_left_out_whole(self):
+        first = "a" * 100
+        for size, sent in ((120, f"{first}, {'b' * 120}"), (121, first)):  # with the space and the comma, 223 and 224
+            asked = Whisper(self.folder, names=[first, "b" * size, "c"]).request()
+            self.assertEqual(asked.prompt, sent)  # nor one after it that is shorter
+        self.assertEqual(Whisper(self.folder, names=["d" * 223]).request(), Whisper(self.folder).request())
 
     def test_the_same_files_anywhere_are_the_same_model(self):
         first = Whisper(self.folder).request()
