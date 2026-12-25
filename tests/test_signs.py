@@ -79,6 +79,10 @@ class Reading(unittest.TestCase):
             [("sign", "Bakery", 100, 500), ("sign", "Moving", 2000, 2200), ("sign", "Bakery", 3000, 3100)],
         )
 
+    def test_many_layers_of_one_sign_are_not_its_letters(self):
+        layers = [event(rf"{{\\blur{n}}}Bakery", "Signs") for n in range(12)]
+        self.assertEqual(self.found(*layers), ([("sign", "Bakery", 100, 500)], {}))
+
     def test_the_letters_of_a_typeset_line_are_no_signs(self):
         letters = [event(rf"{{\pos({n},5)}}{c}", "Signs") for n, c in enumerate("BAKERYSHO")]
         self.assertEqual(self.found(*letters), ([], {"pieces": 9}))
