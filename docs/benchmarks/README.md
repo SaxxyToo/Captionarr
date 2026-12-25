@@ -53,6 +53,13 @@ python3 tools/score_captions.py pool-names --cohort COHORT.json --max-show-loss 
 - `compare` writes the report of `names` for one episode and adds the errors in other words. `inserted_at_a_name` tells how many inserted names lie where the reference has a name. These can be parts of a name that is there, so inserted names do not prove invented dialogue.
 - `decide` applies the six conditions. What is missing or unknown does not pass.
 
+### The test of signs and lyrics
+
+[`tools/study_signs.py`](../../tools/study_signs.py) belongs to part 3 of [#195](https://github.com/saxlabdev/Captionarr/issues/195) and holds its limits. Everything it writes holds subtitle text and is private. What `score` prints does not.
+
+- `draw` takes a video and the trace of its run with `--signs`. It chooses the lines to judge, mixes them, and writes a sheet without the program's answer and a separate key.
+- `score` weighs every judged line by how many lines of its kind the episode has. It checks four of the six limits. Lyrics that were left out as already in the dialogue, and cut-off text in the picture, still need eyes.
+
 ## Run accounting
 
 [Run accounting v1](run-v1.md) reconciles scheduled requests against reported build evidence. The [mixed synthetic run](examples/run-v1.json) deliberately includes incomplete work and exclusions. It is a test of the report format only.

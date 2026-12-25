@@ -57,11 +57,13 @@ class Line:
 @dataclass(frozen=True)
 class Found:
     """``left`` counts the lines that were not taken over, by reason. ``dialogue`` counts those with no mark at all.
-    They are taken for dialogue of the translation, and a sign that nothing marks is among them."""
+    They are taken for dialogue of the translation, and a sign that nothing marks is among them. ``others`` are the
+    doubtful and the dialogue lines themselves, for a test that looks for missed signs. They are not stored."""
 
     lines: tuple[Line, ...]
     left: dict[str, int]
     dialogue: int = 0
+    others: tuple[Line, ...] = field(default=(), repr=False)  # of the kinds "doubtful" and "dialogue"
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,7 @@ def read(ass: str, start: float = 0.0) -> Found:
     a style named for signs or an exact place means a sign, but a place says nothing if the track places at least half
     of its texts. A line that is only at the top can be dialogue, so it is counted as ``doubtful`` and not shown."""
     left: Counter[str] = Counter()
-    rows, dialogue = [], 0
+    rows, others = [], []
     for entry in ass.splitlines():
         fields = entry.removeprefix("Dialogue:").split(",", 9)
         if not entry.startswith("Dialogue:") or len(fields) < 10:
@@ -125,10 +127,9 @@ def read(ass: str, start: float = 0.0) -> Found:
         elif named & SIGN or (told and placed):
             kind = "sign"
         else:
-            if placed or AT_TOP.search(said):
-                left["doubtful"] += 1
-            else:
-                dialogue += 1
+            doubtful = placed or AT_TOP.search(said)
+            left["doubtful"] += bool(doubtful)
+            others.append(Line("doubtful" if doubtful else "dialogue", a, b, text))
             continue
         if named & ORIGINAL or (any(map(str.isalpha, text)) and not LATIN.search(text)):
             left["original_language"] += 1
@@ -160,7 +161,8 @@ def read(ass: str, start: float = 0.0) -> Found:
             out[-1] = replace(last, end=max(last.end, line.end))
         else:
             out.append(line)
-    return Found(tuple(sorted(out, key=lambda x: (x.start, x.end, x.kind, x.text))), dict(left), dialogue)
+    lines = tuple(sorted(out, key=lambda x: (x.start, x.end, x.kind, x.text)))
+    return Found(lines, dict(+left), sum(x.kind == "dialogue" for x in others), tuple(others))
 
 
 def choose(tracks: Mapping[int, str], start: float = 0.0) -> tuple[int, Found] | None:
