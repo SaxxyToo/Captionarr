@@ -79,6 +79,7 @@ These decide whether an idea is worth building. They use shows already used for 
 | [Whole shift](2026-12-24-whole-shift.md) | Does it help to show every subtitle later, with its end? | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | Does not pass. Starts 46.40% to 65.56%, ends 53.27% to 51.26% |
 | [Word aligner](2026-12-24-word-aligner.md) | Does a second model that matches the words to the sound help? | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | Does not pass. Starts 46.40% to 78.26%, ends 53.27% to 61.19%, but one show loses 20.40 points of ends |
 | [Second listen](2026-12-25-second-listen.md) | Does hearing long gaps once more recover missed lines? | 60 requested from 11 tuned shows, 56 heard, 3 not packaged, 1 held; verdict on 54 with a translation | Does not pass. Word error 9.28% to 9.43% for all gaps and 9.27% for those with detected speech, and only 43% and 57% of the added words fit the captions |
+| [Names first](2026-12-25-names-first.md) | Does the recogniser do better when it is given names before it listens? | 60 requested from 11 tuned shows, 3 not packaged, 1 held, 2 without a translation; verdict on 54 | Does not pass. Names right 63.5% to 87.6% with a list for the show and 89.4% with one for the episode, but invented names rise from 125 to 884 and 1,190 |
 
 ## Tests on unused shows
 
