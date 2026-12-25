@@ -158,11 +158,11 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | --- | --- |
 | Doubt | The second hearing has a sent name in place of one to four heard words, and is at most one word longer. Nothing is added where nothing was heard, and nothing is deleted |
 | Already right | A name that the first hearing has too is no doubt, also behind a stammer: `O-Orrin` stays |
-| Taken without a person | `second.Names` is a chooser without a model. It takes the name if no word is added and no sentence ends inside |
-| Left open | Everything else stays as heard and is listed for review, because a name says nothing about the words beside it |
+| Taken without a person | `second.Names` is a chooser without a model. It takes one word for one word, and pieces of a word count as one |
+| Left open | Everything else stays as heard and is listed for review, because a name says nothing about the words beside it: `no Orange` must not become `yes Orrin` |
 | Stored | Both hearings, each under its own request. The first one's words and times never change |
 
-This is stricter than what was tested, where every such place was taken. On the 37 episodes of that test, counted afterwards by the captions, it takes 435 corrections that lower the word errors, 10 that change nothing and none that raise them. It leaves 28 open: 18, 8 and 2. It was written knowing those episodes, so this is a description and no new test.
+This is stricter than what was tested, where every such place was taken. On the 37 episodes of that test, counted afterwards by the captions, it takes 408 corrections that lower the word errors, 7 that change nothing and none that raise them. It leaves 58 open: 45, 11 and 2. The kept ones together still meet every limit of that test. It was written knowing those episodes, so this is a description and no new test.
 
 A failed second hearing stops the output, so that a subtitle without the corrections is never published as if they had been tried. A subtitle that is there already is left alone.
 

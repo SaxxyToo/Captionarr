@@ -96,11 +96,13 @@ class Listener:
 
 
 class Named(Listener):
-    """The same tones, heard with a name. One word is another one, and at one place there is a word more."""
+    """The same tones, heard with a name. One word is another one. At other places there is a word more, two others, or one less."""
 
     def __init__(self, broken=False):
         words = [list(w) for w in DUB]
         words[3][2], words[12][2] = "Orrin", "Orrin never"
+        words[20][2], words[21][2] = "indeed", "Orrin"
+        words[29][2], words[30][2] = "", "Orrin"
         super().__init__(words, broken)
 
     def request(self):
@@ -283,14 +285,14 @@ class Demonstration(unittest.TestCase):
         self.assertEqual((self.work(), named.heard), (["skip"], 0))
         self.assertEqual(self.subtitle.read_bytes(), before)
 
-    def test_a_second_hearing_corrects_a_name_and_leaves_an_added_word_open(self):
+    def test_a_second_hearing_corrects_a_name_and_leaves_other_words_open(self):
         named = Named()
         self.assertEqual(self.go(named=named, videos=True), "done")
         self.assertEqual((self.listener.heard, named.heard), (1, 1))  # for both outputs
-        self.assertEqual(self.of("repair"), [{"decisions": 2, "replaced": 1}] * 2)
+        self.assertEqual(self.of("repair"), [{"decisions": 4, "replaced": 1}] * 2)
         text = self.subtitle.read_text("utf-8")
-        self.assertEqual((text.count("Orrin"), text.count("never"), text.count(SECRET)), (1, 0, len(DUB) - 1))
-        self.assertEqual([(c["reason"], c["review"]) for c in self.of("check")], [("minor_doubt", 1)] * 2)
+        self.assertEqual((text.count("Orrin"), text.count("indeed"), text.count(SECRET)), (1, 0, len(DUB) - 1))
+        self.assertEqual([(c["reason"], c["review"]) for c in self.of("check")], [("minor_doubt", 5)] * 2)
         self.assertEqual(self.installed(), [(True, "current")] * 2)
         self.assertEqual(self.go(named=Named(broken=True), videos=True), "done")
         self.assertEqual((self.work(), self.work("video")), (["skip"], ["skip"]))

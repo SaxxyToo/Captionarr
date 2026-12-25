@@ -87,17 +87,24 @@ class Chosen(Fresh):
         self.assertEqual(self.read('Say "orange", now.', "Say Orrin! now."), 'Say "Orrin", now.')
         self.assertEqual(self.read("It is hosay's.", "It is José's"), "It is José's.")
 
-    def test_fewer_words_are_taken_and_an_added_word_is_left_open(self):
-        self.assertEqual(self.read("Go or in now", "Go Orrin now"), "Go Orrin now")
+    def test_only_one_word_for_one_word_is_taken_and_the_rest_is_left_open(self):
+        self.assertEqual(self.read("Go orange now", "Go Orrin now"), "Go Orrin now")
         self.assertEqual(self.results(), ["replaced"])
-        self.assertEqual(self.read("Go orange now", "Go Orrin never now"), "Go orange now")
-        self.assertEqual(self.results(), ["unavailable"])  # which the last check lists for review
+        for first, second in (
+            ("I said no Orange", "I said yes Orrin"), ("I saw no Orange", "I saw Orrin"),
+            ("I never liked Orange", "I always loved Orrin"), ("Go or in now", "Go Orrin now"),
+            ("Go orange now", "Go Orrin never now"), ("Go so. Orange now", "Go Orrin now"),
+        ):  # fmt: skip
+            with self.subTest(first):
+                self.assertEqual(self.read(first, second), first)
+                self.assertEqual(self.results(), ["unavailable"])  # which the last check lists for review
 
-    def test_the_end_of_a_sentence_inside_is_left_open(self):
-        self.assertEqual(self.read("Go so. Orange now", "Go Orrin now"), "Go so. Orange now")
-        self.assertEqual(self.results(), ["unavailable"])
-        self.assertEqual(self.read("Go or in now", "Go to. Orrin now"), "Go or in now")
-        self.assertEqual(self.results(), ["unavailable"])
+    def test_pieces_of_a_word_are_one_word(self):
+        words = [Word(" oran", 0.5, 0.7), Word("-ge", 0.7, 0.9)]
+        transcript = self.heard(words=words)
+        decisions = settle(self.store, transcript, doubts(words, said("Orrin"), SENT), Names())
+        self.assertEqual([(r.first, r.last, r.text) for r in readings(self.store, transcript, decisions)],
+                         [(0, 1, "Orrin")])  # fmt: skip
 
     def test_it_never_answers_another_question(self):
         glossary, hearing = Candidate("Orrin", "glossary"), Candidate("Orrin", "hearing")

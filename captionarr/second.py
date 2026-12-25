@@ -12,7 +12,7 @@ from collections.abc import Iterable, Sequence
 
 from .names import _bare, _tokens
 from .recognition import Word
-from .repair import CLOSERS, ENDS, Answer, Candidate, Doubt, Question, Unavailable
+from .repair import Answer, Candidate, Doubt, Question, Unavailable
 
 REASON = "a second hearing that was given names has a name here"
 SMALL = frozenset(("the", "of", "and", "a"))  # parts of names that say nothing alone
@@ -54,16 +54,11 @@ def doubts(first: Sequence[Word], second: Sequence[Word], names: Iterable[str]) 
     return tuple(out)
 
 
-def _crosses(text: str) -> bool:
-    """Whether a sentence ends before the last word."""
-    return any(word.rstrip(CLOSERS).endswith(ENDS) for word in text.split()[:-1])
-
-
 class Names:
     """A ``repair.Chooser`` without a model, for the doubts above.
 
-    It takes the name if that adds no word and no sentence ends inside. Everything else stays open for a person, since
-    a name says nothing about the words beside it."""
+    It takes one word for one word. Everything else stays open for a person, since a name says nothing about the words
+    beside it: "no Orange" must not become "yes Orrin"."""
 
     name = "names of a second hearing 1"
 
@@ -71,7 +66,6 @@ class Names:
         options = question.candidates
         if len(options) != 1 or options[0].source != "hearing":
             raise Unavailable
-        text = options[0].text
-        if len(text.split()) > len(question.heard.split()) or _crosses(question.heard) or _crosses(text):
+        if len(question.heard.split()) != 1 or len(options[0].text.split()) != 1:  # pieces of a word are one already
             raise Unavailable
-        return Answer(0, "a sent name stands here, no word is added and no sentence ends inside")
+        return Answer(0, "a sent name stands here in place of one word")
