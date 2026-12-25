@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from captionarr import captions, exports, jobs, publish, recognition, render, speech
+from captionarr import captions, exports, glossary, jobs, publish, recognition, render, speech
 from captionarr.recognition import Request, Word
 from captionarr.store import Store
 from tests.fixtures.episodes import generate
@@ -139,6 +139,7 @@ class Demonstration(unittest.TestCase):
         episode(cls.made / "more-signs.mkv", text=styled(*rows, ("Signs", 30, 33, "Station")))
         episode(cls.made / "unknown.mkv", text=styled(*rows), language="und")
         episode(cls.made / "cut.mkv", OTHER, picture="maroon")
+        episode(cls.made / "names.mkv", text=styled(("Default", 5, 6, "Orrin-san, wait!"), ("Signs", 1, 2, "Vess Inn")))
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -304,6 +305,48 @@ class Demonstration(unittest.TestCase):
         self.assertFalse(self.subtitle.exists())
         self.assertEqual(self.go(named=Named()), "done")
         self.assertEqual(self.listener.heard, 1)
+
+    def test_a_translation_chooses_the_names_of_the_second_hearing(self):
+        given = [("Orrin", "wiki_metadata"), ("Vess", "approved_community"), ("Quillon", "wiki_metadata")]
+        named, asked = Named(), []
+
+        def hearing(chosen):
+            asked.append(chosen)
+            return named
+
+        def terms(*given):
+            here = glossary.Scope(series="s")
+            return glossary.resolve([glossary.Spelling(t, t, source, here) for t, source in given], [], here)
+
+        self.assertEqual(self.go("names", terms=terms(*given), hearing=hearing), "done")
+        self.assertEqual((asked, named.heard), ([["Orrin", "Vess"]], 1))
+        self.assertEqual(self.of("names"), [{"translations": 1, "terms": 3, "chosen": 2, "common": 0,
+                                             "sources": {"wiki_metadata": 1, "approved_community": 1}}])  # fmt: skip
+        self.assertEqual(self.of("repair"), [{"decisions": 4, "replaced": 1}])
+        self.assertEqual(self.subtitle.read_text("utf-8").count("Orrin"), 1)
+        # Nothing that may be sent, or no translation: no second hearing, and the usual subtitle
+        weak = terms(("Orrin", "translation_evidence"), ("Vess", "suggestion"))
+        for name, found in (("names", weak), ("names", terms(("Quillon", "wiki_metadata"))), ("plain", terms(*given))):
+            with self.subTest(name, terms=len(found)):
+                self.folder = self.root / f"{name}{len(found)}"
+                self.assertEqual(self.go(name, terms=found, hearing=mock.Mock(side_effect=AssertionError)), "done")
+                self.assertEqual([n["chosen"] for n in self.of("names")], [0])
+                self.assertEqual(self.of("repair"), [{"decisions": 0, "replaced": 0}])
+                self.assertNotIn("Orrin", self.subtitle.read_text("utf-8"))
+
+    def test_a_glossary_file_is_read_with_the_personal_choices(self):
+        path, here = self.root / "glossary.json", glossary.Scope(series="s", season=1)
+        path.write_text(json.dumps({"episode": {"series": "s", "season": 1}, "spellings": [
+            {"name": "1", "text": "Orin", "source": "wiki_metadata", "scope": {"series": "s"}, "misheard": ["Orange"]},
+            {"name": "2", "text": "Vess", "source": "official_dub_captions", "scope": {"series": "s"},
+             "episodes": ["a", "b"]},
+            {"name": "3", "text": "Tull", "source": "wiki_metadata", "scope": {"series": "other"}}]}))  # fmt: skip
+        with Store(self.root / "state") as store:
+            glossary.choose(store, glossary.Choice("Orrin", here, name="1"))
+            found = tool._terms(store, path)
+        self.assertEqual([(t.text, t.source) for t in found],
+                         [("Orrin", "personal"), ("Vess", "official_dub_captions")])  # fmt: skip
+        self.assertEqual(found[0].misheard, ("Orange", "Orin"))
 
     def test_a_repeat_hears_nothing_and_writes_nothing(self):
         for name in ("plain", "translated"):

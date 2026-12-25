@@ -1,4 +1,5 @@
 """Which names of a glossary are in a transcript, where one may have been misheard, and which names nobody knows yet.
+And, from a translation, which names a second hearing is given.
 
 It only reads: no word changes here. A known mishearing becomes a ``Doubt`` for ``repair``, where a chooser decides, and
 an unknown name is listed for a person. Everything it needs is given to it, so the same words and terms always give the
@@ -7,6 +8,7 @@ same answer, without a network.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +20,8 @@ from .repair import Candidate, Doubt, _ends, _inside
 
 REASON = "these words are a known mishearing of a name"
 APOSTROPHES = "'’"
+SMALL = frozenset(("the", "of", "and", "a"))  # parts of names that say nothing alone
+LEAST_LETTERS = 3  # of a part of a name that is sent alone
 HISSING = ("s", "x", "z", "ch", "sh")  # the plural of such a name is not made with a bare s
 Place = tuple[int, int]  # the first and the last word, both included
 
@@ -206,3 +210,83 @@ def _unknown(words: Sequence[Word], tokens: list[_Token], rest: list[int]) -> tu
         out.setdefault(_key(text), (text, []))[1].append((tokens[run[0]].first, tokens[run[-1]].last))
     listed = [Unknown(text, tuple(places)) for text, places in out.values()]
     return tuple(sorted(listed, key=lambda u: (-len(u.places), u.places)))
+
+
+# --- the names that a second hearing is given -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Sent:
+    """A spelling for ``Whisper(names=...)``, the terms it comes from with their sources, and how often it is meant."""
+
+    text: str = field(repr=False)
+    terms: tuple[Term, ...]
+    times: int
+
+
+@dataclass(frozen=True)
+class Hint:
+    names: tuple[Sent, ...]  # the most frequent first, because a long list is cut at its end
+    common: tuple[str, ...] = field(repr=False)  # not sent, because this translation has the word written small too
+
+
+def _apart(text: str) -> str:
+    """With hyphens and dashes as spaces, so that a name is found before a form of address."""
+    return " ".join(re.sub("[-\u2010-\u2015]", " ", _one(text)).split())
+
+
+def hint(terms: Iterable[Term], lines: Iterable[str]) -> Hint:
+    """The names that occur in an episode, as its translation tells, in the spelling that holds for the dub.
+
+    ``terms`` are from ``glossary.resolve`` and ``lines`` are what a viewer of the translation reads. It says who is in
+    the episode and never how a name is spelled: a name that rests on a translation or a suggestion alone is not sent.
+    A part of a name that stands alone, such as a first name, is sent alone. Without a translation nothing is sent."""
+    terms = [t for t in terms if t.source not in NEVER_PROPOSED]
+    known: dict[str, list[tuple[int, str, str, int]]] = {}  # by what a line can have: rank, form, what to send, term
+
+    def know(rank: int, form: str, send: str, n: int) -> None:
+        if key := _key(_apart(form)):
+            known.setdefault(key, []).append((rank, _bare(_apart(form)), send, n))
+
+    for n, t in enumerate(terms):
+        for form in (t.text, *t.accepted):
+            know(0, form, form, n)
+            parts = [_bare(part) for part in _apart(form).split()]
+            for part in parts if len(parts) > 1 else ():
+                if len(part) >= LEAST_LETTERS and _capital(part) and _key(part) not in SMALL:
+                    know(2, part, part, n)
+        for other in t.others:  # another source spells it so, perhaps also this translation
+            if other.source != "suggestion":
+                know(1, other.text, t.text, n)
+
+    rows = [[_Token(n, n, w) for n, w in enumerate(_apart(line).split())] for line in lines]
+    bare = [_bare(t.text) for row in rows for t in row]
+    small = {_key(form) for text in bare if text and not _capital(text) for form, _ in _forms(text)}
+    longest = max((len(key.split()) for key in known), default=0)
+
+    def look(heard: str) -> tuple[str, dict[str, set[int]]] | None:
+        for form, _ in _forms(heard):
+            # Every word needs its capital: "Hope reed" is not "Hope Reed".
+            fits = [x for x in known.get(_key(form), ()) if all(map(_fits, form.split(), x[1].split()))]
+            if fits:
+                best, sent = min(fits)[0], {}
+                for rank, _, text, n in fits:
+                    if rank == best:  # a whole name goes before another source's form, and that before a part
+                        sent.setdefault(text, set()).add(n)
+                return _key(form), sent
+        return None
+
+    times: dict[str, int] = {}
+    whose: dict[str, set[int]] = {}
+    common = set()
+    for row in rows:
+        for _, (key, sent) in _matches(row, [True] * len(row), longest, look):
+            for text, of in sent.items():
+                if key in small or _key(text) in small:
+                    common.add(text)
+                    continue
+                times[text] = times.get(text, 0) + 1
+                whose.setdefault(text, set()).update(of)
+    order = sorted(times, key=lambda text: (-times[text], text))
+    names = tuple(Sent(text, tuple(terms[n] for n in sorted(whose[text])), times[text]) for text in order)
+    return Hint(names, tuple(sorted(common)))

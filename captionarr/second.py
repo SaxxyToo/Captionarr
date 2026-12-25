@@ -10,12 +10,11 @@ import difflib
 import unicodedata
 from collections.abc import Iterable, Sequence
 
-from .names import _bare, _tokens
+from .names import SMALL, _bare, _tokens
 from .recognition import Word
 from .repair import Answer, Candidate, Doubt, Question, Unavailable
 
 REASON = "a second hearing that was given names has a name here"
-SMALL = frozenset(("the", "of", "and", "a"))  # parts of names that say nothing alone
 REPLACED = 4  # words of the first hearing at most
 LONGER = 1  # words more than it replaces at most
 
