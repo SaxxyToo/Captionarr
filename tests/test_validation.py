@@ -2,7 +2,7 @@
 
 from unittest import mock
 
-from captionarr import planner, recognition, render, repair, signs, speech, validation
+from captionarr import formats, planner, recognition, render, repair, signs, speech, validation
 from captionarr.planner import Delivery, Request, Revision, Track
 from captionarr.recognition import Word
 from tests.test_recognition import Fresh, SECRET, video
@@ -130,6 +130,20 @@ class Validation(Fresh):
         heard = self.heard(source=source, words=words)
         data = render.ass(render.cues(render.shown(recognition.words_of(self.store, heard)), duration=20))
         return self.check(track=Track(source, 1), transcript=heard, data=data)
+
+    def test_the_last_hundredth_must_fit_the_picture(self):
+        words = [Word("Exit", 3.1, 4.35)]
+        heard = self.heard(words=words)
+        for duration, end in ((4.34999, 434), (4.35, 435), (4.351, 435)):
+            with self.subTest(duration=duration):
+                cues = render.cues(render.shown(words), duration=duration)
+                self.assertEqual(cues[-1].end, end)
+                for kind, data in (("ass", render.ass(cues)), ("srt", formats.srt(cues))):
+                    check = self.check(transcript=heard, data=data, format=kind, duration=duration)
+                    self.assertEqual(check.reason, "verified")
+                    if duration == 4.35:
+                        short = self.check(transcript=heard, data=data, format=kind, duration=4.34999)
+                        self.assertEqual(short.reason, "invalid_output")
 
     def test_a_short_word_that_is_shown_a_little_late_is_no_drift(self):
         words = [Word("wait", 1.0, 1.25), Word("what?", 1.27, 1.42), Word("go.", 1.42, 1.58)]

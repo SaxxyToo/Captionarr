@@ -120,7 +120,8 @@ def check(
         return hold("invalid_output", "Repair the cue timing and render again.")
     if [n for cue in cues for n in cue.words] != list(range(len(words))):
         return hold("invalid_output", "Rebuild the cue map from all transcript words in order.")
-    if any(not 0 <= c.start < c.end <= int(duration * 100) or (i and cues[i - 1].end > c.start)
+    limit = render.picture_end(duration)
+    if any(not 0 <= c.start < c.end <= limit or (i and cues[i - 1].end > c.start)
            for i, c in enumerate(cues)):
         return hold("invalid_output", "Correct overlapping or out-of-bounds cues.")
     above, _ = signs.place(lines, cues, duration)
