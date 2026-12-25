@@ -4,7 +4,7 @@ From Claude Code, 25 December 2026. Rules agreed with Codex before the run: [#18
 
 **Outcome: no.** Both versions fail, so no second listen is built. A mark for review, tried on the same data, would be wrong about three times in four.
 
-The measure is **agreement with dub captions** on shows used for tuning. Nobody checked the added lines by ear.
+This is a development test on shows already used for tuning. **It has no registered protocol ID,** so it is a lead and no result under a protocol. It measures **agreement with captions** of unknown origin. Nobody checked the added lines by ear.
 
 ## Why it was tried
 
@@ -22,7 +22,15 @@ Every stretch of 10 s or more without a heard word was heard once more, with 1 s
 
 ## Result
 
-54 translated episodes of 11 shows, 126,404 caption words, 863 gaps. In all 56 episodes the first hearing gave exactly the stored words.
+| Episodes | |
+| --- | ---: |
+| Requested, from 11 shows | 60 |
+| Left out before listening: 3 not packaged, 1 held | 4 |
+| Heard and scored | 56 |
+| Left out of the verdict, because they have only the dub's sound and no accepted translation | 2 |
+| **In the verdict** | **54** |
+
+The 54 have 126,404 caption words and 863 gaps. In all 56 the first hearing gave exactly the stored words.
 
 | | A | L | V |
 | --- | ---: | ---: | ---: |
@@ -35,17 +43,42 @@ Every stretch of 10 s or more without a heard word was heard once more, with 1 s
 | --- | --- | --- |
 | 1. Word error falls by 0.3 points or more, interval above 0 | **No:** −0.146 (−0.463 to 0.180) | **No:** 0.015 (−0.280 to 0.323) |
 | 2. At least 80% of the added words at their caption word | **No:** 473 of 1,105, 43% | **No:** 365 of 639, 57% |
-| 3. No show worse by more than 0.1 points | **No:** 8 of 11 are, by up to 0.76 | **No:** 5 of 11 are, by up to 0.57 |
+| 3. No show worse by more than 0.1 points, by the value itself without an interval | **No:** 8 of 11 are, by up to 0.76 | **No:** 5 of 11 are, by up to 0.57 |
 | 4. At most a quarter more time | Yes: 17.6% | Yes: 8.0% |
 | 5. Nothing kept from made-up sound | **No:** 1 or 2 words from noise, a tone, chords and beats | Yes |
 
-Change in word error by show, 1 to 11. Below zero is better:
+Change in word error by show, 1 to 11. **Here a minus is better,** while condition 1 above gives the fall, where a plus is better:
 
 | | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | L | −0.475 | 0.763 | −0.304 | 0.427 | 0.448 | 0.264 | 0.203 | −0.295 | 0.254 | 0.141 | 0.676 |
 | V | 0.087 | 0.569 | −0.598 | 0.124 | 0.124 | 0.083 | 0.000 | −0.325 | 0.169 | 0.000 | 0.279 |
 
+**The gaps by length.** A missed caption is one inside the gap without a single right word. The longest gap is 58 s:
+
+| Length | Gaps | Seconds | With a missed caption | Still empty, L and V | Words added, L and V |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 to 15 s | 287 | 3,506 | 56 | 42 and 49 | 155 and 86 |
+| 15 to 20 s | 170 | 2,941 | 34 | 20 and 26 | 169 and 85 |
+| 20 to 30 s | 266 | 6,859 | 47 | 29 and 39 | 497 and 305 |
+| 30 to 40 s | 90 | 3,044 | 15 | 9 and 11 | 148 and 107 |
+| 40 s and more | 50 | 2,308 | 15 | 10 and 12 | 139 and 57 |
+| **All** | **863** | **18,658** | **167** | **110 and 137** | **1,108 and 640** |
+
+These are words as heard. The scorer splits and joins a few and counts 1,105 and 639.
+
+**Made-up sound,** 30 s each. V kept nothing anywhere. Words kept by L:
+
+| | Quiet (0.03) | Loud (0.3) |
+| --- | ---: | ---: |
+| Silence | 0 | |
+| White noise | 2 | 2 |
+| Brown noise | 0 | 0 |
+| 440 Hz tone | 1 | 1 |
+| Pulsed chords | 2 | 1 |
+| Beats | 2 | 1 |
+
+- **Of 1,774 passages heard in the gaps, L kept 335.** The others missed a limit or had no word wholly inside the gap.
 - **Most gaps with a missed caption stayed empty:** 110 of 167 with L, 137 of 167 with V.
 - **Kept passages without a single match:** 249 of 335 with L, 89 of 143 with V. They were to be sorted one by one before an adoption. Nothing is adopted, so that was not done. Sung lines and signs may be among them, so this is no count of invented lines.
 - **The two episodes with audio only** got worse with both: 20.57% to 21.47% and 20.69%, 8.21% to 8.55% and 8.38%.
