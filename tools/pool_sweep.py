@@ -83,18 +83,30 @@ def share(entry: dict, metric: str) -> float:
     return 100.0 * entry[f"{metric}_near"] / total if total else float("nan")
 
 
-def pool(found: dict[str, dict[int, dict]], skip: list[str], labels: list[int], metric: str) -> list[float]:
-    """The measure over the episodes that can answer, counted together rather than averaged."""
+def complete(found: dict[str, dict[int, dict]], skip: list[str], labels: list[int]) -> list[str]:
+    """The episodes that can answer at every value. The pool is counted over these and only these.
+
+    A pool whose population changes with the value is not a comparison: a column could improve because a difficult
+    episode dropped out of it. So an episode missing any value is left out of the pool entirely, and said so."""
+    return [name for name, one in found.items() if name not in skip and all(label in one for label in labels)]
+
+
+def pool(found: dict[str, dict[int, dict]], usable: list[str], labels: list[int], metric: str) -> list[float]:
+    """The measure over one fixed set of episodes, counted together rather than averaged."""
     pooled = []
     for label in labels:
-        usable = [one[label] for name, one in found.items() if name not in skip and label in one]
-        total = sum(one[metric] for one in usable)
-        pooled.append(100.0 * sum(one[f"{metric}_near"] for one in usable) / total if total else float("nan"))
+        entries = [found[name][label] for name in usable]
+        total = sum(one[metric] for one in entries)
+        pooled.append(100.0 * sum(one[f"{metric}_near"] for one in entries) / total if total else float("nan"))
     return pooled
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Sweep one measurement across episodes, and pool it.")
+    parser = argparse.ArgumentParser(
+        description="Sweep one measurement across episodes, and pool it.",
+        epilog="Rows are numbered, never named: a report of this kind is pasted into issues, and an episode's folder "
+        "name is usually the show. Pass the same folder order every time and the numbers mean the same episode.",
+    )
     parser.add_argument("root", type=Path, help="folder holding <episode>/sweep/<value>.json")
     parser.add_argument("--metric", default="starts", choices=["starts", "ends"], help="which count to show")
     said = parser.parse_args(argv)
@@ -104,17 +116,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refused: {error}", file=sys.stderr)
         return 1
     labels = sorted({label for one in found.values() for label in one})
+    skip = blind + empty
+    usable = complete(found, skip, labels)
     print("episode".ljust(18) + "".join(f"{label:>8}" for label in labels))
-    for name, one in found.items():
+    for number, (name, one) in enumerate(found.items(), start=1):
         cells = [f"{share(one[label], said.metric):7.1f}" if label in one and one[label][said.metric] else "      -"
                  for label in labels]
-        note = "   blind" if name in blind else ("   nothing compared" if name in empty else "")
-        print(name[:17].ljust(18) + "".join(cells) + note)
-    skip = blind + empty
-    print("pooled".ljust(18) + "".join(f"{value:7.1f}" for value in pool(found, skip, labels, said.metric)))
+        if name in blind:
+            note = "   blind"
+        elif name in empty:
+            note = "   nothing compared"
+        elif name not in usable:
+            note = "   missing a value"
+        else:
+            note = ""
+        print(f"{number:>2}".ljust(18) + "".join(cells) + note)
+    print(f"pooled ({len(usable)})".ljust(18) + "".join(f"{value:7.1f}" for value in pool(found, usable, labels, said.metric)))
     if blind:
         print(f"\nkept out of the pool: {len(blind)} episode(s) whose median offset is past {BLIND_MS} ms, so a")
         print("change of the same size is subtracted away and the measure cannot move.")
+    if len(usable) < len(found) - len(skip):
+        print(f"kept out of the pool: {len(found) - len(skip) - len(usable)} episode(s) missing at least one value,")
+        print("so that the same episodes are counted at every value.")
     return 0
 
 

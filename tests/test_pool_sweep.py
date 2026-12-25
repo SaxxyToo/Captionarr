@@ -41,7 +41,7 @@ class PoolTest(unittest.TestCase):
             [sys.executable, str(TOOL), str(self.root), *args], text=True, capture_output=True, check=False
         )
 
-    def test_the_table_shows_each_episode_and_the_pool(self):
+    def test_the_table_prints_numbers_not_names(self):
         self.put("one", 0, report(100, 40))
         self.put("one", 100, report(100, 70))
         self.put("two", 0, report(50, 10))
@@ -49,12 +49,30 @@ class PoolTest(unittest.TestCase):
         said = self.run_tool()
         self.assertEqual(said.returncode, 0, said.stderr)
         lines = said.stdout.splitlines()
-        self.assertIn("one", lines[1])
+        self.assertTrue(lines[1].startswith(" 1"), lines[1])
         self.assertIn("40.0", lines[1])
         self.assertIn("70.0", lines[1])
+        self.assertTrue(lines[2].startswith(" 2"), lines[2])
+        self.assertIn("20.0", lines[2])
+        self.assertNotIn("one", said.stdout)
+        self.assertNotIn("two", said.stdout)
         # pooled 0: (40 + 10) / 150 = 33.3 ; pooled 100: (70 + 30) / 150 = 66.7
         self.assertIn("33.3", lines[3])
         self.assertIn("66.7", lines[3])
+        self.assertIn("(2)", lines[3])
+
+    def test_an_episode_missing_a_value_is_left_out_of_the_whole_pool(self):
+        self.put("full", 0, report(100, 40))
+        self.put("full", 100, report(100, 80))
+        self.put("partial", 0, report(100, 90))
+        said = self.run_tool()
+        self.assertEqual(said.returncode, 0, said.stderr)
+        pooled = [line for line in said.stdout.splitlines() if line.startswith("pooled")][0]
+        self.assertIn("(1)", pooled)
+        self.assertIn("40.0", pooled)
+        self.assertIn("80.0", pooled)
+        self.assertNotIn("90.0", pooled)
+        self.assertIn("missing a value", said.stdout)
 
     def test_an_episode_that_cannot_answer_is_named_and_left_out(self):
         self.put("good", 0, report(100, 40))
