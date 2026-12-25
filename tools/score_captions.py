@@ -843,18 +843,22 @@ def many_names(args):
         raise InvalidInput("invalid_limit")
     cohort = check_cohort(load(args.cohort))
     reports = [load(p) for p in args.reports]
-    keys = {"scorer", "lens", "condition", "input_sha256", "names_sha256", "counts"}
+    digests = ("reference_sha256", "names_sha256")
+    keys = {"scorer", "lens", "condition", "input_sha256", *digests, "counts"}
     if not all(isinstance(r, dict) and r.get("schema") == NAMES_SCHEMA and keys <= r.keys() for r in reports):
         raise InvalidInput("not_a_name_comparison")
     if any((r["scorer"], r["lens"]) != (SCORER, LENS) for r in reports):
         raise InvalidInput("another_scorer")
     one_condition(reports, "not_a_name_comparison")
+    if not all(isinstance(r[k], str) and r[k] for r in reports for k in digests):
+        raise InvalidInput("not_a_name_comparison")
+    # A reference belongs to one dub of one video. The same input packed twice has two digests and is still one episode.
+    if len({r["reference_sha256"] for r in reports}) != len(reports):
+        raise InvalidInput("reference_repeated")
     if not {r["input_sha256"] for r in reports} <= cohort.keys():
         raise InvalidInput("episode_not_in_cohort")
     lists = {}
     for r in reports:
-        if not isinstance(r["names_sha256"], str):
-            raise InvalidInput("not_a_name_comparison")
         if lists.setdefault(cohort[r["input_sha256"]]["show"], r["names_sha256"]) != r["names_sha256"]:
             raise InvalidInput("names_differ_in_show")
     result = pool_names([(cohort[r["input_sha256"]], check_counts(r["counts"])) for r in reports], args.max_show_loss)

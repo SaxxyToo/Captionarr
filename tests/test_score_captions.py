@@ -607,7 +607,9 @@ class CommandLine(unittest.TestCase):
                 *("names", self.finished, self.finished, "--input", own[0], "--withheld", own[1], "--names", names)
             )
             paths.append(self.root / f"names-{name}.json")
-            paths[-1].write_text(done.stdout, encoding="utf-8")
+            # The two made episodes share their captions. Real ones do not, so each gets its own digest.
+            report = json.loads(done.stdout) | {"reference_sha256": f"made-{n}"}
+            paths[-1].write_text(json.dumps(report), encoding="utf-8")
             franchise = {"franchise": f"planted-voice-{n}", "show": f"planted-voice-{n}", "source": str(n)}
             place[json.loads(done.stdout)["input_sha256"]] = franchise
         cohort.write_text(json.dumps(place), encoding="utf-8")
@@ -633,6 +635,8 @@ class CommandLine(unittest.TestCase):
             ({"input_sha256": "elsewhere"}, "episode_not_in_cohort"),
             ({"input_sha256": 5}, "not_a_name_comparison"),
             ({"names_sha256": None}, "not_a_name_comparison"),
+            ({"reference_sha256": None}, "not_a_name_comparison"),
+            ({"reference_sha256": ""}, "not_a_name_comparison"),
         ):
             with self.subTest(change=code):
                 broken.write_text(json.dumps(good | change), encoding="utf-8")
@@ -644,7 +648,8 @@ class CommandLine(unittest.TestCase):
         for n in range(5):
             study[str(n)] = {"franchise": str(n // 2), "show": str(n // 2), "source": str(n)}
             made.append(self.root / f"made-{n}.json")
-            made[-1].write_text(json.dumps(good | {"input_sha256": str(n), "counts": gain}), encoding="utf-8")
+            own = {"input_sha256": str(n), "reference_sha256": f"r{n}", "counts": gain}
+            made[-1].write_text(json.dumps(good | own), encoding="utf-8")
         for listed, passes in ((4, True), (5, False)):
             cohort.write_text(json.dumps(dict(list(study.items())[:listed])), encoding="utf-8")
             report = json.loads(run(*made[:4]).stdout)
@@ -657,6 +662,12 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(done.returncode, 2 if code else 0, done.stderr)
             if code:
                 self.refused(done, code)
+        # One reference is one dub of one video, so a second report on it is no new evidence. Not even as another dub.
+        again = json.loads(made[3].read_text(encoding="utf-8")) | {"reference_sha256": "r2"}
+        made[3].write_text(json.dumps(again), encoding="utf-8")
+        self.refused(run(*made[:4]), "reference_repeated")
+        cohort.write_text(json.dumps(study | {"3": study["2"]}), encoding="utf-8")
+        self.refused(run(*made[:4]), "reference_repeated")
         one, two = place.values()
         for wrong in (
             {},
