@@ -173,8 +173,8 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | --- | --- |
 | Found | Every name that is in the words, with its source, its flags and its places. The others are left out |
 | Doubt | A known mishearing becomes a doubt for the chooser above, with every name it could be. Without a chooser the words stay as heard. A name that is only a suggestion is never offered |
-| Right | What is spelled right for any name is left alone, also if it is a known mishearing of another |
-| Longest match | A part of a longer name is not taken for another one. Words do not join across a comma or the end of a sentence |
+| Right | What is spelled right for any name is left alone. That comes first, so no doubt holds a part of it, also not a longer known mishearing |
+| Longest match | A part of a longer name is not taken for another one. Words do not join across a comma or the end of a sentence, and a mark that stands alone is not part of a name |
 | Endings | A possessive is matched and kept: `Orin's` becomes `Orrin's`. So is a plural of a word with a capital, but not where the name ends in a hissing sound |
 | Capitals | A small letter does not match a form with a capital: an orange is a fruit, also if `Orange` is a mishearing. A difference in capitals alone is never a doubt |
 | Unknown | Words with a capital inside a sentence that no spelling knows and that are never written small, the most frequent first. They stay as heard and wait for a person |

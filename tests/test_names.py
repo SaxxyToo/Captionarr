@@ -90,14 +90,47 @@ class Names(unittest.TestCase):
         self.assertEqual(self.doubts("Take the oar. In we go"), [])
         self.assertEqual(self.doubts("at the Table, Harbor"), [])
 
+    def test_a_mark_that_stands_alone_is_never_part_of_a_name(self):
+        for more in ((), (("Sable Harbor", ()),), (("One Two Three Four", ()),)):
+            given = terms(("Orrin", ("Orin",)), *more)
+            for text, at in (("We saw . Orin next", 3), ("We saw Orin . Then", 2), ("- Orin -", 1), (". . Orin", 2)):
+                with self.subTest(text, more=len(more)):
+                    self.assertEqual(self.doubts(text, given), [(at, at, ["Orrin"])])
+            found = select(given, said("We saw . Orrin . Then")).found
+            self.assertEqual([f.heard for f in found], [((3, 3),)])
+
+    def test_an_accent_can_be_a_sign_of_its_own(self):
+        apart = "Rene\u0301"
+        given = terms(("René", ()), ("Zoé", (apart,)))
+        (found,) = select(given[:1], said(f"We met {apart}, {apart} and René, René")).found
+        self.assertEqual(found.heard, ((2, 2), (3, 3), (5, 5), (6, 6)))
+        self.assertEqual(self.doubts(f"met {apart}, and René's", given[1:]), [(1, 1, ["Zoé"]), (3, 3, ["Zoé's"])])
+        self.assertEqual(self.unknown(f"met {apart} Tull", ()), {"René Tull": 1})
+        # q with an accent has no single sign, so it stays apart.
+        self.assertEqual(self.doubts("met Maq\u0301.", terms(("Orrin", ("Maq\u0301",)))), [(1, 1, ["Orrin"])])
+        self.assertEqual(self.doubts("met Maq\u0301.", terms(("Orrin", ("Maq",)))), [])
+
+    def test_a_right_name_is_never_part_of_a_doubt(self):
+        given = terms(("Ann", ()), ("Emery", ("Ann Marie", "Marie Ann", "Marie")), ("Joss", ("Marie Ann Cole",)))
+        for text in ("Ann Marie", "Marie Ann", "Marie Ann Cole"):
+            doubts = self.doubts(text, given)
+            self.assertEqual([d[2] for d in doubts], [["Emery"]], text)
+            self.assertEqual(text.split()[doubts[0][0]], "Marie")
+        # A longer right name stays whole.
+        given = terms(("Ann", ()), ("Ann Marie", ()), ("Emery", ("Marie",)))
+        self.assertEqual(self.doubts("Ann Marie and Marie", given), [(3, 3, ["Emery"])])
+        # A suggestion protects nothing.
+        given = terms(("Ann", (), {"source": "suggestion"}), ("Emery", ("Ann Marie",)))
+        self.assertEqual(self.doubts("Ann Marie", given), [(0, 1, ["Emery"])])
+
     def test_a_small_word_is_not_a_name(self):
         given = terms(("Light", ("Lite",)), ("ka", ()))
         selection = select(given, said("turn the light on, Light, my ka"))
         self.assertEqual([(f.term.text, f.heard) for f in selection.found], [("Light", ((4, 4),)), ("ka", ((6, 6),))])
         self.assertEqual(selection.doubts, ())
-        self.assertEqual(self.doubts("an orange, Orange, quill on Quill on"), [
-            (2, 2, ["Orrin"]), (3, 4, ["Quillon"]), (5, 6, ["Quillon"]),
-        ])  # fmt: skip
+        self.assertEqual(self.doubts("an orange, Orange"), [(2, 2, ["Orrin"])])
+        small = terms(("Quillon", ("quill on",)))
+        self.assertEqual(self.doubts("quill on Quill on", small), [(0, 1, ["Quillon"]), (2, 3, ["Quillon"])])
 
     def test_an_s_is_an_ending_only_of_a_name_in_capitals(self):
         given = terms(("Orrin", ("orange",)), ("Alexis", ("Alex",)))

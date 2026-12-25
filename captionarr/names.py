@@ -8,12 +8,13 @@ same answer, without a network.
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 
 from .glossary import NEVER_PROPOSED, Term
 from .recognition import Word, joined
-from .repair import Candidate, Doubt, _ends
+from .repair import Candidate, Doubt, _ends, _inside
 
 REASON = "these words are a known mishearing of a name"
 APOSTROPHES = "'’"
@@ -58,20 +59,24 @@ def _tokens(words: Sequence[Word]) -> list[_Token]:
     out: list[_Token] = []
     for n, (word, joins) in enumerate(zip(words, joined(words), strict=True)):
         if joins:
-            out[-1] = _Token(out[-1].first, n, out[-1].text + word.text.strip())
+            out[-1] = _Token(out[-1].first, n, out[-1].text + _one(word.text.strip()))
         elif word.text.strip():
-            out.append(_Token(n, n, word.text.strip()))
+            out.append(_Token(n, n, _one(word.text.strip())))
     return out
+
+
+def _one(text: str) -> str:
+    """A letter and its accent as one sign where there is one, so that both ways of writing it are the same."""
+    return unicodedata.normalize("NFC", text)
 
 
 def _bare(text: str) -> str:
     """Without the marks around it. ``repair`` puts them back."""
-    inner = [n for n, c in enumerate(text) if c.isalnum()]
-    return text[inner[0] : inner[-1] + 1] if inner else ""
+    return _inside(text)[1]
 
 
 def _key(text: str) -> str:
-    return unicodedata.normalize("NFC", _bare(text)).replace("’", "'").casefold()
+    return _bare(_one(text)).replace("’", "'").casefold()
 
 
 def _forms(text: str) -> list[tuple[str, str]]:
@@ -107,56 +112,70 @@ class _Glossary:
                     self.wrong.setdefault(_key(form), []).append((n, form))
         self.longest = max((len(k.split()) for k in (*self.right, *self.wrong)), default=0)
 
-    def look(self, heard: str) -> tuple[list[int], dict[int, str]]:
-        """The terms that are spelled right here, or else what it could be instead.
+    def spelled(self, heard: str, *, sure: bool) -> list[int]:
+        """The terms that are spelled right here, either the sure ones or the suggestions.
 
-        A small letter does not match a form with a capital: an orange is a fruit, also if "Orange" is a mishearing."""
-        forms = _forms(_bare(heard))
-        right = [n for form, _ in forms for n, own in self.right.get(_key(form), ()) if _fits(form, own)]
-        if any(n in self.sure for n in right):
-            return right, {}
-        for form, ending in forms:
+        A small letter does not match a form with a capital, here and below: an orange is a fruit, also if "Orange" is
+        a mishearing."""
+        found = [n for form, _ in _forms(heard) for n, own in self.right.get(_key(form), ()) if _fits(form, own)]
+        return [n for n in dict.fromkeys(found) if (n in self.sure) == sure]
+
+    def instead(self, heard: str) -> dict[int, str]:
+        """What these words could be instead, by term."""
+        for form, ending in _forms(heard):
             wrong = [n for n, own in self.wrong.get(_key(form), ()) if _fits(form, own)]
             if ending == "s":
                 wrong = [n for n in wrong if not self.texts[n].casefold().endswith(HISSING)]
             if wrong:
-                return [], {n: self.texts[n] + ending for n in wrong}
-        return right, {}
+                return {n: self.texts[n] + ending for n in wrong}
+        return {}
+
+
+def _matches(tokens: list[_Token], free: list[bool], longest: int, look: Callable):
+    """What ``look`` finds in the free tokens, the longest first at each place. They are not free any more."""
+    solid = [bool(_bare(t.text)) for t in tokens]  # a mark that stands alone never begins or ends a name
+    at = 0
+    while at < len(tokens):
+        for size in range(min(longest, len(tokens) - at), 0, -1):
+            end = at + size
+            if not (solid[at] and solid[end - 1] and all(free[at:end])):
+                continue
+            if answer := look(_bare(" ".join(t.text for t in tokens[at:end]))):
+                free[at:end] = [False] * size
+                yield (tokens[at].first, tokens[end - 1].last), answer
+                break
+        else:
+            size = 1
+        at += size
 
 
 def select(terms: Iterable[Term], words: Sequence[Word]) -> Selection:
     """Looks for the terms that ``glossary.resolve`` gave for this episode in the words that were heard.
 
-    The longest match counts, so a part of a longer name is not taken for another one. What is spelled right for any
-    name is left alone, also if it is a known mishearing of another. Capitals alone never make a doubt."""
+    First come the names that are spelled right. They are left alone, so no doubt can hold a part of one, also not a
+    longer known mishearing. Then come the doubts, and last the suggestions. The longest match counts each time.
+    Capitals alone never make a doubt."""
     terms, tokens = list(terms), _tokens(words)
-    glossary = _Glossary(terms)
+    glossary, free = _Glossary(terms), [True] * len(tokens)
     heard: dict[int, list[Place]] = {}
     doubted: dict[int, list[Place]] = {}
-    doubts, rest, at = [], [], 0
-    while at < len(tokens):
-        for size in range(min(glossary.longest, len(tokens) - at), 0, -1):
-            part = tokens[at : at + size]
-            right, instead = glossary.look(" ".join(t.text for t in part))
-            if right or instead:
-                break
-        else:
-            rest.append(at)
-            at += 1
-            continue
-        place = part[0].first, part[-1].last
-        for n in dict.fromkeys(right):
+    doubts = []
+    for place, right in _matches(tokens, free, glossary.longest, partial(glossary.spelled, sure=True)):
+        for n in right:
             heard.setdefault(n, []).append(place)
+    for place, instead in _matches(tokens, free, glossary.longest, glossary.instead):
         for n in instead:
             doubted.setdefault(n, []).append(place)
-        if instead:
-            options = tuple(Candidate(text, "glossary") for text in dict.fromkeys(instead.values()))
-            doubts.append(Doubt(*place, REASON, options))
-        at += size
+        options = tuple(Candidate(text, "glossary") for text in dict.fromkeys(instead.values()))
+        doubts.append(Doubt(*place, REASON, options))
+    for place, right in _matches(tokens, free, glossary.longest, partial(glossary.spelled, sure=False)):
+        for n in right:
+            heard.setdefault(n, []).append(place)
     found = [
         Found(t, tuple(heard.get(n, ())), tuple(doubted.get(n, ())))
         for n, t in enumerate(terms) if n in heard or n in doubted
     ]  # fmt: skip
+    rest = [n for n, still in enumerate(free) if still]
     return Selection(tuple(found), tuple(doubts), _unknown(words, tokens, rest))
 
 
@@ -171,8 +190,8 @@ def _unknown(words: Sequence[Word], tokens: list[_Token], rest: list[int]) -> tu
             continue
         if _key(_forms(text)[-1][0]) in small or _key(text) in small:
             continue
-        before = tokens[at - 1].text
-        if runs and runs[-1][-1] == at - 1 and before[-1:].isalnum() and tokens[at].text[:1].isalnum():
+        after, before = _inside(tokens[at - 1].text)[2], _inside(tokens[at].text)[0]
+        if runs and runs[-1][-1] == at - 1 and not after and not before:
             runs[-1].append(at)
         else:
             runs.append([at])
