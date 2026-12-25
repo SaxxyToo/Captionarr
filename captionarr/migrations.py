@@ -231,4 +231,19 @@ SIGNALS = (("ALTER TABLE piece ADD COLUMN signals TEXT",), ("ALTER TABLE piece D
 # The limits at which the recogniser gave up on an answer for this piece. NULL means that it did not say.
 LIMITS = (("ALTER TABLE piece ADD COLUMN limits TEXT",), ("ALTER TABLE piece DROP COLUMN limits",))
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS)
+# Personal spellings, as a history: the newest row of a name or term in a scope counts, and one without text takes the
+# choice back. They are private and never part of a glossary release.
+SPELLINGS = (
+    (
+        """CREATE TABLE spelling_choice (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, term TEXT,
+            franchise TEXT, series TEXT, season INTEGER, community_slug TEXT, text TEXT, created REAL NOT NULL,
+            CHECK ((name IS NULL) <> (term IS NULL)),
+            CHECK (coalesce(franchise, series, community_slug) IS NOT NULL)
+        ) STRICT""",
+        *_fixed("spelling_choice", "id = NEW.id"),
+    ),
+    ("DROP TABLE spelling_choice",),
+)
+
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS, SPELLINGS)
