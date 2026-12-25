@@ -123,8 +123,10 @@ def main(argv: list[str] | None = None) -> int:
     usable = complete(found, skip, labels)
     print("episode".ljust(18) + "".join(f"{label:>8}" for label in labels))
     for number, (name, one) in enumerate(found.items(), start=1):
-        cells = [f"{share(one[label], said.metric):7.1f}" if label in one and one[label][said.metric] else "      -"
-                 for label in labels]
+        cells = []
+        for label in labels:
+            value = share(one[label], said.metric) if label in one else float("nan")
+            cells.append(f"{value:7.1f}" if value == value else "      -")  # a label with nothing compared is a dash
         if name in blind:
             note = "   blind"
         elif name in empty:
@@ -136,7 +138,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             note = ""
         print(f"{number:>2}".ljust(18) + "".join(cells) + note)
-    print(f"pooled ({len(usable)})".ljust(18) + "".join(f"{value:7.1f}" for value in pool(found, usable, labels, said.metric)))
+    pooled = pool(found, usable, labels, said.metric)
+    print(f"pooled ({len(usable)})".ljust(18) + "".join(f"{value:7.1f}" if value == value else "      -" for value in pooled))
+    if any(value != value for value in pooled):
+        print("a dash in the pooled row means no episode in the pool has a comparison at that value")
     if blind:
         print(f"\nkept out of the pool: {len(blind)} episode(s) whose median offset is past {BLIND_MS} ms, so a")
         print("change of the same size is subtracted away and the measure cannot move.")

@@ -137,6 +137,23 @@ class ShiftTest(unittest.TestCase):
         self.assertNotIn(b"\x00", written)
         self.assertEqual(written.count(b"\r\n"), written.count(b"\n"))
 
+    def test_an_input_named_like_the_old_staging_file_survives(self):
+        # the staging name used to be fixed, so an input with that name was written over and then renamed away
+        path = self.dir / ".result.ass.writing"
+        path.write_text(HEAD + caption("hello"), encoding="utf-8")
+        said = self.run_tool(".result.ass.writing", "--by", "300", "--out", "result.ass")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertIn("0:00:01.00", path.read_text(encoding="utf-8"))
+        self.assertIn("0:00:01.30", (self.dir / "result.ass").read_text(encoding="utf-8"))
+
+    def test_a_stranger_at_the_old_staging_name_is_untouched(self):
+        sentinel = self.dir / ".out.ass.writing"
+        sentinel.write_text("not ours\n", encoding="utf-8")
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "300", "--out", "out.ass")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "not ours\n")
+
     def test_the_input_is_never_overwritten(self):
         self.build(caption("hello"))
         said = self.run_tool("in.ass", "--by", "300", "--out", "in.ass")

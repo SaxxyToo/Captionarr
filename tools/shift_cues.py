@@ -25,6 +25,7 @@ import hashlib
 import os
 import pathlib
 import re
+import tempfile
 import sys
 
 HEADER = "[Events]"
@@ -111,12 +112,21 @@ def main(argv: list[str] | None = None) -> int:
     written = moved_text.encode("utf-8")
     # Write beside the target and rename over it: a name can be a hard link to a seeded original, and writing in
     # place would change that other file too. The bytes are the ones read, so a CRLF file stays CRLF.
-    beside = out.with_name(f".{out.name}.writing")
+    # An exclusive temporary file beside the destination, with a name nobody can predict: a fixed staging name is
+    # itself a file, so an input or a stranger with that name would be read from or written over. Only the file this
+    # call created is ever cleaned up.
+    handle = None
     try:
-        beside.write_bytes(written)
-        os.replace(beside, out)
+        handle, staging = tempfile.mkstemp(prefix=f".{out.name}.", suffix=".writing", dir=str(out.parent))
+        with os.fdopen(handle, "wb") as opened:
+            handle = None  # the context manager owns it now
+            opened.write(written)
+        os.replace(staging, out)
     except OSError:
-        beside.unlink(missing_ok=True)
+        if handle is not None:
+            os.close(handle)
+        if "staging" in locals():
+            pathlib.Path(staging).unlink(missing_ok=True)
         print("refused: the moved file cannot be written", file=sys.stderr)
         return 1
     digest = hashlib.sha256(written).hexdigest()
