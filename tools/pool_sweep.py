@@ -46,11 +46,11 @@ def read(path: Path) -> dict:
         raise Refused(f"{path.name} is not a scorer report") from error
 
 
-def sweeps(root: Path) -> tuple[dict[str, dict[int, dict]], list[str], list[str]]:
-    """Every episode's results by value, the episodes that cannot answer, and the ones with nothing compared."""
+def sweeps(root: Path) -> tuple[dict[str, dict[int, dict]], list[str], list[str], list[str]]:
+    """Every episode's results by value; those that cannot answer; those with nothing compared; those with no zero."""
     if not root.is_dir():
         raise Refused("there is no folder of reports at that place")
-    out, blind, empty = {}, [], []
+    out, blind, empty, anchorless = {}, [], [], []
     for episode in sorted(one for one in root.iterdir() if one.is_dir()):
         folder = episode / "sweep"
         if not folder.is_dir():
@@ -66,15 +66,18 @@ def sweeps(root: Path) -> tuple[dict[str, dict[int, dict]], list[str], list[str]
         if not said:
             continue
         out[episode.name] = said
-        first = said[min(said)]
-        if abs(first["offset"]) > BLIND_MS:
+        zero = said.get(0)
+        if zero is None:
+            # Blindness is judged where nothing has been moved yet. A grid may include negative values, so it is the
+            # zero that is the anchor, not the smallest value present.
+            anchorless.append(episode.name)
+        elif abs(zero["offset"]) > BLIND_MS:
             blind.append(episode.name)
-        elif first["starts"] == 0 and first["ends"] == 0:
-            # No compared caption at all: the wrong style, or a reference of a different kind. Not a curve.
+        elif zero["starts"] == 0 and zero["ends"] == 0:
             empty.append(episode.name)
     if not out:
         raise Refused("no episode has a sweep of reports in that folder")
-    return out, blind, empty
+    return out, blind, empty, anchorless
 
 
 def share(entry: dict, metric: str) -> float:
@@ -111,12 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--metric", default="starts", choices=["starts", "ends"], help="which count to show")
     said = parser.parse_args(argv)
     try:
-        found, blind, empty = sweeps(said.root)
+        found, blind, empty, anchorless = sweeps(said.root)
     except Refused as error:
         print(f"refused: {error}", file=sys.stderr)
         return 1
     labels = sorted({label for one in found.values() for label in one})
-    skip = blind + empty
+    skip = blind + empty + anchorless
     usable = complete(found, skip, labels)
     print("episode".ljust(18) + "".join(f"{label:>8}" for label in labels))
     for number, (name, one) in enumerate(found.items(), start=1):
@@ -126,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
             note = "   blind"
         elif name in empty:
             note = "   nothing compared"
+        elif name in anchorless:
+            note = "   no 0 ms"
         elif name not in usable:
             note = "   missing a value"
         else:
@@ -135,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
     if blind:
         print(f"\nkept out of the pool: {len(blind)} episode(s) whose median offset is past {BLIND_MS} ms, so a")
         print("change of the same size is subtracted away and the measure cannot move.")
+    if anchorless:
+        print(f"kept out of the pool: {len(anchorless)} episode(s) with no 0 ms report, which is where blindness and")
+        print("the population are anchored.")
     if len(usable) < len(found) - len(skip):
         print(f"kept out of the pool: {len(found) - len(skip) - len(usable)} episode(s) missing at least one value,")
         print("so that the same episodes are counted at every value.")

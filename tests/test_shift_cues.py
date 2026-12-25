@@ -99,6 +99,44 @@ class ShiftTest(unittest.TestCase):
         self.assertEqual(said.returncode, 1)
         self.assertIn("[Events]", said.stderr)
 
+    def test_a_refusal_never_echoes_what_was_in_the_file(self):
+        # a misordered Format can put dialogue into the clock field, so a refusal must not quote it
+        self.build("Dialogue: 0,CANARY_NOT_A_CLOCK,0:00:03.00,Dialogue,,0,0,0,,hello\n")
+        said = self.run_tool("in.ass", "--by", "300", "--out", "out.ass")
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("refused", said.stderr)
+        self.assertNotIn("CANARY", said.stdout)
+        self.assertNotIn("CANARY", said.stderr)
+
+    def test_a_successful_run_does_not_name_the_file(self):
+        # the name of a caption file can identify a show; only counts and a digest go to output
+        self.build(caption("hello"))
+        said = self.run_tool("in.ass", "--by", "300", "--out", "out.ass")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertNotIn("out.ass", said.stdout)
+        self.assertNotIn("in.ass", said.stdout)
+        self.assertIn("sha256", said.stdout)
+
+    def test_a_hard_linked_output_is_replaced_rather_than_written_through(self):
+        # a seeded caption may be hard linked; writing in place would change the other name's file too
+        source = self.build(caption("hello"))
+        seeded = self.dir / "seeded.ass"
+        seeded.hardlink_to(source)
+        said = self.run_tool("in.ass", "--by", "300", "--out", "seeded.ass")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertIn("0:00:01.00", source.read_text(encoding="utf-8"))
+        self.assertIn("0:00:01.30", seeded.read_text(encoding="utf-8"))
+
+    def test_a_crlf_file_stays_crlf(self):
+        source = self.dir / "in.ass"
+        source.write_bytes((HEAD + caption("hello")).replace("\n", "\r\n").encode("utf-8"))
+        said = self.run_tool("in.ass", "--by", "300", "--out", "out.ass")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        written = (self.dir / "out.ass").read_bytes()
+        self.assertIn(b"\r\n", written)
+        self.assertNotIn(b"\x00", written)
+        self.assertEqual(written.count(b"\r\n"), written.count(b"\n"))
+
     def test_the_input_is_never_overwritten(self):
         self.build(caption("hello"))
         said = self.run_tool("in.ass", "--by", "300", "--out", "in.ass")

@@ -61,6 +61,27 @@ class PoolTest(unittest.TestCase):
         self.assertIn("66.7", lines[3])
         self.assertIn("(2)", lines[3])
 
+    def test_an_episode_with_no_zero_is_kept_out_and_says_so(self):
+        self.put("anchored", 0, report(100, 40))
+        self.put("anchored", 100, report(100, 80))
+        self.put("drifting", 100, report(100, 90))
+        said = self.run_tool()
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertIn("no 0 ms", said.stdout)
+        pooled = [line for line in said.stdout.splitlines() if line.startswith("pooled")][0]
+        self.assertIn("(1)", pooled)
+
+    def test_a_negative_value_does_not_move_the_anchor(self):
+        # blindness must be judged where nothing has been moved, whatever the smallest value is
+        self.put("fine", -100, report(100, 10))
+        self.put("fine", 0, report(100, 40, offset=200))
+        self.put("fine", 100, report(100, 80, offset=200))
+        said = self.run_tool()
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertNotIn("blind", said.stdout)
+        pooled = [line for line in said.stdout.splitlines() if line.startswith("pooled")][0]
+        self.assertIn("(1)", pooled)
+
     def test_an_episode_missing_a_value_is_left_out_of_the_whole_pool(self):
         self.put("full", 0, report(100, 40))
         self.put("full", 100, report(100, 80))

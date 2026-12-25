@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import pathlib
 import re
 import sys
@@ -39,7 +40,7 @@ def centiseconds(clock: str) -> int:
     """The time of a cue, in hundredths of a second, as the format stores it."""
     found = CLOCK.match(clock.strip())
     if not found:
-        raise Refused(f"a cue time is not h:mm:ss.cc: {clock.strip()[:12]}")
+        raise Refused("a cue time is not h:mm:ss.cc")
     hours, minutes, seconds, hundredths = (int(one) for one in found.groups())
     return ((hours * 60 + minutes) * 60 + seconds) * 100 + hundredths
 
@@ -98,18 +99,29 @@ def main(argv: list[str] | None = None) -> int:
         print("refused: the output would be the input; give --out another name", file=sys.stderr)
         return 1
     try:
-        text = said.caption.read_text(encoding="utf-8")
+        raw = said.caption.read_bytes()
+        text = raw.decode("utf-8")
         moved_text, moved, held = shifted(text, said.by // 10, said.clamp)
     except Refused as error:
         print(f"refused: {error}", file=sys.stderr)
         return 1
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         print("refused: the subtitle file cannot be read", file=sys.stderr)
         return 1
-    out.write_text(moved_text, encoding="utf-8")
-    digest = hashlib.sha256(moved_text.encode("utf-8")).hexdigest()
+    written = moved_text.encode("utf-8")
+    # Write beside the target and rename over it: a name can be a hard link to a seeded original, and writing in
+    # place would change that other file too. The bytes are the ones read, so a CRLF file stays CRLF.
+    beside = out.with_name(f".{out.name}.writing")
+    try:
+        beside.write_bytes(written)
+        os.replace(beside, out)
+    except OSError:
+        beside.unlink(missing_ok=True)
+        print("refused: the moved file cannot be written", file=sys.stderr)
+        return 1
+    digest = hashlib.sha256(written).hexdigest()
     print(f"moved {moved} cues by {said.by} ms" + (f", {held} held at zero" if held else ""))
-    print(f"{out.name} {digest[:16]}")
+    print(f"sha256 {digest[:16]}")
     return 0
 
 
