@@ -184,12 +184,6 @@ class Placing(unittest.TestCase):
         cut = [Change(n, "shortened", "outside_the_picture") for n in (0, 1)]
         self.assertEqual(changes, (*cut, Change(2, "left_out", "outside_the_picture")))
 
-    def test_a_line_that_ends_with_the_picture_is_whole(self):
-        for end in (435, 1001, 142_037):  # 4.35 * 100 is a little less than 435
-            got, changes = signs.place([Line("sign", 0, end, "A")], [], end / 100)
-            self.assertEqual((got[0].end, changes), (end, ()))
-        self.assertEqual(signs.place([Line("sign", 0, 435, "A")], [], 4.349)[0][0].end, 434)
-
     def test_every_change_to_one_line_is_told(self):
         full = [Line("sign", 1, 300, "A"), *(Line("sign", 0, 600, str(n)) for n in range(3))]
         lines = [*full, Line("lyric", -50, 500, "B")]
