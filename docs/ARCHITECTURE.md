@@ -130,7 +130,7 @@ Nothing is stored here. Keeping the user's choice is a later task.
 - **The processor or graphics card, the way of calculating and the seed** are part of the request, because each can change the words. If the library would calculate in another way than asked, the run stops.
 - **Every piece is heard for itself,** by a freshly loaded model with the same seed. A hard passage is decoded by chance, and that chance goes on inside a loaded model. With one model for all pieces, a run that went on differed by a few words from one that never stopped.
 - **A recogniser often starts a word in the pause before it.** While the sound of a piece is there, `speech` measures how long each word stays at least 10 dB below its loudest 50 ms, in steps of 10 ms. Under 100 ms it is 0. `speech.silence_of` reads it. The heard times are never changed, and the measuring is not part of the identity, so older speech stays usable with its silence unknown.
-- **Skipping that silence is a trial and off by default.** `render.Layout(skip_silence=True)` starts a word where it is heard, but never earlier than its heard time, past the last 80 ms of the word, or past the next heard start. Unknown silence moves nothing. The layout is part of the revision, and `validation` makes the same file again to compare. It [passed on two unused shows](benchmarks/2026-12-25-sound-starts.md). Blind playback by the owner comes before any default.
+- **Skipping that silence is a trial and off by default.** `render.Layout(skip_silence=True)` starts a word where it is heard, but never earlier than its heard time, past the last 80 ms of the word, or past the next heard start. Unknown silence moves nothing. The layout is part of the revision, and `validation` makes the same file again to compare. It [passed the caption comparison on two unused shows](benchmarks/2026-12-25-sound-starts.md). The [blind playback check](https://github.com/saxlabdev/Captionarr/issues/180) ended after four of the required fourteen scenes. It gave no verdict on viewer preference. The default remains unchanged.
 - **Three limits are left to the library:** `log_prob_threshold`, `compression_ratio_threshold` and `no_speech_threshold`. What it really used is recorded with every piece. A test keeps them out of `SETTINGS`. Setting one would make it part of the request, and all stored speech would be heard again.
 
 ### How a doubtful place is settled
@@ -258,7 +258,9 @@ Two connections were missing and are now part of the package. `exports.published
 | A new cut, and the work fails | The old files stay in place, are reported as `incompatible` and `revision_changed`, and never count as the new build |
 | Captions of the dub inside the video | It stops before the full speech pass |
 
-Not joined yet, because nothing makes the input: doubtful words for the repair step (C30, C32), and an assessment of the speech for `validation.check`, whose `findings` stay empty. Missing speech is therefore not noticed. The layout uses its default frame rate, because an observation does not hold the one of the video.
+The [episode demo](../tools/demonstrate_episode.py) uses the average frame rate that [observation](../captionarr/observe.py) reads from the picture stream. If the rate is missing or invalid, the layout falls back to 24000/1001 fps. An explicit layout passed to `run` takes precedence. The same layout determines the render revision, cue timing and validation. Changing it can trigger a new render while reusing the stored words.
+
+Two steps still need connecting. The demo does not pass the [name selector](../captionarr/names.py)'s doubts to repair (C31). It also passes `findings=()` to `validation.check` without assessing the speech (C32). A verified subtitle can therefore still omit speech that the recogniser missed.
 
 ## Commit, interruption and restore
 
