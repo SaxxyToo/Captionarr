@@ -69,6 +69,16 @@ class Reading(unittest.TestCase):
             self.assertEqual(self.kinds(event(raw, "Signs")), [("sign", text)])
             self.assertEqual(self.kinds(*TALK, event(raw)), [])  # nor does it say what the line is
 
+    def test_a_sign_does_not_make_the_same_words_in_dialogue_a_sign(self):
+        talk = [event(text, start=n, end=n + 1) for n, text in enumerate(("Please come in", "Open", "Thank you"), 1)]
+        for style in ("Signs", "Default"):
+            got = signs.read(track(event(r"{\pos(20,20)}Open", style, 0, 1), *talk))
+            self.assertEqual([(x.kind, x.text, x.start, x.end) for x in got.lines], [("sign", "Open", 0, 100)])
+            self.assertEqual((got.dialogue, got.left), (3, {}))
+        # Where a place says nothing, only the line that has one is doubtful.
+        got = signs.read(track(event(r"{\pos(20,20)}Open", start=0, end=1), talk[1]))
+        self.assertEqual((got.lines, got.dialogue, got.left), ((), 1, {"doubtful": 1}))
+
     def test_a_place_says_nothing_where_every_line_has_one(self):
         self.assertEqual(self.found(*(event(rf"{{\pos(9,9)}}Talk {n}") for n in range(4))), ([], {"doubtful": 4}))
 

@@ -118,13 +118,13 @@ def read(ass: str, start: float = 0.0) -> Found:
     told = len(exact) * 2 < len({row[3] for row in rows})
     copies = defaultdict(list)
     for style, said, sung, text, a, b in rows:
-        named = _named(style)
+        named, placed = _named(style), bool(PLACED.search(said))  # its own place, and not that of an equal text
         if named & SONG or sung:
             kind = "lyric"
-        elif named & SIGN or (told and text in exact):
+        elif named & SIGN or (told and placed):
             kind = "sign"
         else:
-            if text in exact or AT_TOP.search(said):
+            if placed or AT_TOP.search(said):
                 left["doubtful"] += 1
             else:
                 dialogue += 1
