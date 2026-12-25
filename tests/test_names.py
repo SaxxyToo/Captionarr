@@ -236,6 +236,21 @@ class Hints(unittest.TestCase):
         self.assertEqual(self.sent("an orrin", "mira vale", "Mira vale"), [])
         self.assertEqual(self.sent("Hope is here."), [("Hope", 1)])
 
+    def test_other_episodes_tell_ordinary_words_and_the_order_and_bring_no_name(self):
+        here = ["Hope and Orrin", "Mira Vale", "Mira Vale"]
+        self.assertEqual(self.sent(*here), [("Mira Vale", 2), ("Hope", 1), ("Orrin", 1)])
+        found = hint(self.CAST, here, ["I hope so.", "Orrin! Orrin!", "Quill, Sable Harbor", "Tull"])
+        self.assertEqual([(n.text, n.times) for n in found.names], [("Orrin", 1), ("Mira Vale", 2)])
+        self.assertEqual(found.common, ("Hope",))
+        self.assertEqual(hint(self.CAST, [], here), hint(self.CAST, []))  # nothing without its own translation
+        self.assertEqual(hint(self.CAST, ["Orrin"], ["Hope, I hope"]).common, ())  # not a word of this episode
+
+    def test_another_episode_adds_no_source_to_a_name(self):
+        given = resolve([Spelling("1", "Orrin", "wiki_metadata", HERE), Spelling("2", "Orrin", "wiki_metadata", HERE),
+                         Spelling("2", "Olin", "official_localization", HERE)], [], HERE)  # fmt: skip
+        found = hint(given, ["Olin"], ["Orrin"]).names
+        self.assertEqual([[t.name for t in n.terms] for n in found], [["2"]])
+
     def test_no_name_goes_over_two_lines_or_a_comma(self):
         self.assertEqual(self.sent("Mira", "Vale", "Mira, Vale"), [("Mira", 2), ("Vale", 2)])
 

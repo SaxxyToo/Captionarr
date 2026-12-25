@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -226,8 +227,8 @@ class Sent:
 
 @dataclass(frozen=True)
 class Hint:
-    names: tuple[Sent, ...]  # the most frequent first, because a long list is cut at its end
-    common: tuple[str, ...] = field(repr=False)  # not sent, because this translation has the word written small too
+    names: tuple[Sent, ...]  # the most frequent of the show first, because a long list is cut at its end
+    common: tuple[str, ...] = field(repr=False)  # not sent, because a translation has the word written small too
 
 
 def _apart(text: str) -> str:
@@ -235,12 +236,15 @@ def _apart(text: str) -> str:
     return " ".join(re.sub("[-\u2010-\u2015]", " ", _one(text)).split())
 
 
-def hint(terms: Iterable[Term], lines: Iterable[str]) -> Hint:
+def hint(terms: Iterable[Term], lines: Iterable[str], others: Iterable[str] = ()) -> Hint:
     """The names that occur in an episode, as its translation tells, in the spelling that holds for the dub.
 
     ``terms`` are from ``glossary.resolve`` and ``lines`` are what a viewer of the translation reads. It says who is in
     the episode and never how a name is spelled: a name that rests on a translation or a suggestion alone is not sent.
-    A part of a name that stands alone, such as a first name, is sent alone. Without a translation nothing is sent."""
+    A part of a name that stands alone, such as a first name, is sent alone. Without a translation nothing is sent.
+
+    ``others`` are the lines of translations of the show's other episodes, and never captions of the dub. They bring no
+    name into this episode. They tell which words are ordinary ones too, and which names are frequent in the show."""
     terms = [t for t in terms if t.source not in NEVER_PROPOSED]
     known: dict[str, list[tuple[int, str, str, int]]] = {}  # by what a line can have: rank, form, what to send, term
 
@@ -259,8 +263,10 @@ def hint(terms: Iterable[Term], lines: Iterable[str]) -> Hint:
             if other.source != "suggestion":
                 know(1, other.text, t.text, n)
 
-    rows = [[_Token(n, n, w) for n, w in enumerate(_apart(line).split())] for line in lines]
-    bare = [_bare(t.text) for row in rows for t in row]
+    here, elsewhere = (
+        [[_Token(n, n, w) for n, w in enumerate(_apart(line).split())] for line in given] for given in (lines, others)
+    )
+    bare = [_bare(t.text) for row in (*here, *elsewhere) for t in row]
     small = {_key(form) for text in bare if text and not _capital(text) for form, _ in _forms(text)}
     longest = max((len(key.split()) for key in known), default=0)
 
@@ -276,17 +282,21 @@ def hint(terms: Iterable[Term], lines: Iterable[str]) -> Hint:
                 return _key(form), sent
         return None
 
-    times: dict[str, int] = {}
+    times: Counter[str] = Counter()
+    show: Counter[str] = Counter()
     whose: dict[str, set[int]] = {}
     common = set()
-    for row in rows:
-        for _, (key, sent) in _matches(row, [True] * len(row), longest, look):
-            for text, of in sent.items():
-                if key in small or _key(text) in small:
-                    common.add(text)
-                    continue
-                times[text] = times.get(text, 0) + 1
-                whose.setdefault(text, set()).update(of)
-    order = sorted(times, key=lambda text: (-times[text], text))
+    for rows, count in ((here, times), (elsewhere, show)):
+        for row in rows:
+            for _, (key, sent) in _matches(row, [True] * len(row), longest, look):
+                for text, of in sent.items():
+                    if key not in small and _key(text) not in small:
+                        count[text] += 1
+                        if count is times:
+                            whose.setdefault(text, set()).update(of)
+                    elif count is times:
+                        common.add(text)
+    show += times
+    order = sorted(times, key=lambda text: (-show[text], text))
     names = tuple(Sent(text, tuple(terms[n] for n in sorted(whose[text])), times[text]) for text in order)
     return Hint(names, tuple(sorted(common)))
