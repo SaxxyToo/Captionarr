@@ -1,12 +1,13 @@
-# Install from source
+# Install from source and in a container
 
-How to get a working development installation on a Linux machine, and how to tell that it works. Nothing here
-creates a release: there is no image, no service unit and no upgrade path yet, and [the roadmap](ROADMAP.md)
-carries those under C41. This page is the part that exists today.
+How to get a working development installation on a Linux machine, from source or from the local container image,
+and how to tell that it works. Nothing here creates a release: no image is published, and there is no service unit
+or upgrade path yet; [the roadmap](ROADMAP.md) carries those under C41. This page is the part that exists today.
 
-Every command and every number below was run on 24 and 25 December 2026, on a Linux host with Python 3.13.5 and
-FFmpeg 7.1.6. The two model entries marked **loaded and heard** were fetched, verified, loaded through
-`captionarr/whisper.py` and given audio; the third was fetched and verified but not loaded here.
+Every source command and every number below was run on 24 and 25 December 2026, on a Linux host with Python 3.13.5
+and FFmpeg 7.1.6. The container section was built and run on 25 December 2026 in a one-shot container with no
+network and the model mounted read-only. The two model entries marked **loaded and heard** were fetched, verified,
+loaded through `captionarr/whisper.py` and given audio; the third was fetched and verified but not loaded here.
 
 ## What has to be there
 
@@ -42,14 +43,14 @@ place once every one of them has been proven.
 
 ```sh
 python3 -B tools/provision_model.py --list
-python3 -B tools/provision_model.py small --into models
+python3 -B tools/provision_model.py large-v3-turbo --into models
 ```
 
 | Name | Size | Files | Source | Licence | Loaded here |
 | --- | ---: | ---: | --- | --- | --- |
-| `small` | 464 MiB | 4 | `Systran/faster-whisper-small` | MIT, as Whisper is | **yes, and heard** |
-| `large-v3-turbo` | 1.5 GiB | 5 | `dropbox-dash/faster-whisper-large-v3-turbo` | MIT | **yes, and heard** |
-| `large-v3` | 2.9 GiB | 5 | `Systran/faster-whisper-large-v3` | MIT, as Whisper is | fetched and verified, not loaded here |
+| `large-v3-turbo` | 1.5 GiB | 5 | `dropbox-dash/faster-whisper-large-v3-turbo` | MIT | **yes, and heard — the default** |
+| `small` | 464 MiB | 4 | `Systran/faster-whisper-small` | MIT, as Whisper is | **yes, and heard — offered as a choice** |
+| `large-v3` | 2.9 GiB | 5 | `Systran/faster-whisper-large-v3` | MIT, as Whisper is | fetched and verified, not loaded here — offered as a choice |
 
 Two notes on that table, both from mistakes worth keeping:
 
@@ -60,19 +61,22 @@ Two notes on that table, both from mistakes worth keeping:
 - **Turbo is not a Systran repository.** `faster_whisper/utils.py` names
   `mobiuslabsgmbh/faster-whisper-large-v3-turbo` for `large-v3-turbo` and `turbo`, and that address now leads to
   `dropbox-dash/faster-whisper-large-v3-turbo`. `Systran/faster-whisper-large-v3-turbo` answers 401 and is not
-  used. Whether an installation offers turbo by default is the owner's decision, not this page's.
+  used.
+
+The owner's decisions of 25 December: **`large-v3-turbo` is the default model**, `small` and `large-v3` are
+offered as a choice, and nothing is fetched until the user names a model.
 
 ```console
-$ python3 -B tools/provision_model.py small --into state/models
-8d64e4da7ad18a60c68a4616ddc7c5ffb3ea4a405ed2c003a2222016952db2c9
-$ python3 -B tools/provision_model.py --check small --into state/models
-8d64e4da7ad18a60c68a4616ddc7c5ffb3ea4a405ed2c003a2222016952db2c9
+$ python3 -B tools/provision_model.py large-v3-turbo --into state/models
+3745925472e9eda37ed5cdfc6779b8ed9fe1d95f1508354612eae61120c759d1
+$ python3 -B tools/provision_model.py --check large-v3-turbo --into state/models
+3745925472e9eda37ed5cdfc6779b8ed9fe1d95f1508354612eae61120c759d1
 ```
 
 The digest is computed the way `captionarr/whisper.py` computes it — the names and bytes of the files, sorted,
 never the location — so both sides say the same thing. That is checked rather than asserted: with the folder in
-place, `whisper.Whisper(folder).request().revision` begins `8d64e4da…` for `small` and `3745925472e9…` for
-`large-v3-turbo`, exactly the digests the provisioner printed. A test compares the two functions directly.
+place, `whisper.Whisper(folder).request().revision` begins `3745925472e9…` for `large-v3-turbo` and `8d64e4da…`
+for `small`, exactly the digests the provisioner printed. A test compares the two functions directly.
 
 **After this step nothing in the project goes to the network.** `whisper.py` loads with `local_files_only`, and a
 missing file is an error before anything is loaded rather than a quiet download.
@@ -84,9 +88,9 @@ the old model and its record stay until the new ones are in place, and come back
 ## 3. Say whether it works
 
 ```console
-$ python3 -B tools/check_install.py --model models/small --state state
+$ python3 -B tools/check_install.py --model models/large-v3-turbo --state state
 ok  ffprobe and ffmpeg are on the path
-ok  a model of 464 MiB, all 4 files there
+ok  a model of 1547 MiB, all 5 files there
 ok  faster-whisper, ctranslate2 and tokenizers are installed
 ok  the state folder can be written
 ```
@@ -118,33 +122,38 @@ a subtitle:
 
 ```sh
 python3 -m tests.fixtures.episodes.generate /tmp/episodes
-python3 -B tools/demonstrate_episode.py /tmp/episodes/no-translation/episode.mkv /tmp/run --model models/small
+python3 -B tools/demonstrate_episode.py /tmp/episodes/no-translation/episode.mkv /tmp/run --model models/large-v3-turbo
 ```
 
 ```console
 {"at": 0.2, "step": "observe", "source": 1, "audio": 1, "seconds": 20}
 {"at": 0.2, "step": "select", "kinds": ["dub"], "outputs": 1, "question": null}
-{"at": 0.3, "step": "captions", "verdicts": [], "result": "process", "reason": "no_captions"}
-{"at": 0.9, "step": "plan", "output": "subtitle", "work": "decode", "reason": "new", "visible": "nothing"}
-{"at": 3.8, "step": "speech", "transcript": 1, "words": 15}
-{"at": 3.8, "step": "plan", "output": "subtitle", "work": "correct", "reason": "new", "visible": "nothing"}
-{"at": 3.8, "step": "repair", "decisions": 0, "replaced": 0}
-{"at": 3.8, "step": "plan", "output": "subtitle", "work": "render", "reason": "new", "visible": "nothing"}
-{"at": 3.8, "step": "check", "work": "publish", "reason": "verified", "cues": 1, "review": 0}
-{"at": 3.8, "step": "publish", "output": "subtitle", "restored": false}
-{"at": 3.8, "step": "plan", "output": "subtitle", "work": "skip", "reason": "current", "visible": "current"}
-{"at": 4.1, "step": "playback", "drawn": true, "clean_before": true}
-{"at": 4.1, "step": "installed", "output": "subtitle", "current": true, "reason": "current"}
-{"at": 4.1, "step": "result", "result": "done"}
+{"at": 0.2, "step": "captions", "verdicts": [], "result": "process", "reason": "no_captions"}
+{"at": 1.5, "step": "plan", "output": "subtitle", "work": "decode", "reason": "new", "visible": "nothing"}
+{"at": 11.4, "step": "speech", "transcript": 1, "words": 1}
+{"at": 11.4, "step": "plan", "output": "subtitle", "work": "correct", "reason": "new", "visible": "nothing"}
+{"at": 11.4, "step": "repair", "decisions": 0, "replaced": 0}
+{"at": 11.4, "step": "plan", "output": "subtitle", "work": "render", "reason": "new", "visible": "nothing"}
+{"at": 11.4, "step": "check", "work": "publish", "reason": "verified", "cues": 1, "review": 0}
+{"at": 11.4, "step": "publish", "output": "subtitle", "restored": false}
+{"at": 11.4, "step": "plan", "output": "subtitle", "work": "skip", "reason": "current", "visible": "current"}
+{"at": 11.7, "step": "playback", "drawn": true, "clean_before": true}
+{"at": 11.7, "step": "installed", "output": "subtitle", "current": true, "reason": "current"}
+{"at": 11.7, "step": "result", "result": "done"}
 ```
 
-The exit status is 0 (the tool returns 0 only when the result is `done`). On this host the run takes about four
-seconds, including loading the model. It proves the wiring: the state folder is created and migrated, the audio
-track is seen and selected, the sound is decoded and heard by a real model, the check accepts the output, the
-subtitle is published, and playback draws it.
+The exit status is 0 on `done` and 1 otherwise. The run took about twelve seconds here, including loading the
+model. It proves the wiring: the state folder is created and migrated, the audio track is seen and selected, the
+sound is decoded and heard by a real model, the check accepts the output, the subtitle is published, and playback
+draws it.
+
+**Which words come out depends on the machine.** With `large-v3-turbo` this run ended `done`, with one word the
+recogniser invented over the tones (one card). On some hosts — and with `small` more often — the recogniser hears
+0 words in the tones and the run ends `coverage` with exit status 1. That also proves the installation, and means
+**nothing was invented**; it is not a broken install.
 
 **The published subtitle's text is invented.** The made-up episodes encode each word as a tone, so there is no
-speech to hear; the recogniser still returns a card of words over the tones (one card, 15 words in this run).
+speech to hear; the recogniser still returns a card of words over the tones (one card, one word in this run).
 For this step that is fine — it shows the pipeline runs end to end — but the words mean nothing. It is also a
 clean example of the invented text that holds and detection are meant to catch later; nothing in the project
 stops it today.
@@ -154,13 +163,13 @@ least 100 heard words to decide that, and these 20 seconds do not have them. So 
 and exit status 1:
 
 ```console
-$ python3 -B tools/demonstrate_episode.py /tmp/episodes/stereo/episode.mkv /tmp/run-stereo --model models/small
+$ python3 -B tools/demonstrate_episode.py /tmp/episodes/stereo/episode.mkv /tmp/run-stereo --model models/large-v3-turbo
 {"at": 0.2, "step": "observe", "source": 1, "audio": 2, "seconds": 20}
 {"at": 0.2, "step": "select", "kinds": ["other_language", "dub"], "outputs": 1, "question": null}
-{"at": 3.6, "step": "captions", "verdicts": ["doubtful", "doubtful"], "result": "ask", "reason": "captions_doubtful"}
-{"at": 3.6, "step": "held", "reason": "captions_doubtful"}
-{"at": 3.6, "step": "installed", "output": "subtitle", "current": false, "reason": "nothing"}
-{"at": 3.6, "step": "result", "result": "captions_doubtful"}
+{"at": 12.0, "step": "captions", "verdicts": ["doubtful", "doubtful"], "result": "ask", "reason": "captions_doubtful"}
+{"at": 12.0, "step": "held", "reason": "captions_doubtful"}
+{"at": 12.0, "step": "installed", "output": "subtitle", "current": false, "reason": "nothing"}
+{"at": 12.0, "step": "result", "result": "captions_doubtful"}
 $ echo $?
 1
 ```
@@ -170,6 +179,49 @@ exit status.
 
 The folder given to the tool must be new or from an earlier run of the same episode. For another video, use a
 new folder.
+
+## Run in a container
+
+The repository carries a `Dockerfile` with two targets — `cpu` (the default, and the last stage) and `gpu` — and
+a `compose.yaml`. No image is published yet, so build it from a clone. No model is in any image: models live in
+the `/models` volume, and `provision_model.py` is still the only code that uses the network.
+
+```sh
+docker build -t captionarr:cpu .
+mkdir -p models config media
+python3 -B tools/provision_model.py large-v3-turbo --into models
+docker compose up -d
+docker compose ps
+```
+
+The healthcheck runs `python3 -B tools/check_install.py --state /config/state --model /models/$CAPTIONARR_MODEL`,
+with `CAPTIONARR_MODEL=large-v3-turbo` by default; set it to the model you provisioned. The compose file mounts
+`./models` read-only, `./config` writable and `./media` read-only (change these with `CAPTIONARR_MODELS`,
+`CAPTIONARR_CONFIG` and `CAPTIONARR_MEDIA`) and sets `network_mode: none`.
+
+There is no long-running application service yet — C40 owns the API and UI — so the container keeps a
+`sleep infinity` command alive for the healthcheck and for `docker compose exec`:
+
+```sh
+docker compose exec captionarr python3 -B tools/check_install.py --model /models/large-v3-turbo --state /config/state
+docker compose exec captionarr python3 -m tests.fixtures.episodes.generate /config/episodes
+docker compose exec captionarr python3 -B tools/demonstrate_episode.py \
+    /config/episodes/no-translation/episode.mkv /config/run --model /models/large-v3-turbo
+```
+
+The last command ends `done` (exit 0) or, if the recogniser hears no word in the tones, `coverage` (exit 1) —
+both prove the installation, as step 4 explains. For an NVIDIA machine, the owner has decided on two images, the
+standard (CPU) one and an NVIDIA one: `docker build -t captionarr:gpu --target gpu .` adds `nvidia-cublas-cu12`
+and `nvidia-cudnn-cu12` (CUDA 12 and cuDNN 9), and the commented lines in `compose.yaml` show how to select it.
+Publishing either image is still the owner's separate decision.
+
+The container runs as root for now, so the host's `config` folder is written as root; a non-root user is still to
+come. The base image digest and the direct requirements are pinned; transitive packages and Debian's `ffmpeg`
+are not pinned yet.
+
+**What leaves the machine: nothing, until a provider is enabled.** The only network step on this page is
+`provision_model.py` fetching a model; the container runs with `network_mode: none`, and no telemetry, update
+check or remote call exists in the code. A remote speech provider (C61) is a separate, explicit opt-in and is off.
 
 ## Where things live
 
@@ -182,7 +234,8 @@ new folder.
 
 ## Not here yet
 
-An image, a compose file and an Unraid template are C41's next slice, and two owner decisions come first: which
-models an installation offers by default, and whether a GPU image is published at all. Nothing on this page
-depends on either. The host this page was written on has no container runtime, so an image written there could
-not have been built or run — which is why there is not one.
+A published image, an Unraid template, releases and an upgrade path are still C41's work. The owner decided on 25
+December that `large-v3-turbo` is the default model (`small` and `large-v3` offered as a choice) and that there
+are two images, a standard (CPU) one and an NVIDIA one; publishing and releasing either is still a separate
+decision. The CPU image above was built and run on a host with Docker 29.10.2; the GPU target was built here and
+was run on an NVIDIA card in independent review.
