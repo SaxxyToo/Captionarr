@@ -771,6 +771,17 @@ class CommandLine(unittest.TestCase):
         halves = whole["agreement"] | {"offset_ms": -612.5, "drift_ms": 40.5}
         self.assertEqual(pool([whole | {"agreement": halves}])["caption_agreement"]["moved_episodes"], 1)
 
+    def test_frame_counts_are_integers_or_unknown(self):
+        measured = score(REFERENCE, REFERENCE, fps=24)
+        unknown = score(REFERENCE, REFERENCE)
+        for key in ("under_20_frames", "gaps_under_two_frames"):
+            self.assertIsNone(pool([measured, unknown])["layout"][key])
+            for value in (0.5, 1.0):
+                bad = measured | {"layout": measured["layout"] | {key: value}}
+                for reports in ([bad], [bad, unknown], [unknown, bad]):
+                    with self.subTest(key=key, value=value), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                        pool(reports)
+
     def test_a_number_without_end_gives_no_result(self):
         path, report = self.root / "huge.json", json.loads(self.score("delivered").stdout)
         report["counts"]["agreement"]["offset_ms"] = "HUGE"
