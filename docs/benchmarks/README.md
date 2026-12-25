@@ -46,7 +46,7 @@ python3 tools/score_captions.py pool-names --cohort COHORT.json --max-show-loss 
 
 ### The test of names before listening
 
-[`tools/study_names.py`](../../tools/study_names.py) belongs to the plan in [#187](https://github.com/saxlabdev/Captionarr/issues/187) and holds its limits. It decides nothing else.
+[`tools/study_names.py`](../../tools/study_names.py) belongs to the plan in [#187](https://github.com/saxlabdev/Captionarr/issues/187) and holds its limits. It decides nothing else. Its function `corrections` holds the rule that [#192](https://github.com/saxlabdev/Captionarr/issues/192) tests: which words of a first hearing a second one with names may correct.
 
 - `terms` makes the names of one show from the titles of its character pages and the translations in its packaged inputs. It never opens a reference. The folder it writes holds names and is private: `names.json` for scoring, `sent.json` with the order of the show and of each episode, uncut.
 - `eligible` counts, before any listening, which shows have enough names to be decided. It numbers the shows in the order of their IDs, as `pool-names` does.

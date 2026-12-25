@@ -7,9 +7,12 @@
 
 ``terms`` takes one show: the titles of its character pages as a list, and the packaged inputs of its episodes. It never
 opens a reference. Its folder holds names and is private. Everything that is printed holds counts and digests only.
+
+:func:`corrections` is the rule of the later test in #192. It has no command, because its answer is subtitle text.
 """
 
 import argparse
+import difflib
 import json
 import re
 import sys
@@ -30,6 +33,8 @@ LEAST_SHOWS = 8
 FULL_EPISODES = 2  # with enough names, or one show can never be cleared
 MAX_SHOW_NAME_LOSS = 2.0
 MAX_POOLED, MAX_POOLED_END, MAX_SHOW = 0.2, 0.5, 1.0  # percentage points of word error
+SMALL_PARTS = {"", "the", "of", "and", "a"}  # of a name, which do not make a stretch one about a name
+MOST_REPLACED, MOST_LONGER = 4, 1  # words
 
 
 # --- terms ------------------------------------------------------------------------------------------------------------
@@ -283,6 +288,30 @@ def decide(args):
     names = scorer.pool_reports(cohort, reports, MAX_SHOW_NAME_LOSS)
     episodes = [(cohort[r["input_sha256"]], check_errors(r.get("errors"))) for r in reports]
     return {"schema": "captionarr-name-study-v1", **judge(names, episodes)}
+
+
+# --- corrections from a second hearing (#192) ----------------------------------------------------------------------------
+
+
+def plain(word):
+    """A word for comparing two hearings: small letters and digits, without a possessive ending."""
+    return re.sub(r"[^a-z0-9]", "", word.lower().replace("'s", "").replace("’s", ""))
+
+
+def corrections(first, second, sent):
+    """``(first word, last word, text)`` for every stretch of the first hearing that the second corrects at a name.
+
+    ``first`` and ``second`` are the heard words of an episode without and with the names ``sent``. A stretch counts if
+    the second hearing has other words in its place, one of them part of a sent name. Nothing is ever added where the
+    first heard nothing, and nothing is taken away. The three parts are those of a ``repair.Reading``."""
+    parts = {plain(word) for name in sent for word in name.split()} - SMALL_PARTS
+    a, b = [plain(w) for w in first], [plain(w) for w in second]
+    out = []
+    for kind, i, i_end, j, j_end in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        heard, other = i_end - i, j_end - j
+        if kind == "replace" and heard <= MOST_REPLACED and other <= heard + MOST_LONGER and parts & set(b[j:j_end]):
+            out.append((i, i_end - 1, " ".join(second[j:j_end])))
+    return out
 
 
 def main():

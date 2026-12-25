@@ -11,6 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from captionarr import render
+from captionarr.recognition import Word
+from captionarr.repair import Reading
 from tests.fixtures.episodes import generate
 from tools import package_inputs, score_captions, study_names
 from tools.score_captions import InvalidInput, align, check_names
@@ -22,6 +25,45 @@ TOOL = ROOT / "tools/study_names.py"
 
 def terms(*titles, small=()):
     return make_terms(titles, set(small))
+
+
+
+class Corrections(unittest.TestCase):
+    SENT = ("Orrin Vale", "The Kessa")
+
+    def found(self, first, second, sent=SENT):
+        return study_names.corrections(first.split(), second.split(), sent)
+
+    def test_a_name_replaces_what_was_misheard(self):
+        self.assertEqual(self.found("ask Orange now", "ask Orrin now"), [(1, 1, "Orrin")])
+        self.assertEqual(self.found("ask or in Vale's crew", "ask Orrin Vale's crew"), [(1, 2, "Orrin")])
+        self.assertEqual(self.found("ask orangeville, now", "ask Orrin Vale, now"), [(1, 1, "Orrin Vale,")])
+
+    def test_nothing_is_added_and_nothing_taken_away(self):
+        self.assertEqual(self.found("we go now", "we go Orrin now"), [])
+        self.assertEqual(self.found("we go", "we go Orrin Vale Kessa Orrin Vale Kessa"), [])
+        self.assertEqual(self.found("we see Orrin now", "we see now"), [])
+
+    def test_other_differences_stay_as_heard_first(self):
+        self.assertEqual(self.found("ask him now", "ask them now"), [])
+        self.assertEqual(self.found("ask a man now", "ask the man now"), [])  # "the" alone is no name
+        self.assertEqual(self.found("orrin's ship", "Orrin ship"), [])  # the same word to this rule
+
+    def test_the_limits_of_length(self):
+        self.assertEqual(self.found("x a1 a2 a3 a4 y", "x Orrin y"), [(1, 4, "Orrin")])
+        self.assertEqual(self.found("x a1 a2 a3 a4 a5 y", "x Orrin y"), [])
+        self.assertEqual(self.found("x a1 y", "x Orrin b1 y"), [(1, 1, "Orrin b1")])
+        self.assertEqual(self.found("x a1 y", "x Orrin b1 b2 y"), [])
+
+    def test_the_renderer_takes_them_as_readings_and_keeps_the_heard_time(self):
+        first = [Word("ask", 0.0, 0.4), Word("or", 0.5, 0.7), Word("in", 0.7, 1.0), Word("now", 1.1, 1.4)]
+        got = study_names.corrections([w.text for w in first], ["ask", "Orrin", "now"], self.SENT)
+        shown = render.shown(first, readings=[Reading(*one) for one in got])
+        self.assertEqual([(w.text, w.start, w.end) for w in shown][1], ("Orrin", 0.5, 1.0))
+
+    def test_no_names_and_no_words(self):
+        self.assertEqual(self.found("ask Orange", "ask Orrin", ()), [])
+        self.assertEqual(self.found("", "Orrin"), [])
 
 
 class Terms(unittest.TestCase):
