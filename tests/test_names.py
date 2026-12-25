@@ -141,6 +141,14 @@ class Names(unittest.TestCase):
         self.assertEqual(self.doubts("The Alicks fell", terms(("Alexis", ("Alick",)))), [])  # nor "Alexiss"
         self.assertEqual(self.doubts("It is Alick's", terms(("Alexis", ("Alick",)))), [(2, 2, ["Alexis's"])])
 
+    def test_a_name_as_it_is_goes_before_the_plural_of_another(self):
+        given = terms(("Kessa", ()), ("Kessas", ()))
+        for text, name in (("Kessas", "Kessas"), ("Kessa", "Kessa"), ("Kessa's", "Kessa"), ("Kessas'", "Kessas")):
+            self.assertEqual([f.term.text for f in select(given, said(f"with {text} here")).found], [name], text)
+        self.assertEqual([f.term.text for f in select(given[:1], said("with Kessas here")).found], ["Kessa"])
+        # Two names that are spelled alike cannot be told apart, so both are shown.
+        self.assertEqual(len(select(terms(("Kessa", ()), ("Kessa", ())), said("with Kessas here")).found), 2)
+
     def test_two_names_with_one_mishearing_are_both_offered(self):
         given = terms(("Orrin", ("Orin",)), ("Oryn", ("Orin",)))
         self.assertEqual(self.doubts("Orin left", given), [(0, 0, ["Orrin", "Oryn"])])
