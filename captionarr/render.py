@@ -15,6 +15,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from decimal import Decimal
 
 from . import breaks
 from .recognition import INSIDE, Word, joined
@@ -70,9 +71,18 @@ class Cue:
     words: tuple[int, ...]
 
 
-def revision(layout: Layout = Layout()) -> str:
+def picture_end(duration: float) -> int:
+    """Last whole hundredth of the picture, from the difference of two millisecond timestamps."""
+    # Discard subtraction noise before truncating. 263.931 - 0.021 is just below 263.91 in binary.
+    return int(Decimal(str(round(duration, 6))) * 100)
+
+
+def revision(layout: Layout = Layout(), *, duration: float | None = None) -> str:
     """The ``render`` stage of ``planner.Stages``."""
     values = asdict(layout)
+    # Preserve existing revisions unless the old calculation could have clipped the last cue differently.
+    if duration is not None and (limit := picture_end(duration)) != int(duration * 100):
+        values["picture_end"] = limit
     if not layout.skip_silence:
         del values["skip_silence"]  # the name from before it existed, for the same file
     text = json.dumps({"version": VERSION, "weights": breaks.WEIGHTS, **values}, sort_keys=True)
@@ -209,7 +219,7 @@ def cues(text: Sequence[Shown], layout: Layout = Layout(), duration: float | Non
     parts = [text[i:j] for i, j in chosen]
     laid = [_lines(part, layout) or (part[0].text,) for part in parts]
     spans = [(round(p[0].start * 100), round(max(one.end for one in p) * 100)) for p in parts]
-    times = _times(spans, [len(" ".join(x)) for x in laid], layout, None if duration is None else int(duration * 100))
+    times = _times(spans, [len(" ".join(x)) for x in laid], layout, None if duration is None else picture_end(duration))
     return [
         Cue(start, end, rows, tuple(n for one in part for n in one.words))
         for (start, end), rows, part in zip(times, laid, parts, strict=True)

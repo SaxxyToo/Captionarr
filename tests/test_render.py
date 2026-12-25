@@ -132,6 +132,13 @@ class Times(unittest.TestCase):
     def one(self, *words, **options):
         return [(cue.start, cue.end) for cue in cues(shown(words), **options)]
 
+    def test_picture_end_keeps_whole_hundredths_after_subtraction(self):
+        for start, end, expected in ((0, 4.35, 435), (0.021, 263.931, 26391)):
+            word = Word("Exit", end - start - 1, end - start)
+            for change, limit in ((-0.001, expected - 1), (0, expected), (0.001, expected)):
+                with self.subTest(start=start, change=change):
+                    self.assertEqual(self.one(word, duration=end + change - start)[0][1], limit)
+
     def test_alone_it_leads_lingers_and_lasts_a_second(self):
         self.assertEqual(self.one(Word("Go.", 5.0, 5.2)), [(478, 578)])
         self.assertEqual(self.one(Word("Go.", 5.0, 6.5)), [(478, 680)])
