@@ -263,10 +263,9 @@ def choose(store: Store, choice: Choice) -> None:
 def reset(store: Store, taken_back: Iterable[Choice]) -> int:
     """Takes these choices back, such as ``Term.choices``, and says how many there were. The inherited spelling
     holds again, not an older choice. One that was changed since it was read stays, because nobody has seen it."""
-    taken_back = list(taken_back)
+    taken_back = dict.fromkeys(taken_back)
     with _writing(store.db):
-        now = {(_key(c), c.order) for c in choices(store)}
-        found = [c for c in dict.fromkeys(taken_back) if (_key(c), c.order) in now]
+        found = [c for c in choices(store) if c in taken_back]  # with its text: numbers start again in a new table
         for c in found:
             _record(store, c, None)
     return len(found)

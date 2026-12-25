@@ -268,6 +268,17 @@ class Kept(unittest.TestCase):
         self.assertEqual(reset(self.store, shown), 0)
         self.assertEqual(self.texts(), ["Oren"])
 
+    def test_a_choice_shown_before_the_table_was_made_anew_is_not_taken_back(self):
+        # The numbers start again after a step back, so an old number can belong to another choice.
+        choose(self.store, Choice("Orren", SHOW, name="gl-1"))
+        shown = choices(self.store)
+        st.migrate(self.store.db, self.store.folder, MIGRATIONS.index(SPELLINGS))
+        st.migrate(self.store.db, self.store.folder)
+        choose(self.store, Choice("Oren", SHOW, name="gl-1"))
+        self.assertEqual([c.order for c in shown], [c.order for c in choices(self.store)])
+        self.assertEqual(reset(self.store, shown), 0)
+        self.assertEqual(self.texts(), ["Oren"])
+
     def test_what_a_reset_would_bring_back_is_shown_with_its_open_questions(self):
         choose(self.store, Choice("Oren", SHOW, name="gl-1"))
         term = self.term(said("Orrin"), said("Orryn"))
