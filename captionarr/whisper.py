@@ -85,6 +85,9 @@ class Whisper:
         self.folder, self.language, self.prompt = pathlib.Path(folder), language, prompt
         if isinstance(names, str):
             raise ValueError("names are a list, not one text")
+        names = tuple(names)
+        if not all(isinstance(n, str) for n in names):
+            raise ValueError("every name is a text")
         self.names = tuple(dict.fromkeys(name for n in names if (name := " ".join(n.split()))))
         if self.names and prompt:
             raise ValueError("give a prompt or names, not both")
@@ -100,20 +103,26 @@ class Whisper:
         how = {**SETTINGS, "device": self.device, "compute": self.compute, "seed": SEED}
         revision, self._read = _digest(self.folder)
         prompt = self.prompt
-        if self.names and (prompt := self._fitting()):
+        if self._fitting:
+            prompt = ", ".join(self.names[: self._fitting])
             how["prompt_as"] = "hotwords"  # only then, so that a run without names stays the same run
         return Request(versions, "whisper", revision, self.language, prompt, {}, how)
 
-    def _fitting(self) -> str:
-        """The names from the first on, as many whole ones as there is room for, counted as the library does."""
+    @functools.cached_property
+    def _fitting(self) -> int:
+        """How many names have room, whole and from the first one on, counted as the library does."""
+        if not self.names:
+            return 0
         count = _library("tokenizers").Tokenizer.from_file(str(self.folder / "tokenizer.json"))
-        sent = ""
-        for name in self.names:
-            more = f"{sent}, {name}" if sent else name
-            if len(count.encode(f" {more}", add_special_tokens=False).ids) > ROOM:
-                break
-            sent = more
-        return sent
+        for many in range(1, len(self.names) + 1):
+            if len(count.encode(f" {', '.join(self.names[:many])}", add_special_tokens=False).ids) > ROOM:
+                return many - 1
+        return len(self.names)
+
+    @property
+    def left_out(self) -> tuple[str, ...]:
+        """The names without room, which are not sent. Whoever shows a list of names can say so."""
+        return self.names[self._fitting :]
 
     def request(self) -> Request:
         return self._request

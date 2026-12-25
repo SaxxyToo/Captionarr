@@ -142,15 +142,26 @@ class Adapter(unittest.TestCase):
             self.assertEqual(Whisper(self.folder, names=none).request(), Whisper(self.folder).request())
         with self.assertRaises(ValueError):
             Whisper(self.folder, names=["Kessa"], prompt="Names: Kessa")
-        with self.assertRaises(ValueError):
-            Whisper(self.folder, names="Kessa")
+        for wrong in ("Kessa", ["Kessa", None], [b"Kessa"]):
+            with self.assertRaisesRegex(ValueError, "text"):
+                Whisper(self.folder, names=wrong)
+        self.assertEqual(Whisper(self.folder, names=iter(["Kessa"])).names, ("Kessa",))
 
     def test_names_without_room_are_left_out_whole(self):
         first = "a" * 100
-        for size, sent in ((120, f"{first}, {'b' * 120}"), (121, first)):  # with the space and the comma, 223 and 224
-            asked = Whisper(self.folder, names=[first, "b" * size, "c"]).request()
-            self.assertEqual(asked.prompt, sent)  # nor one after it that is shorter
-        self.assertEqual(Whisper(self.folder, names=["d" * 223]).request(), Whisper(self.folder).request())
+        for size, sent in ((120, 2), (121, 1)):  # with the space and the comma, 223 and 224
+            names = (first, "b" * size, "c")
+            ears = Whisper(self.folder, names=names)
+            self.assertEqual(ears.request().prompt, ", ".join(names[:sent]))  # nor one after it that is shorter
+            self.assertEqual(ears.left_out, names[sent:])
+        none = Whisper(self.folder, names=["d" * 223])
+        self.assertEqual((none.request(), none.left_out), (Whisper(self.folder).request(), ("d" * 223,)))
+
+    def test_without_names_nothing_is_counted(self):
+        with mock.patch.dict("sys.modules", {"tokenizers": None}):
+            self.assertEqual((Whisper(self.folder).left_out, Whisper(self.folder).request().prompt), ((), ""))
+            with self.assertRaisesRegex(Missing, "tokenizers is not installed"):
+                Whisper(self.folder, names=["Kessa"]).request()
 
     def test_the_same_files_anywhere_are_the_same_model(self):
         first = Whisper(self.folder).request()

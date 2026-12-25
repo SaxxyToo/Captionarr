@@ -25,7 +25,7 @@ publication all run without one.
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python3 -m pip install -r requirements-speech.txt      # faster-whisper and ctranslate2, both MIT
+python3 -m pip install -r requirements-speech.txt      # faster-whisper and ctranslate2 (MIT), tokenizers (Apache 2.0)
 ```
 
 On an NVIDIA card, `requirements-speech.txt` names what CTranslate2 also needs — the CUDA 12 cuBLAS and cuDNN
@@ -87,7 +87,7 @@ the old model and its record stay until the new ones are in place, and come back
 $ python3 -B tools/check_install.py --model models/small --state state
 ok  ffprobe and ffmpeg are on the path
 ok  a model of 464 MiB, all 4 files there
-ok  faster-whisper and ctranslate2 are installed
+ok  faster-whisper, ctranslate2 and tokenizers are installed
 ok  the state folder can be written
 ```
 

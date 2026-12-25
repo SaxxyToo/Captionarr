@@ -1,4 +1,6 @@
-# Optional: speech recognition on this computer (captionarr/whisper.py). Both are under the MIT licence.
+# Optional: speech recognition on this computer (captionarr/whisper.py). The first two are under the MIT licence.
+# tokenizers counts how many names have room. faster-whisper needs it anyway. It is under the Apache 2.0 licence.
 # On an NVIDIA card CTranslate2 also needs the CUDA 12 libraries cuBLAS and cuDNN 9, where the system can find them.
 faster-whisper==1.2.1
 ctranslate2==4.9.1
+tokenizers==0.23.3

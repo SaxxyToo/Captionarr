@@ -119,7 +119,7 @@ class InstallTest(unittest.TestCase):
         ).format(tools=str(ROOT / "tools"), model=str(self.model))
         answer = subprocess.run([sys.executable, "-c", driver], text=True, capture_output=True, check=False)
         self.assertEqual(answer.returncode, 1)
-        self.assertIn("faster_whisper", answer.stdout)
+        self.assertIn("faster_whisper, ctranslate2, tokenizers is not installed", answer.stdout)
         self.assertIn("requirements-speech.txt", answer.stdout)
 
     def test_without_a_model_no_library_is_expected(self):
