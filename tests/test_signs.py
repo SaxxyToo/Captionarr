@@ -53,6 +53,15 @@ class Reading(unittest.TestCase):
         self.assertEqual(self.kinds(*TALK, event(r"{\blur2\pos(300,40)}Red\NBakery{old}")), [("sign", "Red Bakery")])
         self.assertEqual(self.found(event("♪"), event(r"{\pos(1,2)}")), ([], {}))  # nothing to show
 
+    def test_a_brace_in_the_text_is_no_command(self):
+        for raw, text in (
+            (r"{\blur2}Room \{3\}{\bord1}", "Room {3}"), (r"\{\pos(1,2)\}", r"{\pos(1,2)}"),
+            (r"a \{\k20\} b", r"a {\k20} b"),
+            (r"\{\p1\} m", r"{\p1} m"),
+        ):  # fmt: skip
+            self.assertEqual(self.kinds(event(raw, "Signs")), [("sign", text)])
+            self.assertEqual(self.kinds(*TALK, event(raw)), [])  # nor does it say what the line is
+
     def test_a_place_says_nothing_where_every_line_has_one(self):
         self.assertEqual(self.found(*(event(rf"{{\pos(9,9)}}Talk {n}") for n in range(4))), ([], {"doubtful": 4}))
 
@@ -160,7 +169,8 @@ class Placing(unittest.TestCase):
 
 class Writing(unittest.TestCase):
     CUES = (render.Cue(100, 480, ("I thought you said", "they'd be open."), (0, 1)),)
-    TOP = signs.place([Line("sign", 100, 500, "Bakery {1}"), Line("lyric", 50, 600, "The river")], CUES)[0]
+    TEXT = ("The river", "Bakery {1}", r"A\B C:\new 50%} {off")
+    TOP = signs.place([Line("sign", 100, 500, TEXT[1]), Line("lyric", 50, 600, TEXT[0])], CUES)[0]
 
     def test_the_dialogue_stays_as_it_was(self):
         self.assertEqual(signs.ass(self.CUES), render.ass(self.CUES))
@@ -176,10 +186,15 @@ class Writing(unittest.TestCase):
         """What it writes for a track with styles is what is read, and it reads what we write."""
         with tempfile.TemporaryDirectory() as folder:
             made, out = pathlib.Path(folder, "made.ass"), pathlib.Path(folder, "out.ass")
-            made.write_bytes(signs.ass(self.CUES, self.TOP))
+            top, _ = signs.place([Line("sign", 700, 800, self.TEXT[2])], self.CUES)
+            made.write_bytes(signs.ass(self.CUES, self.TOP + top))
             subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", made, out], check=True)
             got = signs.read(out.read_text(encoding="utf-8"))
-        self.assertEqual([(x.kind, x.start, x.end) for x in got.lines], [("lyric", 50, 600), ("sign", 100, 500)])
+        self.assertEqual(
+            [(x.kind, x.start, x.end, x.text) for x in got.lines],
+            [(kind, a, b, text) for (kind, a, b), text in zip(
+                (("lyric", 50, 600), ("sign", 100, 500), ("sign", 700, 800)), self.TEXT, strict=True)],
+        )  # fmt: skip
 
     def test_a_player_keeps_all_of_it_in_the_picture_and_apart(self):
         """The widest letters in every row, at two sizes, drawn by the library that players use."""

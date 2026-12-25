@@ -19,7 +19,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from . import breaks, render
-from .captions import DRAWING, _seconds, _words
+from .captions import _seconds, _words
 
 ROWS, WIDTH = 4, 42
 LEAST = 100  # hundredths of a second that a shortened line must keep
@@ -32,9 +32,11 @@ SIGN = frozenset("sign signs title titles ts typeset typesetting onscreen note n
 SONG = frozenset("song songs lyric lyrics karaoke kara opening ending insert singing OP ED".split())
 ORIGINAL = frozenset("romaji romanji kanji kana furigana japanese jp jpn".split())
 PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
-PLACED = re.compile(r"\{[^}]*\\(?:pos|move)\s*\(")
-SYLLABLES = re.compile(r"\{[^}]*\\[kK][fo]?\d")
-AT_TOP = re.compile(r"\{[^}]*\\(?:an[789]|a[567](?!\d))")
+COMMANDS = re.compile(r"(?<!\\)\{([^}]*)\}")  # a brace behind a backslash is text
+DRAWING = re.compile(r"\\p[1-9]")
+PLACED = re.compile(r"\\(?:pos|move)\s*\(")
+SYLLABLES = re.compile(r"\\[kK][fo]?\d")
+AT_TOP = re.compile(r"\\(?:an[789]|a[567](?!\d))")
 LATIN = re.compile(r"[A-Za-z\u00c0-\u024f]")
 
 
@@ -75,6 +77,12 @@ def _named(style: str) -> set[str]:
     return {part if part in ("OP", "ED") else part.lower() for part in PARTS.findall(style)}
 
 
+def _text(raw: str) -> str:
+    """What a player shows of an event. It takes back what ``render._plain`` did to braces and backslashes."""
+    text = re.sub(r"\\[Nnh]", " ", COMMANDS.sub("", raw))
+    return text.replace("\\{", "{").replace("\\}", "}").replace("\\\u2060", "\\")
+
+
 def read(ass: str, start: float = 0.0) -> Found:
     """The signs and lyrics of one translated track, as FFmpeg writes it. ``start`` is when the picture starts.
 
@@ -87,26 +95,28 @@ def read(ass: str, start: float = 0.0) -> Found:
         fields = entry.removeprefix("Dialogue:").split(",", 9)
         if not entry.startswith("Dialogue:") or len(fields) < 10:
             continue
-        raw = fields[9]
-        if DRAWING.search(raw):
+        said = " ".join(COMMANDS.findall(fields[9]))
+        if DRAWING.search(said):
             left["drawing"] += 1
             continue
-        text = " ".join(re.sub(r"\{[^}]*\}|♪|♫", "", re.sub(r"\\[Nnh]", " ", raw)).split())
+        shown = _text(fields[9])
+        sung = "♪" in shown or "♫" in shown or bool(SYLLABLES.search(said))
+        text = " ".join(re.sub("[♪♫]", "", shown).split())
         a, b = (round((_seconds(clock) - start) * 100) for clock in fields[1:3])
         if text and a < b:
-            rows.append((fields[3].strip(), raw, text, a, b))
+            rows.append((fields[3].strip(), said, sung, text, a, b))
     # Some conversions place every line. Then a place says nothing.
-    exact = {text for _, raw, text, *_ in rows if PLACED.search(raw)}
-    told = len(exact) * 2 < len({row[2] for row in rows})
+    exact = {text for _, said, _, text, *_ in rows if PLACED.search(said)}
+    told = len(exact) * 2 < len({row[3] for row in rows})
     copies = defaultdict(list)
-    for style, raw, text, a, b in rows:
+    for style, said, sung, text, a, b in rows:
         named = _named(style)
-        if named & SONG or "♪" in raw or "♫" in raw or SYLLABLES.search(raw):
+        if named & SONG or sung:
             kind = "lyric"
         elif named & SIGN or (told and text in exact):
             kind = "sign"
         else:
-            if text in exact or AT_TOP.search(raw):
+            if text in exact or AT_TOP.search(said):
                 left["doubtful"] += 1
             continue
         if named & ORIGINAL or (any(map(str.isalpha, text)) and not LATIN.search(text)):
