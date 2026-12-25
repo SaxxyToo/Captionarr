@@ -117,8 +117,11 @@ class _Glossary:
 
         A small letter does not match a form with a capital, here and below: an orange is a fruit, also if "Orange" is
         a mishearing."""
-        found = [n for form, _ in _forms(heard) for n, own in self.right.get(_key(form), ()) if _fits(form, own)]
-        return [n for n in dict.fromkeys(found) if (n in self.sure) == sure]
+        for form, _ in _forms(heard):  # the words as they are go before the plural of another name
+            found = [n for n, own in self.right.get(_key(form), ()) if _fits(form, own) and (n in self.sure) == sure]
+            if found:
+                return list(dict.fromkeys(found))
+        return []
 
     def instead(self, heard: str) -> dict[int, str]:
         """What these words could be instead, by term."""
