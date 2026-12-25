@@ -157,7 +157,20 @@ class Adapter(unittest.TestCase):
         none = Whisper(self.folder, names=["d" * 223])
         self.assertEqual((none.request(), none.left_out), (Whisper(self.folder).request(), ("d" * 223,)))
 
+    def test_the_names_left_out_belong_to_the_model_that_was_asked(self):
+        """Whoever looks at them first must not keep a count for files that were replaced afterwards."""
+        ears = Whisper(self.folder, names=["a" * 120, "b" * 80])
+        self.assertEqual(ears.left_out, ())
+        asked = Whisper(self.folder, names=ears.names).request()
+        (self.folder / "tokenizer.json").write_text("another one")
+        self.assertEqual((ears.request(), ears.left_out), (asked, ()))  # still those of the first files
+        with self.assertRaises(Changed):
+            list(ears.hear(SAMPLES))
+        self.assertNotEqual(Whisper(self.folder, names=ears.names).request().revision, asked.revision)
+
     def test_without_names_nothing_is_counted(self):
+        with mock.patch.object(whisper, "_digest", side_effect=AssertionError):  # nor is the model read
+            self.assertEqual(Whisper(self.folder).left_out, ())
         with mock.patch.dict("sys.modules", {"tokenizers": None}):
             self.assertEqual((Whisper(self.folder).left_out, Whisper(self.folder).request().prompt), ((), ""))
             with self.assertRaisesRegex(Missing, "tokenizers is not installed"):

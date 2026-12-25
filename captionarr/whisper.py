@@ -103,12 +103,12 @@ class Whisper:
         how = {**SETTINGS, "device": self.device, "compute": self.compute, "seed": SEED}
         revision, self._read = _digest(self.folder)
         prompt = self.prompt
-        if self._fitting:
-            prompt = ", ".join(self.names[: self._fitting])
+        self._sent = self._fitting()  # after the digest, so that a tokenizer replaced since then is noticed
+        if self._sent:
+            prompt = ", ".join(self.names[: self._sent])
             how["prompt_as"] = "hotwords"  # only then, so that a run without names stays the same run
         return Request(versions, "whisper", revision, self.language, prompt, {}, how)
 
-    @functools.cached_property
     def _fitting(self) -> int:
         """How many names have room, whole and from the first one on, counted as the library does."""
         if not self.names:
@@ -122,7 +122,10 @@ class Whisper:
     @property
     def left_out(self) -> tuple[str, ...]:
         """The names without room, which are not sent. Whoever shows a list of names can say so."""
-        return self.names[self._fitting :]
+        if not self.names:
+            return ()
+        self.request()  # counts them, for the files whose digest it holds
+        return self.names[self._sent :]
 
     def request(self) -> Request:
         return self._request
