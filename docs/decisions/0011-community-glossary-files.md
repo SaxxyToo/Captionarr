@@ -42,7 +42,7 @@ Entry (allowed keys only; required: `kind`, `id`, `term`, `scope`, `review`, `so
 | `episode_relevance` | no | public episode numbers or ranges (`[3, 4, "7-9"]`, max 500) — never file paths or local episode ids |
 | `sources` | yes | non-empty list (max 10) of `{"class": "<value>", "ref": "<public url or id>", "agreement": <int optional>}`; `class` is one of `official_dub_captions`, `wiki_metadata`, `official_localization`, `translation_evidence`, `approved_community`; local episode evidence is never listed here |
 | `review` | yes | `{"state": "approved" \| "suggested" \| "deprecated", "reviewed_at": "YYYY-MM-DD"}`; who approved is in the glossary repository's own history, not in the file — no personal handles in releases |
-| `supersedes` | no | list of entry ids this entry replaces (same scope/term); used to keep a personal override following the entry |
+| `supersedes` | no | list of all entry ids this entry replaces, also those of earlier releases (same scope/term); used to keep a personal override following the entry; see [Replaced entries](#replaced-entries) |
 | `flags` | no | list of `{"flag": "conflict" \| "needs_review", "reason": "<short public text ≤120 chars>"}` |
 
 `scope` always carries at least one public identifier; a title with none stays a local suggestion in the show review and is not submitted to a release.
@@ -61,8 +61,7 @@ An entry has one scope, so a name with a spelling for the whole franchise and an
 - **The identifier** is opaque and public. It is never made from a spelling or from private data. `nm-` and `gl-` never mix: a `name` that looks like an entry id, or an `id` that looks like a name, is refused.
 - **Nothing is inferred.** Two entries with the same `term` and no shared `name` stay two names. `related` and `supersedes` do not link names either.
 - **Without the field** an entry stands alone, so a file without any `name` works as before. It is an optional field, so the schema stays 1.
-- **Lookup only.** A personal override keeps the entry `id` it was made with, in the database and wherever it is shown or reset. The reader follows `supersedes` to the current entry and then takes its `name`, each time and from the active release. It never writes the result back.
-- **Refused before activation:** a circle in `supersedes`, and an entry that two others claim to replace, because an override could not follow it. The previous release stays active.
+- **Lookup only.** A personal override keeps the entry `id` it was made with, in the database and wherever it is shown or reset. The reader finds the current entry through `supersedes` and then takes its `name`, each time and from the active release. It never writes the result back.
 - **In the build of a release:** two approved entries with one `name` and the same scope are listed as a conflict. So is an entry that replaces another and has a different `name`.
 
 | Case | Result |
@@ -70,8 +69,18 @@ An entry has one scope, so a name with a spelling for the whole franchise and an
 | Franchise and season entry share a `name`, and there is a personal franchise spelling | One name. The personal spelling holds. A reset shows the season spelling in that season and the franchise spelling elsewhere |
 | Both entries have a personal spelling, and a release links them | Both are kept. The narrower one holds, and of equally narrow ones the newer. The update preview shows it |
 | A rollback takes the link away | Each personal spelling is back at its own entry |
-| An entry is replaced | The override follows it to the new entry and to that entry's `name` |
+| An entry is replaced, once or several times, also in releases that were skipped | The override follows it to the current entry and to that entry's `name` |
 | An entry disappears without a successor | Its override stays in force and is shown for review. It does not move to another entry, also not to one with the same spelling |
+
+### Replaced entries
+
+An installation can skip releases or import one offline, so every release has to say on its own where an old entry went.
+
+- **The whole history:** `supersedes` lists every id that the entry has replaced, not only the last one. If `gl-2` replaced `gl-1`, and `gl-3` replaces `gl-2`, then `gl-3` lists both. The list never gets shorter and has no cap of its own.
+- **A replaced entry is not in the release any more.** So one step always leads from an old id to the current entry, and there are no chains to follow.
+- **Refused before activation:** an id that is an entry and is also listed as replaced, which includes every circle, and an id that two entries list. The previous release stays active.
+- **In the build of a release:** every id that the previous release had, as an entry or in a `supersedes` list, must be in the new one too, in either place. An id that is missing is listed, and a reviewer confirms that it was removed on purpose. Without that the build stops.
+- **Removed on purpose** means that no entry lists the id. An installation cannot tell why, so the override stays in force and waits for a person.
 
 ### Integrity, activation, failure and rollback
 

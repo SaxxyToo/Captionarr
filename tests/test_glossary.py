@@ -268,6 +268,20 @@ class Linked(unittest.TestCase):
         self.assertEqual(self.texts(new, self.NARROW), [("Oren", "Orryn")])
         self.assertEqual([c.name for c in choices(self.store)], ["gl-1"])
 
+    def test_a_choice_follows_through_releases_that_were_skipped(self):
+        later = {**self.WIDE, "id": "gl-8", "term": "Orrine", "supersedes": ["gl-1"]}
+        last = {**self.WIDE, "id": "gl-9", "term": "Orrane", "supersedes": ["gl-1", "gl-8"]}
+        choose(self.store, Choice("Oren", ALL, name="gl-1"))
+        for release, below in ((self.WIDE, "Orrin"), (last, "Orrane"), (later, "Orrine"), (self.WIDE, "Orrin")):
+            self.assertEqual(self.texts(release), [("Oren", below)])  # skipped forward, then rolled back step by step
+        # Only the last step is not enough. The build of a release has to stop this.
+        (gone, other) = self.read([{**last, "supersedes": ["gl-8"]}])
+        self.assertEqual((gone.text, gone.flags, other.text), ("Oren", ("entry_gone",), "Orrane"))
+        (term,) = self.read([last])
+        self.assertEqual(reset(self.store, term.choices), 1)
+        for release, below in ((last, "Orrane"), (self.WIDE, "Orrin")):
+            self.assertEqual(self.texts(release), [(below, below)])
+
     def test_the_choice_of_a_vanished_entry_waits_for_a_person_and_moves_nowhere(self):
         choose(self.store, Choice("Oren", ALL, name="gl-1"))
         gone, other = self.read([{**self.NARROW, "term": "Orrin"}])
