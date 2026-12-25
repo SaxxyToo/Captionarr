@@ -80,6 +80,7 @@ These decide whether an idea is worth building. They use shows already used for 
 | [Word aligner](2026-12-24-word-aligner.md) | Does a second model that matches the words to the sound help? | 60 requested from 11 tuned shows, 56 scored, 3 not packaged, 1 held | Does not pass. Starts 46.40% to 78.26%, ends 53.27% to 61.19%, but one show loses 20.40 points of ends |
 | [Second listen](2026-12-25-second-listen.md) | Does hearing long gaps once more recover missed lines? | 60 requested from 11 tuned shows, 56 heard, 3 not packaged, 1 held; verdict on 54 with a translation | Does not pass. Word error 9.28% to 9.43% for all gaps and 9.27% for those with detected speech, and only 43% and 57% of the added words fit the captions |
 | [Names first](2026-12-25-names-first.md) | Does the recogniser do better when it is given names before it listens? | 60 requested from 11 tuned shows, 3 not packaged, 1 held, 2 without a translation; verdict on 54 | Does not pass. Names right 63.5% to 87.6% with a list for the show and 89.3% with one for the episode, but invented names rise from 125 to 884 and 1,190 |
+| [Name corrections](2026-12-25-name-corrections.md) | Does it help to take only the corrections at names from a second hearing? | 38 requested from 2 used shows, 1 without a single track of dub captions; verdict on 37 | Passes in both shows. Names right 35.9% to 85.7% and 69.7% to 85.9%, invented names from 7 to 9 and 16 to 21. May be built, off by default |
 
 ## Tests on unused shows
 
