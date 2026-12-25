@@ -1,5 +1,9 @@
 .git
 .github
 .venv
+models
+config
+media
+state
 **/__pycache__
 **/*.pyc

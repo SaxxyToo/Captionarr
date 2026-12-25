@@ -60,6 +60,13 @@ class ComposeTest(unittest.TestCase):
         self.assertIn("/models/${CAPTIONARR_MODEL:-small}", self.text)
 
 
+class DockerignoreTest(unittest.TestCase):
+    def test_host_folders_and_state_never_enter_the_build_context(self):
+        lines = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        for name in ("models", "config", "media", "state"):
+            self.assertIn(name, lines)
+
+
 class InstallPageTest(unittest.TestCase):
     def test_the_page_documents_the_container_path_with_the_same_paths(self):
         page = (ROOT / "docs/install.md").read_text(encoding="utf-8")
