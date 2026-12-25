@@ -70,6 +70,22 @@ By show. Word error is the change against N in percentage points, where a minus 
 
 "Invented" is what [name lens v1](name-lens-v1.md) calls inserted: a listed name in the subtitle with no such name at that place in the captions.
 
+Conditions 2 and 5 by show, in percentage points with 95% intervals. X is the lead described below, not a version of the test. A minus means more names right, or fewer word errors. Six episodes are narrow: they have fewer than 20 listed names. The loss is measured with and without them, and the reading with the higher upper end is shown:
+
+| Show | F: rise in word error | S | X | F: loss of names | S | X |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | +0.56 (−1.52 to 2.52) | +0.35 (−0.64 to 1.11) | −0.22 (−0.44 to −0.02) | −13.61 (−19.50 to −7.23) | −15.18 (−20.16 to −9.09) | −10.47 (−13.71 to −4.14) |
+| 2 | +0.01 (−1.57 to 1.36) | −1.25 (−3.82 to 0.51) | −0.44 (−0.65 to −0.32) | −34.82 (−46.67 to −24.03) | −38.39 (−52.63 to −25.55) | −35.71 (−50.53 to −21.90) |
+| 3 | −0.88 (−2.44 to 0.80) | +0.81 (−0.93 to 2.45) | −0.49 (−0.73 to −0.30) | −14.41 (−18.32 to −11.32) | −16.55 (−22.66 to −11.28) | −13.69 (−19.61 to −9.14) |
+| 4 | +3.69 (1.65 to 8.60) | +2.67 (1.31 to 4.63) | −0.58 (−0.64 to −0.51) | −21.14 (−30.84 to −12.00) | −22.76 (−34.58 to −13.48) | −16.26 (−20.56 to −12.36) |
+| 5 | +4.55 (−1.54 to 8.52) | +4.12 (−1.45 to 10.03) | −0.25 (−0.41 to −0.06) | −16.98 (−18.97 to −14.58) | −18.18 (−23.08 to −16.39) | −11.32 (−14.58 to −8.62) |
+| 6 | −1.45 (−6.51 to 2.72) | −2.78 (−9.42 to 0.88) | −0.74 (−1.04 to −0.47) | −49.38 (−60.00 to −32.00) | −55.56 (−60.00 to −48.00) | −48.15 (−56.00 to −32.00) |
+| 7 | +0.94 (0.02 to 1.99) | −0.66 (−1.43 to −0.13) | −0.26 (−0.35 to −0.15) | −22.96 (−27.48 to −18.45) | −22.33 (−27.84 to −17.78) | −11.64 (−15.53 to −7.27) |
+| 8 | −0.06 (−2.19 to 2.39) | −0.58 (−2.04 to 1.10) | −1.11 (−1.76 to −0.64) | −37.42 (−43.88 to −32.50) | −45.16 (−53.96 to −38.75) | −40.00 (−50.36 to −31.25) |
+| 9 | −0.71 (−3.52 to 1.35) | −2.81 (−5.08 to −1.10) | −0.49 (−0.77 to −0.27) | −18.18 (−23.78 to −13.37) | −19.74 (−27.72 to −12.54) | −17.92 (−26.80 to −10.23) |
+| 10 | +0.67 (−0.30 to 2.11) | −0.93 (−1.75 to −0.26) | −0.77 (−1.13 to −0.39) | −74.36 (−85.71 to −68.00) | −71.79 (−85.71 to −64.00) | −47.44 (−82.14 to −28.00) |
+| 11 | +0.39 (−1.51 to 3.74) | +1.98 (−0.65 to 6.51) | −0.45 (−0.55 to −0.30) | −37.58 (−43.24 to −33.97) | −37.12 (−46.81 to −31.76) | −28.19 (−37.50 to −21.79) |
+
 ## A lead, found afterwards
 
 This was looked at after the result, on the same episodes. It decides nothing.
@@ -84,10 +100,21 @@ This was looked at after the result, on the same episodes. It decides nothing.
 | Invented names | 125 | 144 |
 | Word error | | −0.51 (−0.66 to −0.38) |
 
-X would meet all six conditions, and word error falls in every one of the 11 shows. This was the first rule tried, with no other values compared, but it was written knowing how F and S failed. It costs a second hearing of each episode. Starts and ends were not measured.
+By the same program, X would meet all six conditions on these episodes:
+
+| Condition, against N | X |
+| --- | --- |
+| 1. Names: fixed and broken | 527 and 3, difference 524 (386 to 676) |
+| 2. No show loses names | Highest upper end of a loss: −4.14 points, limit +2 |
+| 3. Word error | −0.51 (−0.66 to −0.38) |
+| 4. Errors in other words | −0.07 (−0.14 to −0.03) |
+| 5. No show more than 1.0 worse on words | Falls in all 11 shows, by 0.22 to 1.11 |
+| 6. 2 × added invented names ≤ fixed − broken | 2 × 19 = 38 against 524 |
+
+This was the first rule tried, with no other values compared, but it was written knowing how F and S failed. It costs a second hearing of each episode. Starts and ends were not measured.
 
 X belongs to the correction step. Before anything is built it needs rules fixed first and other episodes.
 
 ## Files
 
-Run commit `c4ad513`. Six episodes have fewer than 20 names. Seven have dialogue styles of their own, so each episode was read with its own styles, announced before the count. The subtitles, lists and captions are private.
+Run commit `c4ad513`. Seven episodes have dialogue styles of their own, so each episode was read with its own styles, announced before the count. The subtitles, lists and captions are private.
