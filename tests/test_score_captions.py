@@ -1,6 +1,7 @@
 """C07 proves the scorer on errors counted by hand. Every line is made up."""
 
 import json
+import random
 import re
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from tests.fixtures.episodes import generate
 from tools import package_inputs
-from tools.score_captions import InvalidInput, align, compare_names, pool, read_cards, read_words, score
+from tools.score_captions import InvalidInput, align, compare_names, pool, pool_names, read_cards, read_words, score
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools/score_captions.py"
@@ -215,6 +216,131 @@ class NameLens(unittest.TestCase):
     def test_without_a_listed_name_there_is_nothing_to_compare(self):
         got = self.lens("We saw it", "We saw Orrin", "We saw it", {"Orrin": []})
         self.assertEqual((got["occurrences"], got["net"], got["inserted_baseline"]), (0, 0, 1))
+
+
+class PooledNames(unittest.TestCase):
+    """Intervals and decisions of protocol v2, on counts made up here."""
+
+    def study(self, *episodes, limit=1):
+        """Every episode is ``(franchise, show, source, fixed, broken, kept_right)``."""
+        made = []
+        for franchise, show, source, fixed, broken, right in episodes:
+            counts = {"occurrences": fixed + broken + right, "fixed": fixed, "broken": broken, "kept_right": right}
+            counts |= {"kept_wrong": 0, "net": fixed - broken, "inserted_baseline": 1, "inserted_candidate": 2}
+            made.append(({"franchise": franchise, "show": show, "source": source}, counts))
+        return pool_names(made, limit)
+
+    def loss(self, show, over="all_episodes"):
+        return show[over]["loss_pp"], show[over]["loss_95"]
+
+    def test_counts_add_up_and_a_clean_gain_passes(self):
+        got = self.study(*((f"f{n}", f"s{n}", f"{n}{e}", 3, 1, 96) for n in range(3) for e in "ab"))
+        pooled = got["pooled"]
+        self.assertEqual((pooled["episodes"], pooled["franchises"], pooled["occurrences"]), (6, 3, 600))
+        self.assertEqual((pooled["fixed"], pooled["broken"], pooled["net"]), (18, 6, 12))
+        self.assertEqual((pooled["inserted_baseline"], pooled["inserted_candidate"]), (6, 12))
+        self.assertEqual((pooled["baseline_share"], pooled["candidate_share"], pooled["gain_pp"]), (97, 99, 2))
+        # Every cluster is the same, so every draw is too.
+        self.assertEqual((pooled["net_95"], pooled["gain_95"]), ([12, 12], [2, 2]))
+        shows = [(*self.loss(s), s["decision"]) for s in got["shows"]]
+        self.assertEqual(shows, [(-2, [-2, -2], "clear")] * 3)
+        self.assertTrue(got["passes"])
+
+    def test_two_clusters_give_the_interval_worked_out_by_hand(self):
+        # Draws of two from nets +10 and -2: 20 and -4 a quarter of the time each, else 8.
+        got = self.study(("f1", "s1", "a", 10, 0, 90), ("f2", "s2", "b", 0, 2, 98))
+        self.assertEqual((got["pooled"]["net"], got["pooled"]["net_95"]), (8, [-4, 20]))
+        self.assertEqual(got["pooled"]["gain_95"], [-2, 10])
+        self.assertFalse(got["passes"])
+
+    def test_the_draws_are_those_of_the_protocol(self):
+        # Uneven enough that another seed gives other ends.
+        nets = [503, -311, 907, 13, 229, -641, 1409, 77]
+        got = self.study(*((f"f{n}", f"s{n}", f"e{n}", max(x, 0), max(-x, 0), 50) for n, x in enumerate(nets)))
+        draw = random.Random(0)
+        values = sorted(sum(draw.choices(nets, k=8)) for _ in range(10_000))
+        self.assertEqual(got["pooled"]["net_95"], [values[249], values[9749]])
+
+    def test_the_order_of_the_reports_does_not_matter(self):
+        rows = [(f"f{n % 3}", f"s{n % 3}", f"e{n}", n, 7 - n, 40) for n in range(8)]
+        self.assertEqual(self.study(*rows), self.study(*rows[::-1]))
+
+    def test_whole_franchises_are_drawn_and_not_shows(self):
+        rows = [("f1", "s1", "a", 9, 0, 91), ("f1", "s2", "b", 9, 0, 91)]
+        self.assertIsNone(self.study(*rows)["pooled"]["net_95"])
+        self.assertEqual(self.study(*rows, ("f2", "s3", "c", 0, 4, 96))["pooled"]["net_95"], [-8, 36])
+
+    def test_all_dubs_of_a_source_stay_together(self):
+        show = self.study(("f1", "s1", "a", 0, 5, 95), ("f1", "s1", "a", 5, 0, 95))["shows"][0]
+        self.assertEqual((show["episodes"], self.loss(show)[1], show["decision"]), (2, None, "inconclusive"))
+
+    def test_a_show_is_judged_by_its_share_against_the_limit(self):
+        for broken, limit, decision in ((1, 1, "clear"), (2, 1, "worse"), (3, 3, "clear"), (0, 0, "clear")):
+            with self.subTest(broken=broken, limit=limit):
+                got = self.study(*(("f1", "s1", e, 0, broken, 100 - broken) for e in "abc"), limit=limit)
+                self.assertEqual(got["shows"][0]["decision"], decision)
+        got = self.study(("f1", "s1", "a", 0, 4, 96), ("f1", "s1", "b", 4, 0, 96))
+        self.assertEqual((self.loss(got["shows"][0])[1], got["shows"][0]["decision"]), ([-4, 4], "inconclusive"))
+
+    def test_a_limit_met_exactly_is_not_exceeded(self):
+        got = self.study(*(("f1", "s1", e, 0, 3, 997) for e in "ab"), limit=0.3)
+        self.assertEqual(got["shows"][0]["decision"], "clear")
+
+    def test_a_gain_that_may_be_nothing_does_not_pass(self):
+        got = self.study(*((f"f{n}", f"s{n}", f"{n}{e}", 5 * (n > 1), 0, 95) for n in range(3) for e in "ab"))
+        self.assertEqual({s["decision"] for s in got["shows"]}, {"clear"})
+        self.assertEqual((got["pooled"]["net"], got["pooled"]["net_95"][0], got["passes"]), (10, 0, False))
+
+    def test_a_gain_in_a_narrow_episode_does_not_hide_a_loss(self):
+        got = self.study(*(("f1", "s1", e, 0, 20, 380) for e in "ab"), ("f1", "s1", "c", 10, 0, 0))
+        show = got["shows"][0]
+        self.assertEqual((self.loss(show, "without_narrow"), show["decision"]), ((5, [5, 5]), "worse"))
+        self.assertEqual((self.loss(show), show["all_episodes"]["decision"]), ((3.7, [-100, 5]), "inconclusive"))
+        self.assertEqual((show["episodes"], show["narrow_episodes"], show["occurrences"]), (3, 1, 810))
+        self.assertEqual([show[k]["occurrences"] for k in ("without_narrow", "all_episodes")], [800, 810])
+        self.assertEqual((show["net"], got["pooled"]["net"]), (-30, -30))
+
+    def test_a_loss_in_a_narrow_episode_does_not_stay_hidden(self):
+        rows = [(f"f{i}", f"s{i}", f"{i}{j}", 10 if i else 0, 0, 20) for i in range(6) for j in "ab"]
+        self.assertTrue(self.study(*rows)["passes"])
+        got = self.study(*rows, ("f0", "s0", "0c", 0, 10, 0))
+        show = got["shows"][0]
+        self.assertGreater(got["pooled"]["net_95"][0], 0)
+        self.assertEqual(self.loss(show, "without_narrow"), (0, [0, 0]))
+        self.assertEqual(show["without_narrow"]["decision"], "clear")
+        self.assertEqual((self.loss(show)[0], show["decision"], got["passes"]), (20, "inconclusive", False))
+        # Here every draw is a loss, so it is shown and not only possible.
+        got = self.study(*(("f1", "s1", e, 0, 0, 20) for e in "ab"), *(("f1", "s1", e, 0, 10, 0) for e in "ab"))
+        show = got["shows"][0]
+        self.assertEqual((show["without_narrow"]["decision"], show["decision"]), ("clear", "worse"))
+
+    def test_twenty_names_are_enough_and_dubs_are_sorted_one_by_one(self):
+        rows = [("f1", "s1", "a", 0, 1, 19), ("f1", "s1", "b", 0, 1, 19), ("f1", "s1", "b", 0, 19, 0)]
+        show = self.study(*rows)["shows"][0]
+        self.assertEqual((self.loss(show, "without_narrow"), show["narrow_episodes"]), ((5, [5, 5]), 1))
+
+    def test_a_show_with_only_narrow_episodes_stays_inconclusive(self):
+        for fixed, broken in ((5, 0), (0, 5)):
+            with self.subTest(fixed=fixed):
+                show = self.study(*(("f1", "s1", e, fixed, broken, 5) for e in "abc"))["shows"][0]
+                self.assertEqual((self.loss(show, "without_narrow"), show["decision"]), ((None, None), "inconclusive"))
+
+    def test_one_harmed_show_is_not_pooled_away(self):
+        good = [(f"f{n}", f"s{n}", f"{n}{e}", 20, 0, 80) for n in range(4) for e in "ab"]
+        self.assertTrue(self.study(*good)["passes"])
+        got = self.study(*good, *(("f9", "s9", e, 0, 5, 95) for e in "xy"))
+        self.assertGreater(got["pooled"]["net_95"][0], 0)
+        self.assertEqual((got["shows"][-1]["decision"], got["passes"]), ("worse", False))
+
+    def test_without_names_nothing_is_known(self):
+        got = self.study(("f1", "s1", "a", 0, 0, 0), ("f2", "s2", "b", 9, 0, 11))
+        self.assertIsNone(got["pooled"]["net_95"])
+        self.assertEqual((self.loss(got["shows"][0]), got["shows"][0]["decision"]), ((None, None), "inconclusive"))
+        self.assertEqual([s["narrow_episodes"] for s in got["shows"]], [1, 0])
+        # A draw can hold only the franchise without names, and then it has no share.
+        rows = [("f1", "s1", "a", 0, 0, 0), ("f2", "s2", "b", 9, 0, 91), ("f3", "s3", "c", 9, 0, 91)]
+        pooled = self.study(*rows)["pooled"]
+        self.assertEqual((pooled["gain_95"], pooled["net_95"]), (None, [0, 27]))
 
 
 class Marks(unittest.TestCase):
@@ -493,6 +619,89 @@ class CommandLine(unittest.TestCase):
         self.refused(run(self.folders["surround"][1], "--names", names), "reference_mismatch")
         names.write_text('{"Orrin": "lantern"}', encoding="utf-8")
         self.refused(run(own[1], "--names", names), "invalid_names")
+
+    def test_a_study_of_names(self):
+        names, cohort = self.root / "study.json", self.root / "cohort.json"
+        names.write_text('{"Orrin": []}', encoding="utf-8")
+        paths, place = [], {}
+        for n, (name, own) in enumerate(self.folders.items()):
+            done = self.run_tool(
+                *("names", self.finished, self.finished, "--input", own[0], "--withheld", own[1], "--names", names)
+            )
+            paths.append(self.root / f"names-{name}.json")
+            # The two made episodes share their captions. Real ones do not, so each gets its own digest.
+            report = json.loads(done.stdout) | {"reference_sha256": f"made-{n}"}
+            paths[-1].write_text(json.dumps(report), encoding="utf-8")
+            franchise = {"franchise": f"planted-voice-{n}", "show": f"planted-voice-{n}", "source": str(n)}
+            place[json.loads(done.stdout)["input_sha256"]] = franchise
+        cohort.write_text(json.dumps(place), encoding="utf-8")
+        run = lambda *more, limit=1: self.run_tool("pool-names", "--cohort", cohort, "--max-show-loss", limit, *more)
+        done = run(*paths)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        report = json.loads(done.stdout)
+        self.assertEqual((report["episodes_missing"], report["pooled"]["net_95"], report["passes"]), (0, [0, 0], False))
+        self.assertEqual([s["show"] for s in report["shows"]], [1, 2])
+        self.assertEqual(json.loads(run(paths[0]).stdout)["episodes_missing"], 1)
+        self.refused(run(paths[0], paths[0]), "episode_repeated")
+        self.refused(run(self.folders["delivered"][0] / "manifest.json"), "not_a_name_comparison")
+        for limit in (-1, 101, "nan"):
+            self.refused(run(*paths, limit=limit), "invalid_limit")
+        good, broken = json.loads(paths[0].read_text(encoding="utf-8")), self.root / "broken-names.json"
+        for change, code in (
+            ({"counts": good["counts"] | {"fixed": good["counts"]["fixed"] + 1}}, "not_a_name_comparison"),
+            ({"counts": good["counts"] | {"inserted_baseline": True}}, "not_a_name_comparison"),
+            ({"counts": good["counts"] | {"inserted_baseline": -1}}, "not_a_name_comparison"),
+            ({"counts": None}, "not_a_name_comparison"),
+            ({"lens": "other"}, "another_scorer"),
+            ({"condition": "audio_only"}, "mixed_conditions"),
+            ({"input_sha256": "elsewhere"}, "episode_not_in_cohort"),
+            ({"input_sha256": 5}, "not_a_name_comparison"),
+            ({"names_sha256": None}, "not_a_name_comparison"),
+            ({"reference_sha256": None}, "not_a_name_comparison"),
+            ({"reference_sha256": ""}, "not_a_name_comparison"),
+        ):
+            with self.subTest(change=code):
+                broken.write_text(json.dumps(good | change), encoding="utf-8")
+                self.refused(run(paths[1], broken), code)
+        # Four episodes that pass. With a fifth in the cohort and no report for it, they do not.
+        gain = {"occurrences": 100, "fixed": 5, "broken": 0, "kept_right": 95, "kept_wrong": 0, "net": 5}
+        gain |= {"inserted_baseline": 0, "inserted_candidate": 0}
+        study, made = {}, []
+        for n in range(5):
+            study[str(n)] = {"franchise": str(n // 2), "show": str(n // 2), "source": str(n)}
+            made.append(self.root / f"made-{n}.json")
+            own = {"input_sha256": str(n), "reference_sha256": f"r{n}", "counts": gain}
+            made[-1].write_text(json.dumps(good | own), encoding="utf-8")
+        for listed, passes in ((4, True), (5, False)):
+            cohort.write_text(json.dumps(dict(list(study.items())[:listed])), encoding="utf-8")
+            report = json.loads(run(*made[:4]).stdout)
+            self.assertEqual((report["episodes_missing"], report["passes"]), (listed - 4, passes))
+        # One show has one list of names. Another show may have another.
+        for n, code in ((1, "names_differ_in_show"), (0, None)):
+            other = json.loads(made[n].read_text(encoding="utf-8")) | {"names_sha256": "0" * 64}
+            made[n].write_text(json.dumps(other), encoding="utf-8")
+            done = run(*made[:4])
+            self.assertEqual(done.returncode, 2 if code else 0, done.stderr)
+            if code:
+                self.refused(done, code)
+        # One reference is one dub of one video, so a second report on it is no new evidence. Not even as another dub.
+        again = json.loads(made[3].read_text(encoding="utf-8")) | {"reference_sha256": "r2"}
+        made[3].write_text(json.dumps(again), encoding="utf-8")
+        self.refused(run(*made[:4]), "reference_repeated")
+        cohort.write_text(json.dumps(study | {"3": study["2"]}), encoding="utf-8")
+        self.refused(run(*made[:4]), "reference_repeated")
+        one, two = place.values()
+        for wrong in (
+            {},
+            [],
+            {"a": {"show": "s"}},
+            {"a": one | {"show": ""}},
+            {"a": one, "b": two | {"show": one["show"]}},
+            {"a": one, "b": two | {"source": one["source"]}},
+        ):
+            with self.subTest(cohort=wrong):
+                cohort.write_text(json.dumps(wrong), encoding="utf-8")
+                self.refused(run(*paths), "invalid_cohort")
 
     def test_another_or_a_changed_reference_gives_no_score(self):
         other = self.folders["surround"][1]
