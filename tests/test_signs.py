@@ -177,6 +177,17 @@ class Placing(unittest.TestCase):
         ):
             self.assertEqual(len(signs.place([line], cues)[0]), 1)
 
+    def test_the_last_whole_hundredth_can_keep_a_lyric_on_screen(self):
+        lyric = Line("lyric", 0, 435, "River")
+        full = [Line("sign", 0, 335, str(n)) for n in range(signs.ROWS)]
+        for duration, fits in ((4.34999, False), (4.35, True), (4.35001, True)):
+            with self.subTest(duration=duration):
+                top, changes = signs.place([*full, lyric], [], duration)
+                shown = [(t.start, t.end) for t in top if t.kind == "lyric"]
+                self.assertEqual(shown, [(335, 435)] if fits else [])
+                self.assertEqual(changes[-1], Change(signs.ROWS, "shortened" if fits else "left_out", "no_room"))
+        self.assertEqual(signs.place([lyric], [], 4.35), ((Top("lyric", 0, 435, ("River",), 0),), ()))
+
     def test_nothing_is_shown_outside_the_picture(self):
         lines = [Line("sign", -50, 200, "A"), Line("sign", 900, 1200, "B"), Line("sign", 1000, 1200, "C")]
         got, changes = signs.place(lines, [], duration=10)
@@ -217,7 +228,7 @@ class Writing(unittest.TestCase):
         lines = [Line(("sign", "lyric")[n % 2], n * 40, n * 40 + 300, "some words " * (1 + n % 5)) for n in range(20)]
         top, _ = signs.place(lines, self.CUES, 8)
         made = hashlib.sha256(signs.ass(self.CUES, top)).hexdigest()[:16]
-        self.assertEqual((signs.VERSION, made), (1, "fd8f277274ca47af"))
+        self.assertEqual((signs.VERSION, made), (2, "fd8f277274ca47af"))
 
     def test_the_way_through_ffmpeg(self):
         """What it writes for a track with styles is what is read, and it reads what we write."""

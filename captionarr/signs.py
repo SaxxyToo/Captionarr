@@ -20,12 +20,13 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 
 from . import breaks, render
 from .captions import _seconds, _words
 from .store import Store, StoreError, _writing
 
-VERSION = 1  # of :func:`place` and :func:`ass`. Another one makes every finished file with signs again
+VERSION = 2  # of :func:`place` and :func:`ass`. Another one makes every finished file with signs again
 ROWS, WIDTH = 4, 42
 LEAST = 100  # hundredths of a second that a shortened line must keep
 JOIN = 10  # copies of a line at most this far apart are one: typesetting repeats a line for its shadow or each frame
@@ -222,7 +223,8 @@ def place(
     Where there is none, a line loses time at one end, and it is left out if less than ``LEAST`` would remain. A lyric
     that the dialogue holds already is left out. One line can have several changes. ``duration`` is the
     length of the picture in seconds."""
-    limit = None if duration is None else int(duration * 100)
+    # Keep only whole hundredths. Binary multiplication can turn 4.35 seconds into 434.999...
+    limit = None if duration is None else int(Decimal(str(duration)) * 100)
     taken: list[list[tuple[int, int]]] = [[] for _ in range(ROWS)]
     top, changes = [], []
     for n, line in sorted(enumerate(lines), key=lambda x: (x[1].kind != "sign", x[1].start, x[1].end, x[0])):
