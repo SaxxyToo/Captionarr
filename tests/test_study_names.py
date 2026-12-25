@@ -61,6 +61,17 @@ class Corrections(unittest.TestCase):
         shown = render.shown(first, readings=[Reading(*one) for one in got])
         self.assertEqual([(w.text, w.start, w.end) for w in shown][1], ("Orrin", 0.5, 1.0))
 
+    def test_any_number_of_words_stays_inside_the_heard_stretch(self):
+        first = [Word("ask", 0.0, 0.4), Word("a", 0.5, 0.7), Word("b", 0.8, 1.0), Word("now", 1.1, 1.4)]
+        for text in ("Orrin", "Orrin Vale", "Orrin of Vale"):
+            got = study_names.corrections([w.text for w in first], ["ask", *text.split(), "now"], self.SENT)
+            shown = render.shown(first, readings=[Reading(*one) for one in got])
+            with self.subTest(text):
+                self.assertEqual(" ".join(w.text for w in shown), f"ask {text} now")
+                self.assertEqual((shown[1].start, shown[-2].end), (0.5, 1.0))
+                times = [t for w in shown for t in (w.start, w.end)]
+                self.assertEqual(times, sorted(times))
+
     def test_no_names_and_no_words(self):
         self.assertEqual(self.found("ask Orange", "ask Orrin", ()), [])
         self.assertEqual(self.found("", "Orrin"), [])
@@ -260,6 +271,140 @@ class Decision(unittest.TestCase):
         self.assertEqual(got["shows"][0], {"show": 1, "full_episodes": 1, "in": False})
 
 
+def cards(*rows):
+    """An ASS file of ``(start, end, text)`` in hundredths of a second."""
+    clock = lambda t: f"0:{t // 6000:02}:{t // 100 % 60:02}.{t % 100:02}"
+    lines = "".join(f"Dialogue: 0,{clock(a)},{clock(b)},Default,,0,0,0,,{text}\n" for a, b, text in rows)
+    form = "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    return ("[Script Info]\nScriptType: v4.00+\n\n[Events]\n" + form + lines).encode()
+
+
+class Times(unittest.TestCase):
+    REFERENCE = ((100, 200, "Orrin"), (300, 400, "lantern"), (500, 600, "harbour"))
+
+    def test_a_better_spelling_at_the_same_times_changes_nothing(self):
+        heard = ((140, 240, "Orin"), (300, 400, "lantern"), (500, 600, "harbour"))
+        better = ((140, 240, "Orrin"), *heard[1:])
+        got = study_names.compare_times(*(cards(*rows) for rows in (self.REFERENCE, heard, better)))
+        for kind in ("starts", "ends"):
+            self.assertEqual(
+                got[kind],
+                {"boundaries": 2, "near_baseline": 2, "near_candidate": 2, "lost": 0, "new": 1, "new_near": 0},
+            )
+        raw = score_captions.score(cards(*better), cards(*self.REFERENCE))["agreement"]
+        self.assertEqual((raw["starts_near"], raw["starts"]), (2, 3))  # what the scorer alone would have said
+
+    def test_a_lost_boundary_is_a_miss(self):
+        heard = self.REFERENCE
+        joined = ((100, 400, "Orrin lantern"), heard[2])
+        got = study_names.compare_times(*(cards(*rows) for rows in (self.REFERENCE, heard, joined)))
+        self.assertEqual(
+            got["starts"],
+            {"boundaries": 3, "near_baseline": 3, "near_candidate": 2, "lost": 1, "new": 0, "new_near": 0},
+        )
+        self.assertEqual((got["ends"]["near_candidate"], got["ends"]["lost"]), (2, 1))
+
+    def test_both_arms_get_the_offset_of_the_baseline(self):
+        move = lambda by: [(a + by, b + by, text) for a, b, text in self.REFERENCE]
+        got = study_names.compare_times(cards(*self.REFERENCE), cards(*move(60)), cards(*move(0)))
+        self.assertEqual((got["offset_ms"], got["starts"]["near_baseline"], got["starts"]["near_candidate"]), (600, 3, 0))
+        got = study_names.compare_times(cards(*self.REFERENCE), cards(*move(0)), cards(*move(60)))
+        self.assertEqual((got["offset_ms"], got["starts"]["near_baseline"], got["starts"]["near_candidate"]), (0, 3, 0))
+
+    def test_a_card_is_fast_above_20_characters_a_second(self):
+        slow, fast = ((100, 200, "x" * 20),), ((100, 200, "x" * 21),)
+        got = study_names.compare_times(*(cards(*rows) for rows in (self.REFERENCE, slow, fast)))
+        self.assertEqual((got["baseline"], got["candidate"]), ({"cards": 1, "fast": 0}, {"cards": 1, "fast": 1}))
+        self.assertEqual(got["starts"]["boundaries"], 0)
+
+
+def corrected(episodes=8, shows=2, names=25, **change):
+    """Equal episodes in which 5 of 25 names are fixed and nothing else changes. ``change`` holds for show 0 alone."""
+    out = []
+    for n in range(episodes * shows):
+        show = n % shows
+        at = lambda key, value, show=show: change.get(key, value) if show == 0 else value
+        state = {"fixed": at("fixed", 5), "broken": at("broken", 0), "kept_right": 10}
+        state["kept_wrong"] = names - sum(state.values())
+        counts = {"occurrences": names, **state, "net": state["fixed"] - state["broken"]}
+        counts |= {"inserted_baseline": 1, "inserted_candidate": 1 + at("added", 0)}
+        kinds = ("wrong", "missing", "extra")
+        arm = {**dict.fromkeys((*kinds, *(f"other_{k}" for k in kinds)), 10), "inserted_at_a_name": 0}
+        more = {**arm, "extra": 10 + at("extra", 0), "other_extra": 10 + at("other_extra", 0)}
+        errors = {"words": 1000, "other_words": 1000, "baseline": arm, "candidate": more}
+        one = {"boundaries": 200, "near_baseline": 150, "lost": 0, "new": 0, "new_near": 0}
+        times = {
+            "offset_ms": 0,
+            **{k: {**one, "near_candidate": 150 - at(k, 0)} for k in ("starts", "ends")},
+            "baseline": {"cards": 200, "fast": 10},
+            "candidate": {"cards": 200, "fast": 10 + at("fast", 0)},
+        }
+        place = {"franchise": f"f{show}", "show": f"s{show}", "source": f"e{n:03}"}
+        out.append((place, counts, errors, times))
+    return out
+
+
+def corrections_answer(episodes, missing=0):
+    pooled = score_captions.pool_names([(e[0], e[1]) for e in episodes], study_names.MAX_SHOW_NAME_LOSS)
+    return study_names.judge_corrections({**pooled, "episodes_missing": missing}, episodes)
+
+
+class CorrectionsDecision(unittest.TestCase):
+    def failed(self, got):
+        return [[k for k, held in s["conditions"].items() if not held] for s in got["shows"]]
+
+    def test_a_clear_gain_in_both_shows_passes(self):
+        got = corrections_answer(corrected())
+        self.assertEqual((got["passes"], self.failed(got)), (True, [[], []]))
+        self.assertEqual(got["shows"][0]["net_95"], [40, 40])
+
+    def test_one_show_that_fails_a_condition_stops_it(self):
+        cases = (
+            ({"starts": 1}, []),  # 0.5 points
+            ({"starts": 2}, ["starts"]),
+            ({"ends": 2}, ["ends"]),
+            ({"fast": 1}, []),
+            ({"fast": 2}, ["fast_cards"]),
+            ({"extra": 2}, []),  # 0.2 points
+            ({"extra": 3}, ["word_error"]),
+            ({"extra": 3, "other_extra": 3}, ["word_error", "errors_in_other_words"]),
+            ({"added": 2}, []),
+            ({"added": 3}, ["inserted_names"]),
+            ({"fixed": 0}, ["names_improve"]),
+            ({"fixed": 0, "broken": 2}, ["names_improve", "no_names_lost", "inserted_names"]),
+        )
+        for change, want in cases:
+            with self.subTest(change):
+                got = corrections_answer(corrected(**change))
+                self.assertEqual((self.failed(got), got["passes"]), ([want, []], not want))
+
+    def test_too_little_to_decide_does_not_pass(self):
+        self.assertFalse(corrections_answer(corrected(episodes=7))["passes"])
+        self.assertFalse(corrections_answer(corrected(names=19))["passes"])
+        self.assertFalse(corrections_answer(corrected(shows=1))["passes"])
+        self.assertFalse(corrections_answer(corrected(shows=3))["passes"])
+        self.assertFalse(corrections_answer(corrected(), missing=1)["passes"])
+
+    def test_nothing_to_measure_does_not_pass(self):
+        episodes = corrected()
+        for *_, times in episodes[::2]:
+            times["ends"] = dict.fromkeys(times["ends"], 0)
+        self.assertEqual(self.failed(corrections_answer(episodes)), [["ends"], []])
+
+    def test_times_that_cannot_be_are_refused(self):
+        good = corrected()[0][3]
+        self.assertIs(study_names.check_times(good), good)
+        changes = (("starts", "near_baseline", 201), ("starts", "lost", 51), ("ends", "new_near", 1))
+        for part, key, value in (*changes, ("candidate", "fast", 201), ("ends", "new", -1), ("ends", "lost", True)):
+            bad = copy.deepcopy(good)
+            bad[part][key] = value
+            with self.subTest((part, key)), self.assertRaisesRegex(InvalidInput, "not_a_time_comparison"):
+                study_names.check_times(bad)
+        for bad in (None, {}, {**good, "more": 1}, {**good, "starts": {}}):
+            with self.assertRaisesRegex(InvalidInput, "not_a_time_comparison"):
+                study_names.check_times(bad)
+
+
 class CommandLine(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -317,6 +462,17 @@ class CommandLine(unittest.TestCase):
         report.write_text(json.dumps({k: v for k, v in one.items() if k != "errors"}), encoding="utf-8")
         got = self.run_tool("decide", "--cohort", cohort, report, code=2)
         self.assertEqual(got, {"error": "not_a_word_comparison"})
+
+        got = self.run_tool("decide-corrections", "--cohort", cohort, report, code=2)
+        self.assertEqual(got, {"error": "not_a_word_comparison"})
+        report.write_text(json.dumps(one), encoding="utf-8")
+        got = self.run_tool("decide-corrections", "--cohort", cohort, report, code=2)
+        self.assertEqual(got, {"error": "not_a_time_comparison"})
+        timed = self.run_tool("compare", self.finished, self.finished, *pair, "--times")
+        self.assertEqual({k: v for k, v in timed.items() if k != "times"}, one)
+        report.write_text(json.dumps(timed), encoding="utf-8")
+        got = self.run_tool("decide-corrections", "--cohort", cohort, report)
+        self.assertEqual((got["passes"], got["enough_shows"], got["shows"][0]["enough"]), (False, False, False))
 
         got = self.run_tool("eligible", "--cohort", cohort, "--episode", *self.place, out / "names.json")
         self.assertEqual((got["episodes"], got["shows_in"], got["starts"]), (1, 0, False))
