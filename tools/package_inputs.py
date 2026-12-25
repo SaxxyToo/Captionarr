@@ -36,6 +36,11 @@ NEAR_LIMIT = 0.9  # of the caption lines, with NEAR_WORDS of each in order. Tran
 NEAR_WORDS = 0.6
 OWN_LIMIT = 0.6  # of the translation's own lines. Only a few very short tracks go over it, and are refused
 MISSING_SECONDS = 1.0
+# How far the picture may end before the sound before the file is more likely broken than merely tailed. The
+# picture and the sound of a whole episode commonly differ by a second at the very end; a copy that lost part of
+# its picture differs by far more. One second caught the tails, so the two are told apart by size, not by which
+# stream stops first.
+TAIL_SECONDS = 3.0
 TEXT_CODECS = ("ass", "ssa", "subrip", "webvtt", "mov_text", "text")
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 PLACE = re.compile(r"\\an[1-9](?![0-9])|\\pos\(-?[0-9.]+,-?[0-9.]+\)")
@@ -297,8 +302,12 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
     pictures = [s for s in info["streams"] if s["codec_type"] == "video" and not s["disposition"]["attached_pic"]]
     if len(pictures) != 1:
         raise Refused("the episode needs exactly one picture stream")
-    if picture_seconds(video, pictures[0]["index"]) < claimed_end(info, pictures[0]) - MISSING_SECONDS:
-        raise Refused("the episode is shorter than it claims, so it is not a whole copy")
+    picture = picture_seconds(video, pictures[0]["index"])
+    shortfall = claimed_end(info, pictures[0]) - picture
+    if shortfall > TAIL_SECONDS:
+        raise Refused(
+            f"the picture is shorter than it claims by {shortfall:.1f}s, so it is not a whole copy"
+        )
     if has_picture_captions(video, pictures[0]["index"]):
         raise Refused("captions are hidden inside the picture itself")
     kept = [pictures[0], *(pick(info, i, "audio", "audio") for i in audio)]
