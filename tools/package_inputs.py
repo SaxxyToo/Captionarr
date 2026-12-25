@@ -112,6 +112,19 @@ def tagged_length(stream):
     return tags.get("DURATION") or next((v for k, v in tags.items() if k.startswith("DURATION-")), None)
 
 
+def own_end(stream, matroska):
+    """What one stream says about where it ends, or ``None`` when the file states nothing for it.
+
+    Matroska counts from zero and carries the length in a tag; other files count from their own start and carry it in
+    the stream. Only a stream's own claim can say whether that stream was cut: the length of the whole file is a report
+    about all of them.
+    """
+    length = seconds(tagged_length(stream) if matroska else stream.get("duration"))
+    if not length:
+        return None
+    return length if matroska else (seconds(stream.get("start_time")) or 0.0) + length
+
+
 def claimed_end(info, picture):
     """When the picture and the sound should end, by what the file says about each of them.
 
@@ -303,6 +316,22 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
     if len(pictures) != 1:
         raise Refused("the episode needs exactly one picture stream")
     picture = picture_seconds(video, pictures[0]["index"])
+    matroska = "matroska" in info["format"]["format_name"]
+    # A stream that states its own length must last that long. This catches a picture whose packets were cut while
+    # its own metadata still claims more, and a copy cut at the end — where the sound stops short too, which is what
+    # tells a cut copy from a tail.
+    own = own_end(pictures[0], matroska)
+    if own is not None and picture < own - MISSING_SECONDS:
+        raise Refused(f"the picture is shorter than it claims by {own - picture:.1f}s, so it is not a whole copy")
+    for index in audio:
+        sound = pick(info, index, "audio", "audio")
+        said = own_end(sound, matroska)
+        if said is None:
+            continue
+        heard = picture_seconds(video, sound["index"])
+        if heard < said - MISSING_SECONDS:
+            raise Refused(f"the sound is shorter than it claims by {said - heard:.1f}s, so it is not a whole copy")
+    # What remains is a tail, and only the sound outlasting the picture explains it.
     shortfall = claimed_end(info, pictures[0]) - picture
     if shortfall > TAIL_SECONDS:
         raise Refused(

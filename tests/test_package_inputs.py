@@ -518,6 +518,42 @@ class HiddenReference(unittest.TestCase):
         remux(source, video, *inputs)
         self.refused("shorter than it claims", video)
 
+    def test_a_picture_that_claims_more_than_it_delivers_is_refused(self):
+        # Codex's case: the picture's own tag says more than its packets contain, and the sound is intact. Two
+        # seconds is under the tail allowance, so only a stream's own claim can catch it.
+        video, real = self.built["stereo"]["video"], tool.probe
+        picture = tool.picture_seconds(video, PICTURE)
+
+        def overstated(path):
+            info = real(path)
+            for s in info["streams"]:
+                if s["codec_type"] == "video":
+                    s.setdefault("tags", {})["DURATION"] = f"00:00:{picture + 2:09.6f}"
+            return info
+
+        with mock.patch.object(tool, "probe", overstated):
+            self.refused("shorter than it claims", video)
+
+    def test_sound_that_claims_more_than_it_delivers_is_refused(self):
+        # Claude's case: a copy cut at its end loses both streams, so the sound stops short of its own claim too.
+        video, real = self.built["stereo"]["video"], tool.probe
+
+        def overstated(path):
+            info = real(path)
+            for s in info["streams"]:
+                if s["codec_type"] == "audio":
+                    heard = tool.picture_seconds(path, s["index"])
+                    s.setdefault("tags", {})["DURATION"] = f"00:00:{heard + 2:09.6f}"
+            return info
+
+        with mock.patch.object(tool, "probe", overstated):
+            self.refused("shorter than it claims", video)
+
+    def test_a_sound_that_keeps_its_promise_still_passes(self):
+        # the tail this change exists for: the sound says it ends later than the picture, and then does
+        video = self.outlasting("mkv")
+        self.package(video)
+
     def test_without_the_lengths_of_its_streams_the_length_of_the_file_counts(self):
         video, real = self.outlasting("mkv"), tool.probe
 
