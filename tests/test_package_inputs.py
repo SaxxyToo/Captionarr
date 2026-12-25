@@ -564,9 +564,12 @@ class HiddenReference(unittest.TestCase):
         with mock.patch.object(tool, "probe", untagged):
             self.refused("shorter than it claims", video)
 
-    def test_a_sound_that_keeps_its_promise_still_passes(self):
-        # the tail this change exists for: the sound says it ends later than the picture, and then does
-        video = self.outlasting("mkv")
+    def test_sound_that_runs_on_a_little_after_the_picture_is_a_whole_episode(self):
+        whole, video = self.built["stereo"]["video"], self.root / "tail.mkv"
+        remux(whole, video, "-t", "18.8", "-i", whole, "-map", "1:v", "-map", "0:a", "-map", "0:s")
+        sound = next(s["index"] for s in tool.probe(video)["streams"] if s["codec_type"] == "audio")
+        tail = tool.picture_seconds(video, sound) - tool.picture_seconds(video, PICTURE)
+        self.assertGreater(tail, tool.MISSING_SECONDS)
         self.package(video)
 
     def test_without_the_lengths_of_its_streams_the_length_of_the_file_counts(self):
