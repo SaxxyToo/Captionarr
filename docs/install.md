@@ -4,7 +4,7 @@ How to get a working development installation on a Linux machine, and how to tel
 creates a release: there is no image, no service unit and no upgrade path yet, and [the roadmap](ROADMAP.md)
 carries those under C41. This page is the part that exists today.
 
-Every command and every number below was run on 24 December 2026, on a Linux host with Python 3.13.5 and
+Every command and every number below was run on 24 and 25 December 2026, on a Linux host with Python 3.13.5 and
 FFmpeg 7.1.6. The two model entries marked **loaded and heard** were fetched, verified, loaded through
 `captionarr/whisper.py` and given audio; the third was fetched and verified but not loaded here.
 
@@ -109,6 +109,67 @@ if the folder has a name from there. For any other folder the line says that onl
 
 The library line appears only when a model is named. An installation without speech is a valid installation and
 should not be told it is broken.
+
+## 4. Prove the whole thing runs
+
+The checks above say the parts are there. This says they work together: one made-up episode, through the whole
+pipeline, with the model just fetched. The episode without a translation track goes the whole way and publishes
+a subtitle:
+
+```sh
+python3 -m tests.fixtures.episodes.generate /tmp/episodes
+python3 -B tools/demonstrate_episode.py /tmp/episodes/no-translation/episode.mkv /tmp/run --model models/small
+```
+
+```console
+{"at": 0.2, "step": "observe", "source": 1, "audio": 1, "seconds": 20}
+{"at": 0.2, "step": "select", "kinds": ["dub"], "outputs": 1, "question": null}
+{"at": 0.3, "step": "captions", "verdicts": [], "result": "process", "reason": "no_captions"}
+{"at": 0.9, "step": "plan", "output": "subtitle", "work": "decode", "reason": "new", "visible": "nothing"}
+{"at": 3.8, "step": "speech", "transcript": 1, "words": 15}
+{"at": 3.8, "step": "plan", "output": "subtitle", "work": "correct", "reason": "new", "visible": "nothing"}
+{"at": 3.8, "step": "repair", "decisions": 0, "replaced": 0}
+{"at": 3.8, "step": "plan", "output": "subtitle", "work": "render", "reason": "new", "visible": "nothing"}
+{"at": 3.8, "step": "check", "work": "publish", "reason": "verified", "cues": 1, "review": 0}
+{"at": 3.8, "step": "publish", "output": "subtitle", "restored": false}
+{"at": 3.8, "step": "plan", "output": "subtitle", "work": "skip", "reason": "current", "visible": "current"}
+{"at": 4.1, "step": "playback", "drawn": true, "clean_before": true}
+{"at": 4.1, "step": "installed", "output": "subtitle", "current": true, "reason": "current"}
+{"at": 4.1, "step": "result", "result": "done"}
+```
+
+The exit status is 0 (the tool returns 0 only when the result is `done`). On this host the run takes about four
+seconds, including loading the model. It proves the wiring: the state folder is created and migrated, the audio
+track is seen and selected, the sound is decoded and heard by a real model, the check accepts the output, the
+subtitle is published, and playback draws it.
+
+**The published subtitle's text is invented.** The made-up episodes encode each word as a tone, so there is no
+speech to hear; the recogniser still returns a card of words over the tones (one card, 15 words in this run).
+For this step that is fine — it shows the pipeline runs end to end — but the words mean nothing. It is also a
+clean example of the invented text that holds and detection are meant to catch later; nothing in the project
+stops it today.
+
+The `stereo` episode has text tracks, and one of them could already be captions of the dub. The check needs at
+least 100 heard words to decide that, and these 20 seconds do not have them. So it stops with `captions_doubtful`
+and exit status 1:
+
+```console
+$ python3 -B tools/demonstrate_episode.py /tmp/episodes/stereo/episode.mkv /tmp/run-stereo --model models/small
+{"at": 0.2, "step": "observe", "source": 1, "audio": 2, "seconds": 20}
+{"at": 0.2, "step": "select", "kinds": ["other_language", "dub"], "outputs": 1, "question": null}
+{"at": 3.6, "step": "captions", "verdicts": ["doubtful", "doubtful"], "result": "ask", "reason": "captions_doubtful"}
+{"at": 3.6, "step": "held", "reason": "captions_doubtful"}
+{"at": 3.6, "step": "installed", "output": "subtitle", "current": false, "reason": "nothing"}
+{"at": 3.6, "step": "result", "result": "captions_doubtful"}
+$ echo $?
+1
+```
+
+That is the check refusing to guess, not an install failure; the same answer stays visible if a script reads the
+exit status.
+
+The folder given to the tool must be new or from an earlier run of the same episode. For another video, use a
+new folder.
 
 ## Where things live
 
