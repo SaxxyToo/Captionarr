@@ -4,17 +4,24 @@
     python3 tools/study_names.py eligible --cohort COHORT.json --episode INPUT_DIR WITHHELD_DIR NAMES.json [...]
     python3 tools/study_names.py compare BASE.ass CANDIDATE.ass --input DIR --withheld DIR --names NAMES.json > one.json
     python3 tools/study_names.py decide --cohort COHORT.json one.json two.json
+    python3 tools/study_names.py decide-corrections --cohort COHORT.json one.json two.json
 
 ``terms`` takes one show: the titles of its character pages as a list, and the packaged inputs of its episodes. It never
 opens a reference. Its folder holds names and is private. Everything that is printed holds counts and digests only.
+
+The later test in #192 has its rule in :func:`corrections`, which has no command because its answer is subtitle text. Its
+reports come from ``compare --times``, and ``decide-corrections`` applies its conditions to every show by itself.
 """
 
 import argparse
+import difflib
 import json
 import re
 import sys
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
+from statistics import median
 
 if __package__:
     from . import package_inputs
@@ -30,6 +37,10 @@ LEAST_SHOWS = 8
 FULL_EPISODES = 2  # with enough names, or one show can never be cleared
 MAX_SHOW_NAME_LOSS = 2.0
 MAX_POOLED, MAX_POOLED_END, MAX_SHOW = 0.2, 0.5, 1.0  # percentage points of word error
+SMALL_PARTS = {"", "the", "of", "and", "a"}  # of a name, which do not make a stretch one about a name
+MOST_REPLACED, MOST_LONGER = 4, 1  # words
+CORRECTED_SHOWS, CORRECTED_EPISODES, CORRECTED_FULL = 2, 8, 4  # shows, and in each: episodes, and those with enough names
+MAX_FEWER_NEAR = MAX_MORE_FAST = Fraction(1, 2)  # percentage points, exactly
 
 
 # --- terms ------------------------------------------------------------------------------------------------------------
@@ -209,7 +220,10 @@ def compare(args):
     }
     in_names = sum(size for _, size, _ in scorer.find_names(ref, spellings))
     # ``pool-names`` reads the same report, and leaves this part alone.
-    return {**report, "errors": {"words": len(ref), "other_words": len(ref) - in_names, **arms}}
+    report["errors"] = {"words": len(ref), "other_words": len(ref) - in_names, **arms}
+    if getattr(args, "times", False):
+        report["times"] = compare_times(given[0], *data.values(), args.style, args.reference_style)
+    return report
 
 
 def check_errors(errors):
@@ -285,6 +299,166 @@ def decide(args):
     return {"schema": "captionarr-name-study-v1", **judge(names, episodes)}
 
 
+# --- corrections from a second hearing (#192) ----------------------------------------------------------------------------
+
+
+def plain(word):
+    """A word for comparing two hearings: small letters and digits, without a possessive ending.
+
+    Frozen as it was run after #187, with two faults: letters with accents are dropped, and so is an apostrophe with an
+    s anywhere. "José" is read as "jos" and "O'Shea" as "ohea". Correct this before anything outside a test uses it."""
+    return re.sub(r"[^a-z0-9]", "", word.lower().replace("'s", "").replace("’s", ""))
+
+
+def corrections(first, second, sent):
+    """``(first word, last word, text)`` for every stretch of the first hearing that the second corrects at a name.
+
+    ``first`` and ``second`` are the heard words of an episode without and with the names ``sent``. A stretch counts if
+    the second hearing has other words in its place, one of them part of a sent name. Nothing is ever added where the
+    first heard nothing, and nothing is taken away. The three parts are those of a ``repair.Reading``."""
+    parts = {plain(word) for name in sent for word in name.split()} - SMALL_PARTS
+    a, b = [plain(w) for w in first], [plain(w) for w in second]
+    out = []
+    for kind, i, i_end, j, j_end in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        heard, other = i_end - i, j_end - j
+        if kind == "replace" and heard <= MOST_REPLACED and other <= heard + MOST_LONGER and parts & set(b[j:j_end]):
+            out.append((i, i_end - 1, " ".join(second[j:j_end])))
+    return out
+
+
+def boundaries(ref, ref_cards, arm, arm_cards):
+    """How far the first and last word of each reference card are from it, where they also open or close one in the arm.
+
+    The key is the place of the word in the reference, so two arms can be compared at the same boundary."""
+    starts, ends = {}, {}
+    opens = lambda words, i: i == 0 or words[i - 1].card != words[i].card
+    closes = lambda words, i: i == len(words) - 1 or words[i + 1].card != words[i].card
+    for i, j in scorer.align([w.text for w in ref], [w.text for w in arm]):
+        if i is None or j is None or ref[i].text != arm[j].text:
+            continue
+        if opens(ref, i) and opens(arm, j):
+            starts[i] = arm_cards[arm[j].card].start - ref_cards[ref[i].card].start
+        if closes(ref, i) and closes(arm, j):
+            ends[i] = arm_cards[arm[j].card].end - ref_cards[ref[i].card].end
+    return starts, ends
+
+
+def compare_times(reference, baseline, candidate, style=None, reference_style=None):
+    """Starts and ends at the boundaries of the baseline, with its offset for both arms. One that is lost is a miss.
+
+    So a word that is only spelled better changes nothing here, and neither arm gets an offset of its own."""
+    ref_cards = scorer.read_cards(reference, reference_style)[0]
+    ref = scorer.read_words(ref_cards)
+    cards = [scorer.read_cards(data, style)[0] for data in (baseline, candidate)]
+    found = [boundaries(ref, ref_cards, scorer.read_words(c), c) for c in cards]
+    offset = median(found[0][0].values()) if found[0][0] else 0
+    offset = offset if abs(offset) > scorer.OFFSET_MS else 0
+    near = lambda value: abs(round(value - offset)) <= scorer.NEAR_MS
+    out = {"offset_ms": offset}
+    for kind, before, after in zip(("starts", "ends"), *found, strict=True):
+        out[kind] = {
+            "boundaries": len(before),
+            "near_baseline": sum(map(near, before.values())),
+            "near_candidate": sum(near(after[i]) for i in before if i in after),
+            "lost": len(before.keys() - after.keys()),
+            "new": len(after.keys() - before.keys()),
+            "new_near": sum(near(after[i]) for i in after if i not in before),
+        }
+    for name, part in zip(("baseline", "candidate"), cards, strict=True):
+        layout = scorer.score_layout(part, None)
+        out[name] = {"cards": layout["cards"], "fast": layout["over_20_per_second"]}
+    return out
+
+
+def check_times(times):
+    whole = lambda part, keys: (
+        isinstance(part, dict) and part.keys() == keys and all(type(v) is int and v >= 0 for v in part.values())
+    )
+    kinds = {"boundaries", "near_baseline", "near_candidate", "lost", "new", "new_near"}
+    if not isinstance(times, dict) or times.keys() != {"offset_ms", "starts", "ends", "baseline", "candidate"}:
+        raise InvalidInput("not_a_time_comparison")
+    if not all(whole(times[k], kinds) for k in ("starts", "ends")):
+        raise InvalidInput("not_a_time_comparison")
+    if not all(whole(times[k], {"cards", "fast"}) for k in ("baseline", "candidate")):
+        raise InvalidInput("not_a_time_comparison")
+    for one in (times["starts"], times["ends"]):
+        kept = one["boundaries"] - one["lost"]
+        if one["near_baseline"] > one["boundaries"] or one["near_candidate"] > kept or one["new_near"] > one["new"]:
+            raise InvalidInput("not_a_time_comparison")
+    if any(times[k]["fast"] > times[k]["cards"] for k in ("baseline", "candidate")):
+        raise InvalidInput("not_a_time_comparison")
+    return times
+
+
+def judge_corrections(names, episodes):
+    """The seven conditions of #192 for every show. ``episodes`` holds ``(place, name counts, errors, times)``."""
+    shown = lambda v: [shown(x) for x in v] if isinstance(v, list) else None if v is None else round(float(v), 2) + 0.0
+    points = lambda part, all_of: Fraction(100 * part, all_of) if all_of else None
+    within = lambda value, ends: value is not None and bool(ends) and value <= MAX_POOLED and ends[1] <= MAX_POOLED_END
+    at_most = lambda value, limit: value is not None and value <= limit
+    shows = []
+    order = sorted({place["show"] for place, *_ in episodes})
+    for show, pooled in zip(order, names["shows"], strict=True):
+        part = [e for e in episodes if e[0]["show"] == show]
+        net = scorer.interval(scorer.by_cluster([(e[0], e[1]) for e in part], "source"), lambda _, net: net)
+        every, other = (rise([(e[0], e[2]) for e in part], prefix, "source") for prefix in ("", "other_"))
+        times = scorer.total([{k: e[3][k] for k in ("starts", "ends", "baseline", "candidate")} for e in part])
+        fewer = {
+            k: points(times[k]["near_baseline"] - times[k]["near_candidate"], times[k]["boundaries"])
+            for k in ("starts", "ends")
+        }
+        rates = [points(times[k]["fast"], times[k]["cards"]) for k in ("baseline", "candidate")]
+        faster = None if None in rates else rates[1] - rates[0]
+        added = max(0, pooled["inserted_candidate"] - pooled["inserted_baseline"])
+        conditions = {
+            "names_improve": bool(net) and net[0] > 0,
+            "no_names_lost": pooled["decision"] == "clear",
+            "word_error": within(*every),
+            "errors_in_other_words": within(*other),
+            "inserted_names": 2 * added <= pooled["net"],
+            "starts": at_most(fewer["starts"], MAX_FEWER_NEAR),
+            "ends": at_most(fewer["ends"], MAX_FEWER_NEAR),
+            "fast_cards": at_most(faster, MAX_MORE_FAST),
+        }
+        full = sum(e[1]["occurrences"] >= scorer.FEW_NAMES for e in part)
+        enough = len(part) >= CORRECTED_EPISODES and full >= CORRECTED_FULL
+        shows.append(
+            {
+                "show": len(shows) + 1,
+                "passes": enough and all(conditions.values()),
+                "enough": enough,
+                "episodes": len(part),
+                "full_episodes": full,
+                "conditions": conditions,
+                "net_names": pooled["net"],
+                "net_95": shown(net),
+                "word_error": {"rise_pp": shown(every[0]), "rise_95": shown(every[1])},
+                "errors_in_other_words": {"rise_pp": shown(other[0]), "rise_95": shown(other[1])},
+                "fewer_near_pp": {k: shown(v) for k, v in fewer.items()},
+                "more_fast_pp": shown(faster),
+                "times": times,
+            }
+        )
+    complete = not names["episodes_missing"]
+    return {
+        "passes": complete and len(shows) == CORRECTED_SHOWS and all(s["passes"] for s in shows),
+        "complete": complete,
+        "enough_shows": len(shows) == CORRECTED_SHOWS,
+        "shows": shows,
+        "names": names,
+    }
+
+
+def decide_corrections(args):
+    cohort, reports = scorer.load(args.cohort), [scorer.load(p) for p in args.reports]
+    names = scorer.pool_reports(cohort, reports, MAX_SHOW_NAME_LOSS)
+    episodes = [
+        (cohort[r["input_sha256"]], r["counts"], check_errors(r.get("errors")), check_times(r.get("times")))
+        for r in reports
+    ]
+    return {"schema": "captionarr-corrections-study-v1", **judge_corrections(names, episodes)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -304,11 +478,16 @@ def main():
     c.add_argument("--names", required=True, help="names.json of the show")
     c.add_argument("--style", action="append")
     c.add_argument("--reference-style", action="append")
+    c.add_argument("--times", action="store_true", help="also starts, ends and fast cards, for decide-corrections")
     d = commands.add_parser("decide", help="apply the six conditions of the plan")
     d.add_argument("reports", nargs="+")
     d.add_argument("--cohort", required=True)
+    x = commands.add_parser("decide-corrections", help="apply the conditions of #192 to every show by itself")
+    x.add_argument("reports", nargs="+")
+    x.add_argument("--cohort", required=True)
     args = parser.parse_args()
     run = {"terms": terms_of_show, "eligible": eligible, "compare": compare, "decide": decide}
+    run["decide-corrections"] = decide_corrections
     try:
         report = run[args.command](args)
     except (InvalidInput, OSError) as problem:
