@@ -1,11 +1,17 @@
 """C30: the class of a source decides on a spelling, then its scope. A personal choice survives. Names are made up."""
 
 import itertools
+import pathlib
 import random
+import sqlite3
+import tempfile
 import unittest
 from dataclasses import replace
 
-from captionarr.glossary import CLASSES, Choice, Scope, Spelling, candidates, resolve
+from captionarr import backup
+from captionarr import store as st
+from captionarr.glossary import CLASSES, Choice, Scope, Spelling, candidates, choices, choose, reset, resolve
+from captionarr.migrations import MIGRATIONS, SPELLINGS
 from captionarr.recognition import Word
 from captionarr.repair import Answer, Candidate, Doubt, readings, settle
 from tests.test_recognition import Fresh
@@ -194,6 +200,138 @@ class InRepair(Fresh):
         for chooser, text in ((None, []), (kept, []), (chosen, ["Orrin"])):
             decided = settle(self.store, transcript, [doubt], chooser)
             self.assertEqual([r.text for r in readings(self.store, transcript, decided)], text)
+
+
+class Kept(unittest.TestCase):
+    """Personal choices in the database."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        self.store = st.Store(self.root / "state")
+        self.addCleanup(self.store.close)
+
+    def term(self, *spellings, store=None, **more):
+        (term,) = resolve(spellings, choices(store or self.store), HERE, **more)
+        return term
+
+    def texts(self):
+        return [c.text for c in choices(self.store)]
+
+    def test_a_kept_choice_survives_a_restart_and_a_new_release_until_it_is_reset(self):
+        choose(self.store, Choice("Oren", SHOW, name="gl-1"))
+        with st.Store(self.root / "state") as again:
+            self.assertEqual(self.term(said("Orrin"), store=again).text, "Oren")
+        term = self.term(said("Orryn", name="gl-7"), successors={"gl-1": "gl-7"})
+        self.assertEqual((term.text, term.inherited), ("Oren", "Orryn"))
+        self.assertEqual(reset(self.store, term.choices), 1)
+        after = self.term(said("Orryn", name="gl-7"), successors={"gl-1": "gl-7"})
+        self.assertEqual((after.text, after.source, after.choices), ("Orryn", "approved_community", ()))
+        self.assertEqual(reset(self.store, term.choices), 0)
+
+    def test_the_newest_choice_in_a_scope_holds_and_a_reset_does_not_bring_back_an_older_one(self):
+        for text in ("Orren", "Aren", "Oren"):
+            choose(self.store, Choice(text, SHOW, name="gl-1"))
+        self.assertEqual(self.texts(), ["Oren"])
+        reset(self.store, choices(self.store))
+        self.assertEqual(self.texts(), [])
+        choose(self.store, Choice("Aren", SHOW, name="gl-1"))
+        self.assertEqual(self.texts(), ["Aren"])
+
+    def test_choices_for_other_scopes_and_other_names_stay(self):
+        scopes = (ALL, SHOW, SECOND, Scope(community_slug="slug"), Scope(series="s"))
+        for n, scope in enumerate(scopes):
+            choose(self.store, Choice(f"n{n}", scope, name="gl-1"))
+        choose(self.store, Choice("other", SHOW, name="gl-2"))
+        choose(self.store, Choice("term", SHOW, term="gl-1"))  # a term may look like a name
+        choose(self.store, Choice("term two", SHOW, term="gl-2"))
+        self.assertEqual(self.texts(), ["n0", "n1", "n2", "n3", "n4", "other", "term", "term two"])
+        self.assertEqual({c.scope for c in choices(self.store) if c.name == "gl-1"}, set(scopes))
+        self.assertEqual(reset(self.store, [choices(self.store)[1]]), 1)
+        self.assertEqual(self.texts(), ["n0", "n2", "n3", "n4", "other", "term", "term two"])
+
+    def test_of_two_equally_narrow_choices_the_newer_one_holds_and_both_can_be_taken_back(self):
+        # One was made before the name had an entry, the other one after.
+        for first, second in itertools.permutations([("Orren", {"term": "Orrin"}), ("Aren", {"name": "gl-1"})]):
+            for text, about in (first, second):
+                choose(self.store, Choice(text, SHOW, **about))
+            term = self.term(said("Orrin"))
+            self.assertEqual((term.text, term.flags, len(term.choices)), (second[0], (), 2))
+            self.assertEqual(reset(self.store, term.choices), 2)
+            self.assertEqual(self.term(said("Orrin")).text, "Orrin")
+
+    def test_a_choice_changed_since_it_was_read_is_not_taken_back(self):
+        choose(self.store, Choice("Orren", SHOW, name="gl-1"))
+        shown = choices(self.store)
+        choose(self.store, Choice("Oren", SHOW, name="gl-1"))
+        self.assertEqual(reset(self.store, shown), 0)
+        self.assertEqual(self.texts(), ["Oren"])
+
+    def test_a_choice_shown_before_the_table_was_made_anew_is_not_taken_back(self):
+        # The numbers start again after a step back, so an old number can belong to another choice.
+        choose(self.store, Choice("Orren", SHOW, name="gl-1"))
+        shown = choices(self.store)
+        st.migrate(self.store.db, self.store.folder, MIGRATIONS.index(SPELLINGS))
+        st.migrate(self.store.db, self.store.folder)
+        choose(self.store, Choice("Oren", SHOW, name="gl-1"))
+        self.assertEqual([c.order for c in shown], [c.order for c in choices(self.store)])
+        self.assertEqual(reset(self.store, shown), 0)
+        self.assertEqual(self.texts(), ["Oren"])
+
+    def test_what_a_reset_would_bring_back_is_shown_with_its_open_questions(self):
+        choose(self.store, Choice("Oren", SHOW, name="gl-1"))
+        term = self.term(said("Orrin"), said("Orryn"))
+        self.assertEqual((term.flags, term.inherited, term.inherited_flags), ((), "Orrin", ("conflict",)))
+        term = self.term(said("Orrin", "suggestion"))
+        self.assertEqual((term.inherited, term.inherited_flags), (None, ("unverified",)))
+
+    def test_what_cannot_be_kept_is_refused_and_nothing_is_written(self):
+        for text, scope, about in (
+            ("two\nlines", SHOW, {"name": "gl-1"}),
+            ("\ud800", SHOW, {"name": "gl-1"}),
+            ("Oren", Scope(season=2), {"name": "gl-1"}),
+            ("Oren", Scope(series=""), {"name": "gl-1"}),
+            ("Oren", Scope(series="s", season=True), {"name": "gl-1"}),
+            ("Oren", Scope(series="s", season=-1), {"name": "gl-1"}),
+            ("Oren", SHOW, {}),
+            ("Oren", SHOW, {"name": "gl-1", "term": "Orrin"}),
+        ):
+            with self.subTest(text=ascii(text), scope=scope, about=about), self.assertRaises(ValueError) as error:
+                choose(self.store, Choice(text, scope, **about))
+            self.assertIs(type(error.exception), ValueError)  # and not the one of the encoder, which holds the text
+            self.assertNotIn("Oren", str(error.exception))
+        self.assertEqual(self.store._all("SELECT * FROM spelling_choice"), [])
+
+    def test_the_history_never_changes(self):
+        choose(self.store, Choice("Oren", SHOW, name="gl-1"))
+        for change in ("UPDATE spelling_choice SET text = 'x'", "DELETE FROM spelling_choice"):
+            with self.subTest(change=change), self.assertRaises(sqlite3.IntegrityError):
+                self.store.db.execute(change)
+        self.assertEqual(self.texts(), ["Oren"])
+
+    def test_choices_come_back_from_a_backup(self):
+        choose(self.store, Choice("Oren", SECOND, name="gl-1"))
+        choose(self.store, Choice("Aren", ALL, term="Arin"))
+        reset(self.store, choices(self.store)[1:])
+        backup.snapshot(self.store, self.root / "copy")
+        reset(self.store, choices(self.store))
+        backup.apply(self.root / "copy", self.root / "new")
+        backup.activate(self.root / "new")
+        with st.Store(self.root / "new") as new:
+            self.assertEqual([(c.text, c.scope, c.name) for c in choices(new)], [("Oren", SECOND, "gl-1")])
+
+    def test_an_older_database_gets_the_table_and_a_step_back_leaves_a_copy(self):
+        step = MIGRATIONS.index(SPELLINGS)
+        choose(self.store, Choice("Oren", SHOW, name="gl-1"))
+        st.migrate(self.store.db, self.store.folder, step)
+        self.assertEqual(self.store._all("SELECT name FROM sqlite_master WHERE name LIKE 'spelling%'"), [])
+        (copy,) = self.store.folder.glob("before-change-*.db")
+        kept = sqlite3.connect(copy)
+        self.addCleanup(kept.close)
+        self.assertEqual(kept.execute("SELECT text FROM spelling_choice").fetchall(), [("Oren",)])
+        st.migrate(self.store.db, self.store.folder)
+        self.assertEqual(self.texts(), [])
 
 
 if __name__ == "__main__":

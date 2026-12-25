@@ -149,20 +149,21 @@ Nothing is stored here. Keeping the user's choice is a later task.
 
 ### Which spelling of a name holds
 
-[`captionarr/glossary.py`](../captionarr/glossary.py) answers this for one episode, from spellings and personal choices that are given to it. It stores nothing and changes no dialogue. The rules are those of the [product](../PRODUCT.md#glossary-behavior) and of decisions [0011](decisions/0011-community-glossary-files.md) and [0012](decisions/0012-glossary-data-sources.md).
+[`captionarr/glossary.py`](../captionarr/glossary.py) answers this for one episode, from spellings and personal choices that are given to it. It keeps the personal choices and changes no dialogue. The rules are those of the [product](../PRODUCT.md#glossary-behavior) and of decisions [0011](decisions/0011-community-glossary-files.md) and [0012](decisions/0012-glossary-data-sources.md).
 
 | Part | Rule |
 | --- | --- |
 | Order | The class of the source decides, and within a class the narrower scope: a season before its show, a show before its franchise. A scope that names something the episode does not is left out, and nothing unknown is guessed |
-| Personal choice | Wins at every scope, and the narrower choice wins over the wider one. It follows its entry through changed spellings and replaced entries, and stays when the entry is gone, which is flagged. `inherited` is what holds without it, so a reset only removes the choice |
+| Personal choice | Wins at every scope, and the narrower choice wins over the wider one. It follows its entry through changed spellings and replaced entries, and stays when the entry is gone, which is flagged. `inherited` is what holds without it, so a reset only removes the choice. `inherited_flags` says what is open there |
+| Keeping choices | `choose()` adds a row to `spelling_choice` and `reset()` adds one that takes a choice back. The newest row of a name or term in a scope counts, and an older choice never returns. Rows never change, so a spelling that was taken back stays in the private database and its backups. A choice that was changed since it was shown is not reset. A screen has to say that a reset does not erase the old text, show every scope it affects, and read the choices again after a restore |
 | Dub captions | Count from two episodes that agree. The product says "several", and two is this module's reading. With one they are a suggestion |
 | Scored episodes | Their captions are left out completely, also as a suggestion. The caller has to name them as `withheld` |
-| Equal sources that differ | Flagged as a conflict. Dub captions of more episodes go first. Otherwise the order of the alphabet decides, only so that the answer is the same every time |
+| Equal sources that differ | Flagged as a conflict. Equal means the same class and equally narrow, also if one names the show and the other its community. Dub captions of more episodes go first. Otherwise the order of the alphabet decides, only so that the answer is the same every time |
 | Dub and wiki differ | Both are given and flagged. A personal choice or an approved community entry has settled it |
 | Suggestion | Shown as unverified and never proposed for dialogue. Neither is a spelling that rests on a translation only |
 | Mishearing | `candidates()` gives what the words could be instead, for the chooser above. A right form of any name is left alone |
 
-**Not here yet:** saving personal choices, reading a release file, and finding names in a transcript, with possessives and plurals. The caller has to say which spellings are about the same name. Release files have no field that links two entries for one name at different scopes, so that needs an answer before they are read.
+**Not here yet:** a screen or command for personal choices, reading a release file, and finding names in a transcript, with possessives and plurals. The caller has to say which spellings are about the same name. Release files have no field that links two entries for one name at different scopes, so that needs an answer before they are read.
 
 Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
 
@@ -313,6 +314,6 @@ unlisted files and symbolic links. It reports `problems` and `missing` separatel
 anything disappears or changes, into a temporary directory that is renamed onto a clean target outside the archive
 and outside any active store. A restored copy is left inactive (`RESTORE_PENDING`) and `publish`/`recover` refuse to
 touch anything until `backup.activate(target)` is called. **Stop the old installation before calling `activate`**:
-from that moment the restored copy may finish or clean up pending deliveries at the real library paths. There is no
-personal-edit record type in the schema yet; the database copy includes it when one exists. Pending delivery markers
+from that moment the restored copy may finish or clean up pending deliveries at the real library paths. Personal
+spellings are in the database copy. There is no record type for personal edits of captions in the schema yet. Pending delivery markers
 stay at their library paths; their state, path and digests are in the restored `delivery` rows.
