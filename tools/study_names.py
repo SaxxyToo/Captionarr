@@ -99,7 +99,11 @@ def translation(folder):
 
 
 def terms_of_show(args):
-    titles = scorer.load(args.titles)
+    read = Path(args.titles).read_bytes()
+    try:
+        titles = json.loads(read)
+    except ValueError:
+        raise InvalidInput("invalid_json") from None
     if not isinstance(titles, list) or not all(isinstance(t, str) for t in titles):
         raise InvalidInput("invalid_titles")
     episodes = dict(translation(folder) for folder in args.inputs)
@@ -113,14 +117,15 @@ def terms_of_show(args):
     show, each = order_terms(terms, episodes)
     out = Path(args.out)
     out.mkdir()
-    for name, content in (("names.json", scoring), ("sent.json", {"show": show, "episodes": each})):
-        (out / name).write_text(json.dumps(content, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    sent = (json.dumps({"show": show, "episodes": each}, indent=1, ensure_ascii=False) + "\n").encode()
+    (out / "sent.json").write_bytes(sent)
+    (out / "names.json").write_text(json.dumps(scoring, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return {
         "schema": "captionarr-name-terms-v1",
-        "titles_sha256": scorer.digest(Path(args.titles).read_bytes()),
+        "titles_sha256": scorer.digest(read),
         # As the reports of the scorer count it, so that they can be compared.
         "names_sha256": scorer.digest(json.dumps(scoring, sort_keys=True).encode()),
-        "sent_sha256": scorer.digest((out / "sent.json").read_bytes()),
+        "sent_sha256": scorer.digest(sent),
         "counts": {**report, "terms_in_translations": len(show)},
         "episodes": {name: len(names) for name, names in each.items()},
     }
@@ -192,19 +197,19 @@ def count_errors(ref, arm, spellings):
 
 
 def compare(args):
-    report = scorer.paired_names(args)
-    reference = scorer.episode(args)[0]
-    spellings = scorer.check_names(scorer.load(args.names))
-    ref = scorer.read_words(scorer.read_cards(reference, args.reference_style)[0])
-    arms = {}
-    for name in ("baseline", "candidate"):
-        data = Path(getattr(args, name)).read_bytes()
-        if scorer.digest(data) != report[f"{name}_sha256"]:
-            raise InvalidInput("changed_while_read")
-        arms[name] = count_errors(ref, scorer.read_words(scorer.read_cards(data, args.style)[0]), spellings)
-    names = sum(size for _, size, _ in scorer.find_names(ref, spellings))
+    # Every file is read once, so names and other words are counted with the same list on the same text.
+    given, names = scorer.episode(args), scorer.load(args.names)
+    data = {name: Path(getattr(args, name)).read_bytes() for name in ("baseline", "candidate")}
+    report = scorer.report_names(given, *data.values(), names, args.style, args.reference_style)
+    spellings = scorer.check_names(names)
+    ref = scorer.read_words(scorer.read_cards(given[0], args.reference_style)[0])
+    arms = {
+        name: count_errors(ref, scorer.read_words(scorer.read_cards(arm, args.style)[0]), spellings)
+        for name, arm in data.items()
+    }
+    in_names = sum(size for _, size, _ in scorer.find_names(ref, spellings))
     # ``pool-names`` reads the same report, and leaves this part alone.
-    return {**report, "errors": {"words": len(ref), "other_words": len(ref) - names, **arms}}
+    return {**report, "errors": {"words": len(ref), "other_words": len(ref) - in_names, **arms}}
 
 
 def check_errors(errors):
@@ -274,10 +279,8 @@ def judge(names, episodes):
 
 
 def decide(args):
-    args.max_show_loss = MAX_SHOW_NAME_LOSS
-    names = scorer.many_names(args)
-    cohort = scorer.load(args.cohort)
-    reports = [scorer.load(p) for p in args.reports]
+    cohort, reports = scorer.load(args.cohort), [scorer.load(p) for p in args.reports]
+    names = scorer.pool_reports(cohort, reports, MAX_SHOW_NAME_LOSS)
     episodes = [(cohort[r["input_sha256"]], check_errors(r.get("errors"))) for r in reports]
     return {"schema": "captionarr-name-study-v1", **judge(names, episodes)}
 

@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from tests.fixtures.episodes import generate
 from tools import package_inputs, score_captions, study_names
@@ -276,6 +278,46 @@ class CommandLine(unittest.TestCase):
 
         got = self.run_tool("eligible", "--cohort", cohort, "--episode", *self.place, out / "names.json")
         self.assertEqual((got["episodes"], got["shows_in"], got["starts"]), (1, 0, False))
+
+    def test_a_file_that_changes_meanwhile_cannot_mix_two_lists(self):
+        """Each file is replaced as soon as it was read once. A second look would see the other one."""
+        folder = self.root / "swapped"
+        folder.mkdir()
+        good = {"names": b'{"Orrin": []}', "titles": b'["Orrin"]', "baseline": Path(self.finished).read_bytes()}
+        good["candidate"] = good["baseline"]
+        paths = {name: folder / name for name in (*good, "cohort", "report")}
+        real = Path.read_bytes, Path.read_text
+
+        def once(read):
+            def swapping(path, *args, **kw):
+                content = read(path, *args, **kw)
+                if path in paths.values():
+                    path.write_bytes(b"{}")
+                return content
+
+            return swapping
+
+        def run(command, **args):
+            with (
+                mock.patch.object(Path, "read_bytes", once(real[0])),
+                mock.patch.object(Path, "read_text", once(real[1])),
+            ):
+                return command(SimpleNamespace(style=None, reference_style=None, **args))
+
+        for name, content in good.items():
+            paths[name].write_bytes(content)
+        three = {name: paths[name] for name in ("names", "baseline", "candidate")}
+        one = run(study_names.compare, **three, input=self.place[0], withheld=self.place[1])
+        errors = one["errors"]
+        self.assertEqual((one["counts"]["occurrences"], errors["words"], errors["other_words"]), (2, 17, 15))
+        self.assertEqual((errors["baseline"], errors["candidate"]["wrong"]), (errors["candidate"], 0))
+        place = {one["input_sha256"]: {"franchise": "f", "show": "s", "source": "e"}}
+        paths["cohort"].write_text(json.dumps(place), encoding="utf-8")
+        paths["report"].write_text(json.dumps(one), encoding="utf-8")
+        got = run(study_names.decide, cohort=paths["cohort"], reports=[paths["report"]])
+        self.assertEqual((got["names"]["pooled"]["occurrences"], got["errors"]["baseline"]["missing"]), (2, 1))
+        made = run(study_names.terms_of_show, titles=paths["titles"], out=folder / "out", inputs=[self.place[0]])
+        self.assertEqual(made["titles_sha256"], score_captions.digest(good["titles"]))
 
     def test_an_input_without_a_translation_is_refused(self):
         titles = self.root / "some.json"
