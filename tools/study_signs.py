@@ -72,6 +72,20 @@ def _trace(path) -> dict:
     return {name: found[-1] if found else None for name, found in of.items()}
 
 
+def _keys(folder) -> dict[str, dict]:
+    """The key of every episode by its name. The same picture twice would make a small test look large enough."""
+    keys = {
+        path.name.removesuffix(".key.json"): json.loads(path.read_text("utf-8"))
+        for path in sorted(pathlib.Path(folder).glob("*.key.json"))
+    }
+    pictures = [key.get("picture") for key in keys.values()]
+    if not all(pictures):
+        raise Refused("a key does not say which picture it is for. Draw that episode again")
+    if len(set(pictures)) < len(pictures):
+        raise Refused("one episode is in this folder twice")
+    return keys
+
+
 def make(video, trace, folder, show: str, episode: int) -> None:
     if not re.fullmatch("[A-Z]{1,2}", show) or episode < 1:
         raise Refused("a show is one or two capital letters, and an episode a number from 1")
@@ -80,11 +94,13 @@ def make(video, trace, folder, show: str, episode: int) -> None:
         raise Refused("this video has no translated track, so it does not count")
     if any((folder / f"{name}.{part}.json").exists() for part in ("sheet", "key")):
         raise Refused("this episode was drawn before")
-    number, start = ran["signs"]["chosen"], observe(video).picture.start
+    number, picture = ran["signs"]["chosen"], observe(video).picture
+    if picture.fingerprint in (key["picture"] for key in _keys(folder).values()):
+        raise Refused("this episode was drawn before, under another name")
     texts = captions._texts(str(video), [number])
     if number not in texts:
         raise Refused("the translated track cannot be read")
-    found = signs.read(texts[number], start)
+    found = signs.read(texts[number], picture.start)
     if ran["signs"].get("read") != signs.revision((*found.lines, *found.others)):  # every line, and the version
         raise Refused("the trace is from another video or another version")
     if found.lines and ran["top"] is None and ran["result"]["result"] == "done":
@@ -92,7 +108,7 @@ def make(video, trace, folder, show: str, episode: int) -> None:
     sheet, key = draw(found, name)
     top, play = ran["top"] or {}, ran["playback"] or {}
     key |= {
-        "show": show, "found": len(found.lines), "not_taken": found.left,
+        "show": show, "picture": picture.fingerprint, "found": len(found.lines), "not_taken": found.left,
         "changes": {name: n for name, n in top.items() if name.startswith(("moved_", "shortened_", "left_out_"))},
         "no_place": sum(top.get(f"left_out_{why}", 0) for why in ("no_room", "too_long")),
         # Signs can all be left out. Then the file has only dialogue, and nothing at the top has to be drawn.
@@ -107,8 +123,7 @@ def make(video, trace, folder, show: str, episode: int) -> None:
 def count(folder) -> dict:
     """What was drawn, for every show and together. It opens no sheet, so nothing has to be judged yet."""
     shows = {}
-    for path in sorted(pathlib.Path(folder).glob("*.key.json")):
-        key = json.loads(path.read_text("utf-8"))
+    for key in _keys(folder).values():
         one = shows.setdefault(key["show"], {name: Counter() for name in ("episodes", "lines", "not_taken", "changes")})
         one["episodes"].update(drawn=1, not_accepted=not key["accepted"], to_judge=len(key["kinds"]))
         for name, found in (("lines", key["of"]), ("not_taken", key["not_taken"]), ("changes", key["changes"])):
@@ -158,9 +173,8 @@ def _shares(sums) -> dict:
 def score(folder) -> dict:
     """The registered measures over all episodes of FOLDER, and whether the limits that can be counted hold."""
     folder, shows, agree = pathlib.Path(folder), {}, Counter()
-    for path in sorted(folder.glob("*.key.json")):
-        name = path.name.removesuffix(".key.json")
-        key, sheet = (json.loads((folder / f"{name}.{part}.json").read_text("utf-8")) for part in ("key", "sheet"))
+    for name, key in _keys(folder).items():
+        sheet = json.loads((folder / f"{name}.sheet.json").read_text("utf-8"))
         shows.setdefault(key["show"], Counter()).update(_judged(key, sheet))
         second = folder / f"{name}.second.json"
         if second.exists():
