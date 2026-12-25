@@ -506,14 +506,14 @@ def score(candidate, reference, *, names=None, speech=None, fps=None, styles=Non
 # --- name-lens-v1 -----------------------------------------------------------------------------------------------------
 
 
-def inserted_names(cand, heard, spellings):
-    """Listed names an arm writes where the reference has no such name left to match."""
-    free, inserted = set(range(len(heard))), 0
+def inserted_places(cand, heard, spellings):
+    """``(first word, words)`` of listed names an arm writes where the reference has no such name left to match."""
+    free, inserted = set(range(len(heard))), []
     at = {j: n for n, (_, span, _) in enumerate(heard) for j in span}
     for i, size, name in find_names(cand, spellings):
         n = next((at[j] for j in range(i, i + size) if at.get(j) in free and heard[at[j]][0] == name), None)
         if n is None:
-            inserted += 1
+            inserted.append((i, size))
         else:
             free.remove(n)
     return inserted
@@ -528,7 +528,7 @@ def compare_names(baseline, candidate, reference, names, *, styles=None, referen
         arm = read_words(read_cards(data, styles)[0])
         heard = heard_names(ref, arm, align([w.text for w in ref], [w.text for w in arm]), spellings)
         right.append([one for *_, one in heard])
-        inserted.append(inserted_names(arm, heard, spellings))
+        inserted.append(len(inserted_places(arm, heard, spellings)))
     states = Counter(zip(*right, strict=True))
     fixed, broken = states[False, True], states[True, False]
     return {
