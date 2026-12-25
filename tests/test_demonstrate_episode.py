@@ -95,6 +95,27 @@ class Listener:
         return [Word(" " + w[2], a, b, 0.9) for (a, b), w in zip(found, self.words, strict=True)]
 
 
+class Named(Listener):
+    """The same tones, heard with a name. One word is another one, and at one place there is a word more."""
+
+    def __init__(self, broken=False):
+        words = [list(w) for w in DUB]
+        words[3][2], words[12][2] = "Orrin", "Orrin never"
+        super().__init__(words, broken)
+
+    def request(self):
+        return Request("tones 1", "made-up", "1", "en", "Orrin, Vess", {}, {"beam": 5, "prompt_as": "hotwords"})
+
+    def hear(self, samples):
+        out = []
+        for word in super().hear(samples):
+            parts, long = word.text.split(), word.end - word.start
+            for n, part in enumerate(parts):
+                times = (word.start + long * k / len(parts) for k in (n, n + 1))
+                out.append(Word(" " + part, *times, word.confidence))
+        return out
+
+
 class Demonstration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -252,6 +273,33 @@ class Demonstration(unittest.TestCase):
         with mock.patch.object(tool, "_frame", side_effect=blind):
             self.assertEqual(self.go("signs", signs_too=True), "not_shown")
         self.assertEqual([(p["drawn"], p["signs_drawn"]) for p in self.of("playback")], [(True, False)])
+
+    def test_names_are_off_unless_somebody_asks(self):
+        self.assertEqual(self.go(), "done")
+        self.assertEqual(self.of("repair"), [{"decisions": 0, "replaced": 0}])
+        self.assertNotIn("Orrin", self.subtitle.read_text("utf-8"))
+        before, named = self.subtitle.read_bytes(), Named()
+        self.assertEqual(self.go(named=named), "done")  # what is there already is left alone
+        self.assertEqual((self.work(), named.heard), (["skip"], 0))
+        self.assertEqual(self.subtitle.read_bytes(), before)
+
+    def test_a_second_hearing_corrects_a_name_and_leaves_an_added_word_open(self):
+        named = Named()
+        self.assertEqual(self.go(named=named, videos=True), "done")
+        self.assertEqual((self.listener.heard, named.heard), (1, 1))  # for both outputs
+        self.assertEqual(self.of("repair"), [{"decisions": 2, "replaced": 1}] * 2)
+        text = self.subtitle.read_text("utf-8")
+        self.assertEqual((text.count("Orrin"), text.count("never"), text.count(SECRET)), (1, 0, len(DUB) - 1))
+        self.assertEqual([(c["reason"], c["review"]) for c in self.of("check")], [("minor_doubt", 1)] * 2)
+        self.assertEqual(self.installed(), [(True, "current")] * 2)
+        self.assertEqual(self.go(named=Named(broken=True), videos=True), "done")
+        self.assertEqual((self.work(), self.work("video")), (["skip"], ["skip"]))
+
+    def test_a_second_hearing_that_fails_publishes_nothing_and_can_be_repeated(self):
+        self.assertEqual(self.go(named=Named(broken=True)), "RuntimeError")
+        self.assertFalse(self.subtitle.exists())
+        self.assertEqual(self.go(named=Named()), "done")
+        self.assertEqual(self.listener.heard, 1)
 
     def test_a_repeat_hears_nothing_and_writes_nothing(self):
         for name in ("plain", "translated"):

@@ -29,7 +29,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from captionarr import captions, embed, exports, jobs, planner, publish, recognition, render, repair, sound, speech
-from captionarr import signs, validation
+from captionarr import second, signs, validation
 from captionarr.observe import Unusable, observe
 from captionarr.store import Store
 
@@ -82,8 +82,8 @@ class Job:
 class Episode:
     """What is known about the video at one path while its outputs are made."""
 
-    def __init__(self, store, video, recognizer, trace, layout, signs_too=False):
-        self.store, self.video, self.recognizer = store, os.path.abspath(video), recognizer
+    def __init__(self, store, video, recognizer, trace, layout, signs_too=False, named=None):
+        self.store, self.video, self.recognizer, self.named = store, os.path.abspath(video), recognizer, named
         self.trace, self.signs_too, self.top = trace, signs_too, None
         self.seen = observe(self.video)
         self.layout = layout or (render.Layout(fps=self.seen.fps) if self.seen.fps else render.Layout())
@@ -95,12 +95,13 @@ class Episode:
     def job(self, position, action, revision):
         return Job(self.store, self.item, self.store.recordings(self.source)[position], action, revision)
 
-    def hear(self, position, spans=None):
-        """The speech. What the store has of it is not heard again."""
-        spoken = exports.revision(self.store, self.video, position, planner.Stages("speech", "-", "-", "-"))
+    def hear(self, position, spans=None, named=False):
+        """The speech. What the store has of it is not heard again. ``named`` is the second hearing."""
+        kind, recognizer = ("speech with names", self.named) if named else ("speech", self.recognizer)
+        spoken = exports.revision(self.store, self.video, position, planner.Stages(kind, "-", "-", "-"))
         with self.job(position, "speech", spoken) as job:
             return speech.transcribe(
-                self.store, self.source, position, self.video, self.seen, self.recognizer, spans=spans, go_on=job.renew
+                self.store, self.source, position, self.video, self.seen, recognizer, spans=spans, go_on=job.renew
             )
 
     def captions(self, position):
@@ -146,10 +147,10 @@ class Episode:
                 transcript, ready = self.hear(position), "words"
                 self.trace("speech", transcript=transcript, words=len(recognition.words_of(store, transcript)))
             elif plan.work == "correct":
-                # Nothing in the project finds doubtful words yet, so there is no question for a chooser.
-                decisions = repair.settle(store, transcript, [], None)
+                decisions = self.correct(position, transcript)
                 correction, ready = ",".join(map(str, decisions)) or "as-heard", "text"
-                self.trace("repair", decisions=len(decisions))
+                self.trace("repair", decisions=len(decisions),
+                           replaced=len(repair.readings(store, transcript, decisions)))  # fmt: skip
             elif plan.work in ("render", "restore"):
                 key = exports.revision(store, self.video, position, stages)
                 with self.job(position, action, key) as job:
@@ -165,6 +166,17 @@ class Episode:
             else:
                 raise Held(plan.reason)
         raise Held("no_progress")
+
+    def correct(self, position, transcript):
+        """The decisions on doubtful words. Only a second hearing with names finds any here, and only if asked for."""
+        if self.named is None:
+            return []
+        again = self.hear(position, named=True)
+        asked = recognition.request_of(self.store, again)
+        sent = asked.prompt.split(", ") if asked.settings.get("prompt_as") == "hotwords" else []
+        found = second.doubts(
+            recognition.words_of(self.store, transcript), recognition.words_of(self.store, again), sent)  # fmt: skip
+        return repair.settle(self.store, transcript, found, second.Names())
 
     def recognized(self, transcript):
         """The recognition stage names what the words were heard with, also when the recogniser is another one now."""
@@ -254,18 +266,20 @@ def playback(video, subtitle, trace) -> None:
         raise Held("not_shown")
 
 
-def run(store, video, recognizer, trace, *, layout=None, videos=None, signs_too=False) -> str:
+def run(store, video, recognizer, trace, *, layout=None, videos=None, signs_too=False, named=None) -> str:
     """Makes the subtitles of one video, beside it, and answers "done" or the reason why something is not there.
 
     An explicit layout overrides the average picture rate. Unknown rates use the default layout.
     ``signs_too`` also shows the signs and lyrics of a translated track. It is off until real episodes were measured.
+    ``named`` is a recogniser with names, for a second hearing that may correct the first at a name. It is off too, and
+    says nothing about a subtitle that is there already.
     ``videos`` is a folder for a second copy of the video with the subtitle inside. A failure leaves what was published
     before. Whether that still belongs to this video is in the trace and in the store, and never assumed."""
     video, result = os.path.abspath(video), "done"
     jobs.recover(store)
     publish.recover(store)
     try:
-        episode = Episode(store, video, recognizer, trace, layout, signs_too)
+        episode = Episode(store, video, recognizer, trace, layout, signs_too, named)
         found = sound.settle(store, episode.source, video, episode.seen)
         trace("select", kinds=[s.kind for s in found.streams], outputs=len(found.outputs), question=found.question)
         if found.question:
@@ -318,6 +332,7 @@ def main():
     parser.add_argument("--model", required=True, help="folder of a faster-whisper model")
     parser.add_argument("--video", dest="embed", action="store_true", help="also make a video with the subtitle inside")
     parser.add_argument("--signs", action="store_true", help="also show translated signs and lyrics at the top")
+    parser.add_argument("--names", help="JSON list of the names of this episode, to hear it once more with them")
     a = parser.parse_args()
     began = time.monotonic()
 
@@ -330,7 +345,10 @@ def main():
         sample = _copy(a.video, a.folder)
         with Store(os.path.join(a.folder, "state")) as store:
             videos = os.path.join(a.folder, "with-subtitles") if a.embed else None
-            result = run(store, sample, Whisper(a.model), trace, videos=videos, signs_too=a.signs)
+            named = None
+            if a.names:
+                named = Whisper(a.model, names=json.loads(pathlib.Path(a.names).read_text("utf-8")))
+            result = run(store, sample, Whisper(a.model), trace, videos=videos, signs_too=a.signs, named=named)
     except Exception as error:  # noqa: BLE001 - as above
         result = getattr(error, "reason", None) or type(error).__name__
     trace("result", result=result)
