@@ -302,7 +302,10 @@ def decide(args):
 
 
 def plain(word):
-    """A word for comparing two hearings: small letters and digits, without a possessive ending."""
+    """A word for comparing two hearings: small letters and digits, without a possessive ending.
+
+    Frozen as it was run after #187, with two faults: letters with accents are dropped, and so is an apostrophe with an
+    s anywhere. "José" is read as "jos" and "O'Shea" as "ohea". Correct this before anything outside a test uses it."""
     return re.sub(r"[^a-z0-9]", "", word.lower().replace("'s", "").replace("’s", ""))
 
 

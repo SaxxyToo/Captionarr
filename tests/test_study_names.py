@@ -72,6 +72,10 @@ class Corrections(unittest.TestCase):
                 times = [t for w in shown for t in (w.start, w.end)]
                 self.assertEqual(times, sorted(times))
 
+    def test_the_known_faults_of_the_frozen_rule(self):
+        self.assertEqual([study_names.plain(w) for w in ("José", "O'Shea", "O’Shea")], ["jos", "ohea", "ohea"])
+        self.assertEqual(self.found("ask him", "ask Jos", ("José",)), [(1, 1, "Jos")])
+
     def test_no_names_and_no_words(self):
         self.assertEqual(self.found("ask Orange", "ask Orrin", ()), [])
         self.assertEqual(self.found("", "Orrin"), [])
@@ -303,6 +307,13 @@ class Times(unittest.TestCase):
             {"boundaries": 3, "near_baseline": 3, "near_candidate": 2, "lost": 1, "new": 0, "new_near": 0},
         )
         self.assertEqual((got["ends"]["near_candidate"], got["ends"]["lost"]), (2, 1))
+
+    def test_losing_one_of_two_near_boundaries(self):
+        heard = (self.REFERENCE[0], self.REFERENCE[1])
+        other = (heard[0], (300, 400, "lantana"))
+        got = study_names.compare_times(*(cards(*rows) for rows in (self.REFERENCE, heard, other)))
+        for kind in ("starts", "ends"):
+            self.assertEqual([got[kind][k] for k in ("boundaries", "near_baseline", "near_candidate")], [2, 2, 1])
 
     def test_both_arms_get_the_offset_of_the_baseline(self):
         move = lambda by: [(a + by, b + by, text) for a, b, text in self.REFERENCE]
