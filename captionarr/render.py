@@ -56,7 +56,7 @@ class Layout:
     width: int = 42
     single: int = 32  # up to this many characters stay on one line
     fps: float = 24000 / 1001
-    skip_silence: bool = False  # a word starts where it is heard, as ``voiced`` says. A trial, see #174
+    skip_silence: bool = True  # a word starts where it is heard, as ``voiced`` says
 
     def frames(self, count: int) -> int:
         return math.ceil(count * 100 / self.fps - 1e-9)
@@ -74,7 +74,7 @@ def revision(layout: Layout = Layout()) -> str:
     """The ``render`` stage of ``planner.Stages``."""
     values = asdict(layout)
     if not layout.skip_silence:
-        del values["skip_silence"]  # files from before it existed are still the same
+        del values["skip_silence"]  # the name from before it existed, for the same file
     text = json.dumps({"version": VERSION, "weights": breaks.WEIGHTS, **values}, sort_keys=True)
     return f"ass-{VERSION}-" + hashlib.sha256(text.encode()).hexdigest()[:16]
 

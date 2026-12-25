@@ -111,3 +111,10 @@ With these the shares, the differences and the intervals can be worked out again
 - The script and the private list were fixed by their SHA-256 on the issue before the first episode was heard. On three used episodes the script first gave exactly the stored scores of the earlier test.
 - The comparison ran once.
 - **The built version is the tested one:** on six used episodes `speech` measures the same silence for all 13,694 words as the test did, and `render.voiced` gives the same starts.
+
+## Afterwards
+
+Added on 25 December 2026. Nothing above was changed.
+
+- **The blind playback ended without a verdict.** The owner stopped it after 4 of 14 scenes ([#180](https://github.com/saxlabdev/Captionarr/issues/180)). Its rules need all 14, so the four answers were not read.
+- **The owner then made B the default,** knowing the numbers above, the narrow pass on fast cards and that no preference by a viewer was shown. It rests on agreement with captions of two shows.

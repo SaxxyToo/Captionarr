@@ -54,8 +54,8 @@ class Layouts(unittest.TestCase):
     def test_the_revision_names_the_layout(self):
         self.assertEqual(render.revision(), render.revision(Layout()))
         self.assertNotEqual(render.revision(), render.revision(Layout(width=32)))
-        self.assertNotEqual(render.revision(), render.revision(Layout(skip_silence=True)))
-        self.assertEqual(render.revision(), "ass-2-05f8b9358e42bbf7")  # a finished file is not made again
+        self.assertEqual(render.revision(), "ass-2-2bc76b373abc3ee0")  # another name makes every finished file again
+        self.assertEqual(render.revision(Layout(skip_silence=False)), "ass-2-05f8b9358e42bbf7")
 
     def test_a_word_can_start_where_it_is_heard(self):
         words = [Word("a", 1.0, 2.0), Word("b", 1.5, 1.7), Word("c", 3.0, 3.1), Word("d", None, None), Word("e", 5.0, 6.0)]
