@@ -67,6 +67,37 @@ Intervals are 95%, from 10,000 draws of episodes within each show, the same for 
 
 Every single episode gains in starts and in ends.
 
+## Counts for each episode
+
+With these the shares, the differences and the intervals can be worked out again. The draws are `random.Random(113)`: for each of 10,000 rounds and each show in order, as many `randrange` picks as it has episodes. The ends of the interval are places 250 and 9,750 of the sorted differences, counted from 0. Card breaks are those in common, only in ours and only in the captions.
+
+| Show | Episode | Version | Starts near | Ends near | Fast cards | Card breaks |
+| ---: | ---: | --- | ---: | ---: | ---: | --- |
+| 1 | 1 | A | 229 of 371 | 274 of 380 | 31 of 451 | 405, 45, 82 |
+| 1 | 1 | B | 314 of 375 | 285 of 383 | 38 of 456 | 409, 46, 78 |
+| 1 | 1 | C | 300 of 379 | 275 of 387 | 39 of 465 | 414, 50, 73 |
+| 1 | 2 | A | 191 of 351 | 235 of 349 | 16 of 440 | 383, 56, 92 |
+| 1 | 2 | B | 305 of 361 | 282 of 358 | 22 of 448 | 393, 54, 82 |
+| 1 | 2 | C | 299 of 375 | 278 of 369 | 26 of 464 | 406, 57, 69 |
+| 1 | 3 | A | 118 of 277 | 204 of 290 | 10 of 345 | 310, 34, 58 |
+| 1 | 3 | B | 231 of 281 | 218 of 294 | 14 of 356 | 316, 39, 52 |
+| 1 | 3 | C | 224 of 287 | 223 of 299 | 10 of 359 | 320, 38, 48 |
+| 1 | 4 | A | 134 of 331 | 217 of 332 | 16 of 429 | 367, 61, 80 |
+| 1 | 4 | B | 253 of 336 | 251 of 338 | 22 of 438 | 374, 63, 73 |
+| 1 | 4 | C | 277 of 346 | 258 of 346 | 15 of 451 | 383, 67, 64 |
+| 2 | 1 | A | 120 of 268 | 182 of 275 | 20 of 377 | 299, 77, 67 |
+| 2 | 1 | B | 207 of 271 | 213 of 280 | 22 of 386 | 303, 82, 63 |
+| 2 | 1 | C | 210 of 280 | 204 of 290 | 21 of 397 | 314, 82, 52 |
+| 2 | 2 | A | 92 of 247 | 159 of 258 | 14 of 329 | 274, 54, 58 |
+| 2 | 2 | B | 193 of 250 | 181 of 260 | 16 of 339 | 277, 61, 55 |
+| 2 | 2 | C | 197 of 254 | 187 of 265 | 12 of 346 | 282, 63, 50 |
+| 2 | 3 | A | 98 of 263 | 176 of 273 | 10 of 339 | 292, 46, 52 |
+| 2 | 3 | B | 193 of 267 | 208 of 278 | 11 of 348 | 296, 51, 48 |
+| 2 | 3 | C | 215 of 267 | 206 of 277 | 14 of 353 | 296, 56, 48 |
+| 2 | 4 | A | 135 of 300 | 192 of 299 | 30 of 377 | 314, 62, 64 |
+| 2 | 4 | B | 220 of 307 | 215 of 305 | 45 of 385 | 320, 64, 58 |
+| 2 | 4 | C | 229 of 308 | 226 of 306 | 35 of 394 | 321, 72, 57 |
+
 ## What it says, and what not
 
 - **Condition 3 is met narrowly.** 1.25 points were considered before the run and would have failed. The interval goes up to 2.06, so other episodes can be over 1.5. One episode stands out, from 7.96% to 11.69%.

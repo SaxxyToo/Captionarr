@@ -208,7 +208,7 @@ def _silence(piece: Piece, words: list[list]) -> list[float]:
         own = [] if start is None else levels[round(start * 100) : round(end * 100)]
         loudest = max((sum(own[n : n + 5]) / 5 for n in range(len(own) - 4)), default=0.0)
         quiet = next((n for n, v in enumerate(own) if (v + 1) * FAINT > loudest + 1), 0)
-        out.append(quiet / 100 if len(own) >= 5 and quiet >= SHORTEST else 0.0)
+        out.append(quiet / 100 if quiet >= SHORTEST else 0.0)
     return out
 
 
