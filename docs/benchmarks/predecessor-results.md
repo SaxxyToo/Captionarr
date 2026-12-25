@@ -95,7 +95,9 @@ The first three rows are finished subtitles after repair ([record](https://githu
 
 ## Open questions worth testing
 
-Leads from outside this project are in [what outside research says](outside-research.md).
+Leads from outside this project are in [what outside research says](outside-research.md). The project
+this one forked from still ships code of its own; its newest release and the rules worth comparing are
+read in [what the upstream project shipped](2026-12-25-upstream-0-5-0.md).
 
 - Another voice detector for missing speech, if it adds no invented lines.
 - Voting word by word between two passes, or showing repair the second pass on unsure lines.
