@@ -123,7 +123,8 @@ class Episode:
         self.top = signs.keep(self.store, self.source, stream, found) if found.lines else None
         kinds = Counter(line.kind for line in found.lines)
         self.trace("signs", tracks=len(tracks), chosen=stream, signs=kinds["sign"], lyrics=kinds["lyric"],
-                   not_taken=found.left, as_dialogue=found.dialogue)  # fmt: skip
+                   not_taken=found.left, as_dialogue=found.dialogue,
+                   read=signs.revision((*found.lines, *found.others)))  # fmt: skip
 
     def above(self):
         return () if self.top is None else signs.kept(self.store, self.top, self.source)

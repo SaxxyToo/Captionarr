@@ -180,6 +180,10 @@ class WholeWay(unittest.TestCase):
             count = len(demo.lines(demo.DUB))
             self.assertEqual(key["of"], {"sign": 1, "lyric": 1, "dialogue": count, "doubtful": 1})
             self.assertEqual((key["found"], key["no_place"], key["accepted"]), (2, 0, True))
+            self.assertEqual(command("count", root / "out"), 0)  # nothing is judged yet
+            self.assertEqual(study_signs.count(root / "out")["over_all"], {
+                "episodes": {"drawn": 1, "to_judge": count + 3}, "lines": key["of"], "not_taken": {"doubtful": 1},
+                "changes": {"moved_another_line": 1}})  # fmt: skip
             sheet = json.loads((root / "out/A1.sheet.json").read_text())
             for row in sheet:
                 row["answer"] = {"A river": "sung", f"Bakery {PRIVATE}": "sign"}.get(row["text"], "spoken")
@@ -188,8 +192,12 @@ class WholeWay(unittest.TestCase):
             self.assertIn('"found": 1.0', out.getvalue())
             # A trace of another run, and a letter that says too much
             twice = [s for s in steps[0] if s["step"] == "signs"] + steps[0]
-            other = [{**s, "signs": 9} if s["step"] == "signs" else s for s in steps[0]]
-            for rows in (other, steps[1], twice):
+            # Another episode with as many lines of each kind
+            demo.episode(root / "b.mkv", text=demo.styled(("Signs", 1, 4, "Butcher"), *rows[1:]))
+            self.assertEqual(command("draw", root / "b.mkv", *draws[2:-1], "2"), 1)
+            self.assertIn("another video", out.getvalue())
+            old = [{k: v for k, v in s.items() if k != "read"} for s in steps[0]]
+            for rows in (old, steps[1], twice):
                 trace(rows)
                 self.assertEqual(command(*draws[:-1], "2"), 1)
             self.assertIn("kept an earlier subtitle", out.getvalue())
@@ -197,9 +205,12 @@ class WholeWay(unittest.TestCase):
             trace([{**s, **left} if s["step"] == "top" else s for s in steps[0]])
             self.assertEqual(command(*draws[:-1], "2"), 0)
             self.assertEqual(json.loads((root / "out/A2.key.json").read_text())["no_place"], 2)
+            counted = study_signs.count(root / "out")
+            self.assertEqual((counted["shows"], counted["by_show"]["A"]["episodes"]["drawn"]), (1, 2))
+            self.assertEqual(counted["over_all"]["changes"], {**left, "moved_another_line": 2})
             trace(steps[0])
             self.assertEqual(command(*draws[:4], "--show", "Title", "--episode", "3"), 1)
-            self.assertEqual(command("score", root / "nothing"), 1)
+            self.assertEqual([command(name, root / "nothing") for name in ("score", "count")], [1, 1])
             for word in (PRIVATE, "river", str(root)):
                 self.assertNotIn(word, out.getvalue())
 

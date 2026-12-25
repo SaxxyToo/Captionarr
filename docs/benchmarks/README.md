@@ -57,8 +57,10 @@ python3 tools/score_captions.py pool-names --cohort COHORT.json --max-show-loss 
 
 [`tools/study_signs.py`](../../tools/study_signs.py) belongs to part 3 of [#195](https://github.com/saxlabdev/Captionarr/issues/195) and holds its limits. Everything it writes holds subtitle text and is private. What `score` prints does not.
 
-- `draw` takes a video and the trace of its run with `--signs`. It chooses the lines to judge, mixes them, and writes a sheet without the program's answer and a separate key.
+- `draw` takes a video and the trace of its run with `--signs`. It chooses the lines to judge, mixes them, and writes a sheet without the program's answer and a separate key. A trace of other lines, or of another version of the reader, is refused.
+- `count` tells how many shows, episodes and lines of each kind there are, and what was left out for which reason. It needs no answers, so it can be posted before judging.
 - `score` weighs every judged line by how many lines of its kind the episode has. It checks four of the six limits. Lyrics that were left out as already in the dialogue, and cut-off text in the picture, still need eyes.
+- **"Cannot tell"** is left out of the shares, and the lines that were told stand for all lines of their kind in that episode. So it assumes that the unclear lines are like the clear ones. Their number is printed. If nobody could tell any line of a kind, there is no pass.
 
 ## Run accounting
 

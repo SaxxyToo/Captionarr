@@ -194,9 +194,11 @@ class Demonstration(unittest.TestCase):
         with mock.patch.object(speech, "_decode", side_effect=AssertionError):
             self.assertEqual(self.go("signs", signs_too=True, **quiet), "done")
             self.assertEqual((self.work(), self.work("video")), (["render", "skip"], ["render", "skip"]))
-            self.assertEqual(self.of("signs"), [{
+            (trace,) = self.of("signs")
+            self.assertRegex(trace.pop("read"), r"^\+top-\d+-[0-9a-f]{16}$")  # a digest, no text
+            self.assertEqual(trace, {
                 "tracks": 1, "chosen": 0, "signs": 2, "lyrics": 2, "not_taken": {"doubtful": 1},
-                "as_dialogue": len(lines(DUB)) + 1}])  # fmt: skip
+                "as_dialogue": len(lines(DUB)) + 1})  # fmt: skip
             found = {"shown": 3, "left_out_in_the_dialogue": 1, "moved_another_line": 2}
             self.assertEqual(self.of("top"), [found, found])
             self.assertEqual(self.of("playback"), [{"drawn": True, "signs_drawn": True, "clean_before": None}])
