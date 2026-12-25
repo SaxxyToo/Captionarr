@@ -44,6 +44,15 @@ python3 tools/score_captions.py pool-names --cohort COHORT.json --max-show-loss 
 - **Speaker changes** come from the reference's dashes, or from speaker names on neighbouring cards. Where it has neither, a dash of the candidate is not judged.
 - **Not measured here:** playback preference, interventions, runtime and spend.
 
+### The test of names before listening
+
+[`tools/study_names.py`](../../tools/study_names.py) belongs to the plan in [#187](https://github.com/saxlabdev/Captionarr/issues/187) and holds its limits. It decides nothing else.
+
+- `terms` makes the names of one show from the titles of its character pages and the translations in its packaged inputs. It never opens a reference. The folder it writes holds names and is private: `names.json` for scoring, `sent.json` with the order of the show and of each episode, uncut.
+- `eligible` counts, before any listening, which shows have enough names to be decided. It numbers the shows in the order of their IDs, as `pool-names` does.
+- `compare` writes the report of `names` for one episode and adds the errors in other words. `inserted_at_a_name` tells how many inserted names lie where the reference has a name. These can be parts of a name that is there, so inserted names do not prove invented dialogue.
+- `decide` applies the six conditions. What is missing or unknown does not pass.
+
 ## Run accounting
 
 [Run accounting v1](run-v1.md) reconciles scheduled requests against reported build evidence. The [mixed synthetic run](examples/run-v1.json) deliberately includes incomplete work and exclusions. It is a test of the report format only.

@@ -506,14 +506,14 @@ def score(candidate, reference, *, names=None, speech=None, fps=None, styles=Non
 # --- name-lens-v1 -----------------------------------------------------------------------------------------------------
 
 
-def inserted_names(cand, heard, spellings):
-    """Listed names an arm writes where the reference has no such name left to match."""
-    free, inserted = set(range(len(heard))), 0
+def inserted_places(cand, heard, spellings):
+    """``(first word, words)`` of listed names an arm writes where the reference has no such name left to match."""
+    free, inserted = set(range(len(heard))), []
     at = {j: n for n, (_, span, _) in enumerate(heard) for j in span}
     for i, size, name in find_names(cand, spellings):
         n = next((at[j] for j in range(i, i + size) if at.get(j) in free and heard[at[j]][0] == name), None)
         if n is None:
-            inserted += 1
+            inserted.append((i, size))
         else:
             free.remove(n)
     return inserted
@@ -528,7 +528,7 @@ def compare_names(baseline, candidate, reference, names, *, styles=None, referen
         arm = read_words(read_cards(data, styles)[0])
         heard = heard_names(ref, arm, align([w.text for w in ref], [w.text for w in arm]), spellings)
         right.append([one for *_, one in heard])
-        inserted.append(inserted_names(arm, heard, spellings))
+        inserted.append(len(inserted_places(arm, heard, spellings)))
     states = Counter(zip(*right, strict=True))
     fixed, broken = states[False, True], states[True, False]
     return {
@@ -784,13 +784,15 @@ def digest(data):
 
 
 def paired_names(args):
-    reference, condition, input_sha256, reference_sha256 = episode(args)
     baseline, candidate = (Path(p).read_bytes() for p in (args.baseline, args.candidate))
-    names = load(args.names)
-    styles = [sorted(set(s or [])) for s in (args.style, args.reference_style)]
-    counts = compare_names(
-        baseline, candidate, reference, names, styles=args.style, reference_styles=args.reference_style
-    )
+    return report_names(episode(args), baseline, candidate, load(args.names), args.style, args.reference_style)
+
+
+def report_names(given, baseline, candidate, names, style=None, reference_style=None):
+    """The report on one episode, from what was read once. ``given`` is the answer of ``episode``."""
+    reference, condition, input_sha256, reference_sha256 = given
+    styles = [sorted(set(s or [])) for s in (style, reference_style)]
+    counts = compare_names(baseline, candidate, reference, names, styles=style, reference_styles=reference_style)
     return {
         "schema": NAMES_SCHEMA,
         "scorer": SCORER,
@@ -880,10 +882,14 @@ def check_counts(counts):
 
 
 def many_names(args):
-    if not 0 <= args.max_show_loss <= 100:
+    return pool_reports(load(args.cohort), [load(p) for p in args.reports], args.max_show_loss)
+
+
+def pool_reports(cohort, reports, max_show_loss):
+    """The answer of ``pool-names``, from what was read once."""
+    if not 0 <= max_show_loss <= 100:
         raise InvalidInput("invalid_limit")
-    cohort = check_cohort(load(args.cohort))
-    reports = [load(p) for p in args.reports]
+    check_cohort(cohort)
     digests = ("reference_sha256", "names_sha256")
     keys = {"scorer", "lens", "condition", "input_sha256", *digests, "counts"}
     if not all(isinstance(r, dict) and r.get("schema") == NAMES_SCHEMA and keys <= r.keys() for r in reports):
@@ -902,7 +908,7 @@ def many_names(args):
     for r in reports:
         if lists.setdefault(cohort[r["input_sha256"]]["show"], r["names_sha256"]) != r["names_sha256"]:
             raise InvalidInput("names_differ_in_show")
-    result = pool_names([(cohort[r["input_sha256"]], check_counts(r["counts"])) for r in reports], args.max_show_loss)
+    result = pool_names([(cohort[r["input_sha256"]], check_counts(r["counts"])) for r in reports], max_show_loss)
     missing = len(cohort) - len(reports)
     return {
         "schema": "captionarr-names-pool-v1",
@@ -910,7 +916,7 @@ def many_names(args):
         "lens": LENS,
         "condition": reports[0]["condition"],
         "cohort_sha256": digest(json.dumps(cohort, sort_keys=True).encode()),
-        "max_show_loss_pp": args.max_show_loss,
+        "max_show_loss_pp": max_show_loss,
         "episodes_missing": missing,
         **result,
         # An episode left out could be the one that got worse.
