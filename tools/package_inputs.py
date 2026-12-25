@@ -323,17 +323,20 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
     own = own_end(pictures[0], matroska)
     if own is not None and picture < own - MISSING_SECONDS:
         raise Refused(f"the picture is shorter than it claims by {own - picture:.1f}s, so it is not a whole copy")
+    reached = []  # how far each kept sound really runs, in seconds
     for index in audio:
         sound = pick(info, index, "audio", "audio")
-        said = own_end(sound, matroska)
-        if said is None:
-            continue
         heard = picture_seconds(video, sound["index"])
-        if heard < said - MISSING_SECONDS:
+        reached.append(heard)
+        said = own_end(sound, matroska)
+        if said is not None and heard < said - MISSING_SECONDS:
             raise Refused(f"the sound is shorter than it claims by {said - heard:.1f}s, so it is not a whole copy")
-    # What remains is a tail, and only the sound outlasting the picture explains it.
+    # What remains is a tail, and a tail must be explained by the sound that is actually there. A file whose streams
+    # state no length falls back to the length of the whole file, so without this an invented container length would
+    # be forgiven as a tail that nothing accounts for.
     shortfall = claimed_end(info, pictures[0]) - picture
-    if shortfall > TAIL_SECONDS:
+    explained = max(reached, default=0.0) - picture
+    if shortfall > TAIL_SECONDS or shortfall > max(0.0, explained) + MISSING_SECONDS:
         raise Refused(
             f"the picture is shorter than it claims by {shortfall:.1f}s, so it is not a whole copy"
         )

@@ -549,6 +549,21 @@ class HiddenReference(unittest.TestCase):
         with mock.patch.object(tool, "probe", overstated):
             self.refused("shorter than it claims", video)
 
+    def test_a_length_no_stream_states_must_be_explained_by_the_sound(self):
+        # Codex's case: no DURATION tags at all, so the container's length is all there is, and it says more than the
+        # packets contain. Nothing in the file accounts for the difference, so it is not a tail.
+        video, real = self.built["stereo"]["video"], tool.probe
+
+        def untagged(path):
+            info = real(path)
+            for s in info["streams"]:
+                s.get("tags", {}).pop("DURATION", None)
+            info["format"]["duration"] = f"{tool.picture_seconds(path, PICTURE) + 2:.6f}"
+            return info
+
+        with mock.patch.object(tool, "probe", untagged):
+            self.refused("shorter than it claims", video)
+
     def test_a_sound_that_keeps_its_promise_still_passes(self):
         # the tail this change exists for: the sound says it ends later than the picture, and then does
         video = self.outlasting("mkv")
