@@ -128,14 +128,14 @@ python3 -B tools/demonstrate_episode.py /tmp/episodes/no-translation/episode.mkv
 {"at": 0.9, "step": "plan", "output": "subtitle", "work": "decode", "reason": "new", "visible": "nothing"}
 {"at": 3.8, "step": "speech", "transcript": 1, "words": 15}
 {"at": 3.8, "step": "plan", "output": "subtitle", "work": "correct", "reason": "new", "visible": "nothing"}
-{"at": 3.8, "step": "repair", "decisions": 0}
+{"at": 3.8, "step": "repair", "decisions": 0, "replaced": 0}
 {"at": 3.8, "step": "plan", "output": "subtitle", "work": "render", "reason": "new", "visible": "nothing"}
 {"at": 3.8, "step": "check", "work": "publish", "reason": "verified", "cues": 1, "review": 0}
 {"at": 3.8, "step": "publish", "output": "subtitle", "restored": false}
 {"at": 3.8, "step": "plan", "output": "subtitle", "work": "skip", "reason": "current", "visible": "current"}
-{"at": 4.0, "step": "playback", "drawn": true, "clean_before": true}
-{"at": 4.0, "step": "installed", "output": "subtitle", "current": true, "reason": "current"}
-{"at": 4.0, "step": "result", "result": "done"}
+{"at": 4.1, "step": "playback", "drawn": true, "clean_before": true}
+{"at": 4.1, "step": "installed", "output": "subtitle", "current": true, "reason": "current"}
+{"at": 4.1, "step": "result", "result": "done"}
 ```
 
 The exit status is 0 (the tool returns 0 only when the result is `done`). On this host the run takes about four
@@ -149,8 +149,8 @@ For this step that is fine — it shows the pipeline runs end to end — but the
 clean example of the invented text that holds and detection are meant to catch later; nothing in the project
 stops it today.
 
-The `stereo` episode behaves differently, and not because of the tones. It has **two text tracks**, so the
-captions check cannot decide whether one of them already holds captions of the dub; it stops with `captions_doubtful`
+The `stereo` episode has text tracks, and one of them could already be captions of the dub. The check needs at
+least 100 heard words to decide that, and these 20 seconds do not have them. So it stops with `captions_doubtful`
 and exit status 1:
 
 ```console
@@ -168,8 +168,8 @@ $ echo $?
 That is the check refusing to guess, not an install failure; the same answer stays visible if a script reads the
 exit status.
 
-The folder given to the tool must be new or from an earlier run of the same episode. A second try with another
-video, or a fresh start, needs its own folder.
+The folder given to the tool must be new or from an earlier run of the same episode. For another video, use a
+new folder.
 
 ## Where things live
 
