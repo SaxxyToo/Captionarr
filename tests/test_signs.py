@@ -164,7 +164,31 @@ class Placing(unittest.TestCase):
         lines = [Line("sign", -50, 200, "A"), Line("sign", 900, 1200, "B"), Line("sign", 1000, 1200, "C")]
         got, changes = signs.place(lines, [], duration=10)
         self.assertEqual([(t.start, t.end) for t in got], [(0, 200), (900, 1000)])
-        self.assertEqual(changes, (Change(2, "left_out", "outside_the_picture"),))
+        self.assertEqual(
+            changes,
+            (
+                Change(0, "shortened", "outside_the_picture"),
+                Change(1, "shortened", "outside_the_picture"),
+                Change(2, "left_out", "outside_the_picture"),
+            ),
+        )
+
+    def test_picture_clipping_and_row_changes_have_separate_reasons(self):
+        lyric = Line("lyric", -50, 450, "River")
+        signs_in_way = [Line("sign", 0, 200, str(n)) for n in range(signs.ROWS)]
+        for count, start, action in (
+            (1, 0, Change(1, "moved", "another_line")),
+            (signs.ROWS, 200, Change(signs.ROWS, "shortened", "no_room")),
+        ):
+            with self.subTest(count=count):
+                top, changes = signs.place([*signs_in_way[:count], lyric], [], duration=4)
+                self.assertEqual([(t.start, t.end) for t in top if t.kind == "lyric"], [(start, 400)])
+                self.assertEqual(changes[-2:], (Change(count, "shortened", "outside_the_picture"), action))
+
+    def test_omitted_line_does_not_also_count_as_shortened(self):
+        full = [Line("sign", 0, 400, str(n)) for n in range(signs.ROWS)]
+        _, changes = signs.place([*full, Line("lyric", -50, 450, "River")], [], duration=4)
+        self.assertEqual([c for c in changes if c.line == signs.ROWS], [Change(signs.ROWS, "left_out", "no_room")])
 
 
 class Writing(unittest.TestCase):

@@ -200,6 +200,8 @@ def place(
             if (a, b) != (start, end) and b - a < LEAST:
                 changes.append(Change(n, "left_out", "no_room"))
                 continue
+            if (start, end) != (line.start, line.end):
+                changes.append(Change(n, "shortened", "outside_the_picture"))
             if (a, b) != (start, end):
                 changes.append(Change(n, "shortened", "no_room"))
             elif row:
