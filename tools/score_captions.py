@@ -683,6 +683,11 @@ def pool(counts):
         unknown = {k: None for k in ("names", "speech_timing") if isinstance(c, dict) and k in c and c[k] is None}
         if not alike(model | unknown, c):
             raise InvalidInput("not_a_score")
+        # With no fps the model has nulls here, but a measured value counts whole cues or gaps.
+        for key in ("under_20_frames", "gaps_under_two_frames"):
+            value = c["layout"][key]
+            if value is not None and type(value) is not int:
+                raise InvalidInput("not_a_score")
     whole = lambda key: total([c[key] for c in counts])
     listed = lambda values: None if values is None else [x for v in values for x in v]
     marks = lambda key: [sum(c[key][k] for c in counts) for k in range(3)]
