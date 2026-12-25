@@ -332,6 +332,9 @@ class Keeping(unittest.TestCase):
     def test_lines_that_nothing_marks_are_counted_as_dialogue(self):
         got = signs.read("\n".join([event("Bakery", "Signs"), *TALK]))
         self.assertEqual((len(got.lines), got.dialogue, got.left), (1, len(TALK), {}))
+        talk = {("dialogue", f"Some talk number {n}") for n in range(4)}
+        self.assertEqual({(x.kind, x.text) for x in got.others}, talk)
+        self.assertNotIn("talk", repr(got))
 
     def test_a_control_character_does_not_stop_the_whole_file(self):
         self.assertEqual([x.text for x in signs.read(event("Ba\x07kery", "Signs")).lines], ["Bakery"])
