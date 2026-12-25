@@ -2,7 +2,7 @@
 
 from unittest import mock
 
-from captionarr import planner, recognition, render, repair, speech, validation
+from captionarr import planner, recognition, render, repair, signs, speech, validation
 from captionarr.planner import Delivery, Request, Revision, Track
 from captionarr.recognition import Word
 from tests.test_recognition import Fresh, SECRET, video
@@ -82,6 +82,24 @@ class Validation(Fresh):
             self.assertEqual((result.work, result.reason), ("hold", "invalid_output"))
         bad = self.heard(words=[Word("bad\x00text", 1, 2)])
         self.assertEqual(self.check(transcript=bad, data=self.rendered(bad)).reason, "invalid_output")
+
+    def test_signs_are_checked_like_the_dialogue(self):
+        found = signs.Found((signs.Line("sign", 0, 1999, "Bakery"), signs.Line("lyric", 0, 3000, "The river")), {})
+        words = recognition.words_of(self.store, self.transcript)
+        cues = render.cues(render.shown(words), duration=20)
+        data = signs.ass(cues, signs.place(found.lines, cues, 20)[0])
+        top = signs.keep(self.store, self.source, 0, found)
+        self.assertEqual(self.check(data=data, top=top).reason, "verified")
+        self.assertEqual(self.check(data=data).reason, "invalid_output")  # signs that nobody announced
+        self.assertEqual(self.check(top=top).reason, "invalid_output")  # announced, and not in the file
+        self.assertEqual(self.check(data=data.replace(b"Bakery", b"Banker"), top=top).reason, "invalid_output")
+        self.assertEqual(self.check(data=data, top=top, format="srt").reason, "invalid_format")
+        silent = self.heard(words=[])
+        alone = signs.ass([], signs.place(found.lines, [], 20)[0])
+        self.assertEqual(self.check(transcript=silent, data=alone, top=top).reason, "coverage")  # signs are no speech
+        other = self.store.record(self.root / "other.mkv", video(picture="again")).source
+        for wrong in (99, True, "1", signs.keep(self.store, other, 0, found)):
+            self.assertEqual(self.check(data=data, top=wrong).reason, "missing_input")
 
     def test_first_correction_is_bounded_across_findings_and_retains_verified_bytes(self):
         before = self.dump()

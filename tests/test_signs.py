@@ -1,12 +1,19 @@
 """C36: signs and lyrics of a translated track as plain text at the top. All text is made up."""
 
+import dataclasses
+import hashlib
+import json
 import pathlib
+import sqlite3
 import subprocess
 import tempfile
 import unittest
 
 from captionarr import render, signs
+from captionarr import store as st
+from captionarr.migrations import MIGRATIONS, SIGN_SETS
 from captionarr.signs import Change, Line, Top
+from tests.test_recognition import video
 
 
 def event(text, style="Default", start=1.0, end=5.0):
@@ -61,6 +68,16 @@ class Reading(unittest.TestCase):
         ):  # fmt: skip
             self.assertEqual(self.kinds(event(raw, "Signs")), [("sign", text)])
             self.assertEqual(self.kinds(*TALK, event(raw)), [])  # nor does it say what the line is
+
+    def test_a_sign_does_not_make_the_same_words_in_dialogue_a_sign(self):
+        talk = [event(text, start=n, end=n + 1) for n, text in enumerate(("Please come in", "Open", "Thank you"), 1)]
+        for style in ("Signs", "Default"):
+            got = signs.read(track(event(r"{\pos(20,20)}Open", style, 0, 1), *talk))
+            self.assertEqual([(x.kind, x.text, x.start, x.end) for x in got.lines], [("sign", "Open", 0, 100)])
+            self.assertEqual((got.dialogue, got.left), (3, {}))
+        # Where a place says nothing, only the line that has one is doubtful.
+        got = signs.read(track(event(r"{\pos(20,20)}Open", start=0, end=1), talk[1]))
+        self.assertEqual((got.lines, got.dialogue, got.left), ((), 1, {"doubtful": 1}))
 
     def test_a_place_says_nothing_where_every_line_has_one(self):
         self.assertEqual(self.found(*(event(rf"{{\pos(9,9)}}Talk {n}") for n in range(4))), ([], {"doubtful": 4}))
@@ -164,7 +181,17 @@ class Placing(unittest.TestCase):
         lines = [Line("sign", -50, 200, "A"), Line("sign", 900, 1200, "B"), Line("sign", 1000, 1200, "C")]
         got, changes = signs.place(lines, [], duration=10)
         self.assertEqual([(t.start, t.end) for t in got], [(0, 200), (900, 1000)])
-        self.assertEqual(changes, (Change(2, "left_out", "outside_the_picture"),))
+        cut = [Change(n, "shortened", "outside_the_picture") for n in (0, 1)]
+        self.assertEqual(changes, (*cut, Change(2, "left_out", "outside_the_picture")))
+
+    def test_every_change_to_one_line_is_told(self):
+        full = [Line("sign", 1, 300, "A"), *(Line("sign", 0, 600, str(n)) for n in range(3))]
+        lines = [*full, Line("lyric", -50, 500, "B")]
+        got, changes = signs.place(lines, [], duration=10)
+        self.assertIn(Top("lyric", 300, 500, ("B",), 3), got)
+        self.assertEqual([c for c in changes if c.line == 4], [
+            Change(4, "shortened", "outside_the_picture"), Change(4, "shortened", "no_room"),
+            Change(4, "moved", "another_line")])  # fmt: skip
 
 
 class Writing(unittest.TestCase):
@@ -181,6 +208,16 @@ class Writing(unittest.TestCase):
             r"Dialogue: 1,0:00:01.00,0:00:05.00,Sign,,0,0,40,,Bakery \{1\}",
         ])  # fmt: skip
         self.assertEqual([x for x in plain.splitlines() if x not in both.splitlines()], [])
+        events = [x for x in both.splitlines() if x.startswith("Dialogue:")]
+        self.assertEqual([x[10] for x in events], ["1", "0", "1"])  # by time, and dialogue first at the same moment
+        self.assertEqual(signs.ass((), self.TOP).decode().count("Dialogue:"), 2)
+
+    def test_another_look_needs_another_version(self):
+        """If this fails, raise ``signs.VERSION``: otherwise finished files keep the old look, or are held."""
+        lines = [Line(("sign", "lyric")[n % 2], n * 40, n * 40 + 300, "some words " * (1 + n % 5)) for n in range(20)]
+        top, _ = signs.place(lines, self.CUES, 8)
+        made = hashlib.sha256(signs.ass(self.CUES, top)).hexdigest()[:16]
+        self.assertEqual((signs.VERSION, made), (1, "fd8f277274ca47af"))
 
     def test_the_way_through_ffmpeg(self):
         """What it writes for a track with styles is what is read, and it reads what we write."""
@@ -220,6 +257,64 @@ class Writing(unittest.TestCase):
             self.assertGreater(below[0], height * 0.75)
             bands = 1 + sum(b - a > 1 for a, b in zip(above, above[1:]))
             self.assertEqual(bands, signs.ROWS)  # no row touches the next
+
+
+class Keeping(unittest.TestCase):
+    LINES = Line("sign", 100, 500, "Bäckerei {1}"), Line("lyric", 50, 600, "The river")
+    FOUND = signs.Found(LINES, {"doubtful": 2}, 7)
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = st.Store(folder.name)
+        self.addCleanup(self.store.close)
+        self.source, self.other = (
+            self.store.record(pathlib.Path(folder.name, f"{n}.mkv"), video(picture=n, sound=n)).source for n in "ab"
+        )
+
+    def test_the_same_answer_is_stored_once_and_belongs_to_its_source(self):
+        number = signs.keep(self.store, self.source, 2, self.FOUND)
+        self.assertEqual(signs.keep(self.store, self.source, 2, self.FOUND), number)
+        self.assertEqual(signs.kept(self.store, number, self.source), self.FOUND.lines)
+        row = self.store._one("SELECT * FROM sign_set")
+        self.assertEqual((row["stream"], json.loads(row["not_taken"])), (2, {"dialogue": 7, "doubtful": 2}))
+        self.assertNotEqual(signs.keep(self.store, self.other, 2, self.FOUND), number)
+        for wrong in ((number, self.other), (99, self.source)):
+            with self.assertRaises(st.StoreError):
+                signs.kept(self.store, *wrong)
+
+    def test_what_was_read_never_changes(self):
+        signs.keep(self.store, self.source, 2, self.FOUND)
+        for change in ("UPDATE sign_set SET lines = '[]'", "DELETE FROM sign_set"):
+            with self.subTest(change=change), self.assertRaises(sqlite3.IntegrityError):
+                self.store.db.execute(change)
+
+    def test_an_older_database_gets_the_table_and_a_step_back_leaves_a_copy(self):
+        signs.keep(self.store, self.source, 2, self.FOUND)
+        st.migrate(self.store.db, self.store.folder, MIGRATIONS.index(SIGN_SETS))
+        self.assertEqual(self.store._all("SELECT name FROM sqlite_master WHERE name LIKE 'sign_set%'"), [])
+        self.assertEqual(len(list(self.store.folder.glob("before-change-*.db"))), 1)
+        st.migrate(self.store.db, self.store.folder)
+        self.assertEqual(self.store._all("SELECT * FROM sign_set"), [])
+
+    def test_the_name_of_the_look_follows_the_lines_alone(self):
+        lines = self.FOUND.lines
+        self.assertEqual(signs.revision(()), "")
+        names = {signs.revision(x) for x in (lines, lines[:1], lines[1:], (dataclasses.replace(lines[0], end=501),))}
+        self.assertEqual(len(names), 4)
+
+    def test_the_track_with_the_most_signs_is_chosen_alone(self):
+        one, two = event("Bakery", "Signs"), event("Station", "Signs") + "\n" + event("Exit", "Signs")
+        self.assertEqual(signs.choose({4: one, 2: two, 3: two})[0], 2)
+        self.assertEqual([x.text for x in signs.choose({4: one, 3: two})[1].lines], ["Exit", "Station"])
+        self.assertIsNone(signs.choose({}))
+
+    def test_lines_that_nothing_marks_are_counted_as_dialogue(self):
+        got = signs.read("\n".join([event("Bakery", "Signs"), *TALK]))
+        self.assertEqual((len(got.lines), got.dialogue, got.left), (1, len(TALK), {}))
+
+    def test_a_control_character_does_not_stop_the_whole_file(self):
+        self.assertEqual([x.text for x in signs.read(event("Ba\x07kery", "Signs")).lines], ["Bakery"])
 
 
 if __name__ == "__main__":

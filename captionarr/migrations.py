@@ -249,4 +249,20 @@ SPELLINGS = (
     ("DROP TABLE spelling_choice",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS, SPELLINGS, SILENCE)
+# The signs and lyrics that were read from a translated track of a source, as JSON, and how many lines were not taken.
+SIGN_SETS = (
+    (
+        """CREATE TABLE sign_set (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, source INTEGER NOT NULL REFERENCES source (id),
+            stream INTEGER NOT NULL, lines TEXT NOT NULL, not_taken TEXT NOT NULL, created REAL NOT NULL,
+            UNIQUE (source, stream, lines, not_taken)
+        ) STRICT""",
+        *_fixed("sign_set", "id = NEW.id"),
+    ),
+    ("DROP TABLE sign_set",),
+)
+
+MIGRATIONS = (
+    IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS, SPELLINGS, SILENCE,
+    SIGN_SETS,
+)  # fmt: skip

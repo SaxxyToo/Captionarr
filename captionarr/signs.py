@@ -1,26 +1,31 @@
 """Signs and lyrics of a translated subtitle, as plain text at the top of the picture. Decision 0009 has the rules.
 
 :func:`read` says which lines of a translated track are signs or lyrics. :func:`place` finds a place for each, and
-:func:`ass` writes them behind the dialogue, whose cues it never changes. Whatever is not shown as it was is counted.
+:func:`ass` writes them beside the dialogue, whose cues it never changes. Whatever is not shown as it was is counted.
+:func:`keep` stores what was read, so that the same file can be made and checked again without the video.
 
-The top holds ``ROWS`` rows and dialogue two lines at the bottom, so the two can never meet. Nothing here reads or
-writes a file. Subtitle text is private: it never appears in an error or in a printed object.
+The top holds ``ROWS`` rows and dialogue two lines at the bottom, so the two can never meet. Subtitle text is private:
+it never appears in an error or in a printed object.
 """
 
 from __future__ import annotations
 
 import bisect
 import difflib
-import itertools
+import hashlib
+import json
 import re
 import textwrap
+import time
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from . import breaks, render
 from .captions import _seconds, _words
+from .store import Store, StoreError, _writing
 
+VERSION = 1  # of :func:`place` and :func:`ass`. Another one makes every finished file with signs again
 ROWS, WIDTH = 4, 42
 LEAST = 100  # hundredths of a second that a shortened line must keep
 JOIN = 10  # copies of a line at most this far apart are one: typesetting repeats a line for its shadow or each frame
@@ -50,10 +55,12 @@ class Line:
 
 @dataclass(frozen=True)
 class Found:
-    """``left`` counts the lines that were not taken over, by reason. Dialogue of the translation is not among them."""
+    """``left`` counts the lines that were not taken over, by reason. ``dialogue`` counts those with no mark at all.
+    They are taken for dialogue of the translation, and a sign that nothing marks is among them."""
 
     lines: tuple[Line, ...]
     left: dict[str, int]
+    dialogue: int = 0
 
 
 @dataclass(frozen=True)
@@ -86,11 +93,11 @@ def _text(raw: str) -> str:
 def read(ass: str, start: float = 0.0) -> Found:
     """The signs and lyrics of one translated track, as FFmpeg writes it. ``start`` is when the picture starts.
 
-    The name of the style decides first. After that a music note or marked syllables mean a lyric, and an exact place
-    means a sign, unless the track places most of its lines. A line that is only at the top can be dialogue, so it is
-    counted as ``doubtful`` and not shown."""
+    A style named for songs, a music note or marked syllables mean a lyric, whatever else the style is named. After that
+    a style named for signs or an exact place means a sign, but a place says nothing if the track places at least half
+    of its texts. A line that is only at the top can be dialogue, so it is counted as ``doubtful`` and not shown."""
     left: Counter[str] = Counter()
-    rows = []
+    rows, dialogue = [], 0
     for entry in ass.splitlines():
         fields = entry.removeprefix("Dialogue:").split(",", 9)
         if not entry.startswith("Dialogue:") or len(fields) < 10:
@@ -102,6 +109,7 @@ def read(ass: str, start: float = 0.0) -> Found:
         shown = _text(fields[9])
         sung = "♪" in shown or "♫" in shown or bool(SYLLABLES.search(said))
         text = " ".join(re.sub("[♪♫]", "", shown).split())
+        text = re.sub(r"[\x00-\x1f\x7f]", "", text)  # the check before publishing refuses a file that holds one
         a, b = (round((_seconds(clock) - start) * 100) for clock in fields[1:3])
         if text and a < b:
             rows.append((fields[3].strip(), said, sung, text, a, b))
@@ -110,14 +118,16 @@ def read(ass: str, start: float = 0.0) -> Found:
     told = len(exact) * 2 < len({row[3] for row in rows})
     copies = defaultdict(list)
     for style, said, sung, text, a, b in rows:
-        named = _named(style)
+        named, placed = _named(style), bool(PLACED.search(said))  # its own place, and not that of an equal text
         if named & SONG or sung:
             kind = "lyric"
-        elif named & SIGN or (told and text in exact):
+        elif named & SIGN or (told and placed):
             kind = "sign"
         else:
-            if text in exact or AT_TOP.search(said):
+            if placed or AT_TOP.search(said):
                 left["doubtful"] += 1
+            else:
+                dialogue += 1
             continue
         if named & ORIGINAL or (any(map(str.isalpha, text)) and not LATIN.search(text)):
             left["original_language"] += 1
@@ -149,7 +159,43 @@ def read(ass: str, start: float = 0.0) -> Found:
             out[-1] = replace(last, end=max(last.end, line.end))
         else:
             out.append(line)
-    return Found(tuple(sorted(out, key=lambda x: (x.start, x.end, x.kind, x.text))), dict(left))
+    return Found(tuple(sorted(out, key=lambda x: (x.start, x.end, x.kind, x.text))), dict(left), dialogue)
+
+
+def choose(tracks: Mapping[int, str], start: float = 0.0) -> tuple[int, Found] | None:
+    """The one of these translated tracks with the most signs and lyrics, and the first of equals. Never a mixture:
+    two translations word the same sign differently, and it would be shown twice."""
+    found = [(n, read(ass, start)) for n, ass in sorted(tracks.items())]
+    return max(found, key=lambda x: len(x[1].lines), default=None)
+
+
+def keep(store: Store, source: int, stream: int, found: Found) -> int:
+    """Stores what was read from a subtitle stream of this source. The same answer is stored once."""
+    lines = json.dumps([[x.kind, x.start, x.end, x.text] for x in found.lines], ensure_ascii=False)
+    key = source, stream, lines, json.dumps({**found.left, "dialogue": found.dialogue}, sort_keys=True)
+    with _writing(store.db):
+        row = store._one(
+            "SELECT id FROM sign_set WHERE source = ? AND stream = ? AND lines = ? AND not_taken = ?", *key
+        )
+        return row["id"] if row else store._add(
+            "INSERT INTO sign_set (source, stream, lines, not_taken, created) VALUES (?, ?, ?, ?, ?)", *key, time.time()
+        )  # fmt: skip
+
+
+def kept(store: Store, number: int, source: int) -> tuple[Line, ...]:
+    """The lines of one stored answer. It has to be from this very source, because another cut has other times."""
+    row = store._one("SELECT lines FROM sign_set WHERE id = ? AND source = ?", number, source)
+    if not row:
+        raise StoreError("this source has no such signs")
+    return tuple(Line(*x) for x in json.loads(row["lines"]))
+
+
+def revision(lines: Sequence[Line]) -> str:
+    """What these lines add to the name of ``render.revision``. Without any the file is the same, and so is its name."""
+    if not lines:
+        return ""
+    text = json.dumps([[x.kind, x.start, x.end, x.text] for x in lines])
+    return f"+top-{VERSION}-" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def _laid(text: str) -> tuple[str, ...] | None:
@@ -174,7 +220,8 @@ def place(
     """Signs first and then lyrics, each as high as there is room for its whole time.
 
     Where there is none, a line loses time at one end, and it is left out if less than ``LEAST`` would remain. A lyric
-    that the dialogue holds already is left out. ``duration`` is the length of the picture in seconds."""
+    that the dialogue holds already is left out. One line can have several changes. ``duration`` is the
+    length of the picture in seconds."""
     limit = None if duration is None else int(duration * 100)
     taken: list[list[tuple[int, int]]] = [[] for _ in range(ROWS)]
     top, changes = [], []
@@ -200,9 +247,11 @@ def place(
             if (a, b) != (start, end) and b - a < LEAST:
                 changes.append(Change(n, "left_out", "no_room"))
                 continue
+            if (start, end) != (line.start, line.end):
+                changes.append(Change(n, "shortened", "outside_the_picture"))
             if (a, b) != (start, end):
                 changes.append(Change(n, "shortened", "no_room"))
-            elif row:
+            if row:
                 changes.append(Change(n, "moved", "another_line"))
             for r in taken[row : row + len(rows)]:
                 r.append((a, b))
@@ -219,16 +268,21 @@ STYLES = "".join(
 
 
 def ass(cues: Sequence[render.Cue], top: Sequence[Top] = ()) -> bytes:
-    """The file of :func:`render.ass`, with the lines at the top behind the dialogue. Without any it is the same file.
+    """The file of :func:`render.ass`, with the lines at the top on a second layer. Without any it is the same file.
 
-    Every row of text is an event with its own distance from the edge, so no player has to stack them."""
+    The events are in order of time, as FFmpeg gives them back from a video. Every row of text is
+    an event with its own distance from the edge, so no player has to stack them."""
     data = render.ass(cues)
     if not top:
         return data
     head, events = data.decode().split("\n[Events]\n", 1)
-    rows = (
-        f"Dialogue: 1,{render._clock(t.start)},{render._clock(t.end)},{t.kind.capitalize()},,0,0,"
-        f"{EDGE + PITCH * (t.row + i)},,{render._plain(line)}\n"
-        for t, (i, line) in itertools.chain.from_iterable(((t, x) for x in enumerate(t.lines)) for t in top)
-    )
-    return f"{head}{STYLES}\n[Events]\n{events}{''.join(rows)}".encode()
+    fields, *dialogue = events.removesuffix("\n").split("\n")
+    rows = [(c.start, line) for c, line in zip(cues, dialogue, strict=True)]
+    rows += [
+        (t.start, f"Dialogue: 1,{render._clock(t.start)},{render._clock(t.end)},{t.kind.capitalize()},,0,0,"
+        f"{EDGE + PITCH * (t.row + i)},,{render._plain(line)}")
+        for t in top
+        for i, line in enumerate(t.lines)
+    ]  # fmt: skip
+    rows.sort(key=lambda row: row[0])
+    return f"{head}{STYLES}\n[Events]\n".encode() + "\n".join([fields, *(x for _, x in rows), ""]).encode()

@@ -233,15 +233,18 @@ Render after repair. Persist speech time separately from screen time. Generate d
 
 ### Signs and lyrics
 
-`captionarr/signs.py` (C36) shows the signs and lyrics of a translated track as plain text at the top, by [decision 0009](decisions/0009-presentation-priority.md). **Nothing in the application calls it yet.** It reads and writes no file.
+`captionarr/signs.py` (C36) shows the signs and lyrics of a translated track as plain text at the top, by [decision 0009](decisions/0009-presentation-priority.md). **It is off by default** until real episodes were measured (#195). The [episode demo](../tools/demonstrate_episode.py) turns it on with `--signs`.
 
-- **Which lines.** `read` takes a track as FFmpeg writes it. The name of a style decides first, such as "Signs" or "OP". Then a music note or marked syllables mean a lyric, and an exact place means a sign, unless at least half of the texts have one. A line that is only at the top can be dialogue, so it is counted as doubtful and not shown. Romaji and Japanese lines, drawings and the single letters of typeset text are left out and counted. Copies of a sign, for its shadow or each frame, become one.
-- **Where.** `place` has four rows of 42 characters at the top, and dialogue keeps two lines at the bottom, so they cannot meet. Signs go first, then lyrics. A line takes the highest rows that are free for its whole time. If there are none it loses time at one end, but keeps at least a second. Otherwise it is left out. Every such change is returned with its reason.
+- **Which track.** `captions.translated` gives the English text tracks inside the video that the comparison with the speech called different. One without a language is not used, and neither are pictures or files beside the video. `choose` takes the track with the most signs and lyrics, and never mixes two. If a track cannot be read again, the step stops and the installed file stays.
+- **Which lines.** `read` takes a track as FFmpeg writes it. A style named for songs, such as "OP", a music note or marked syllables mean a lyric. After that a style named for signs or an exact place means a sign, but a place says nothing if at least half of the texts have one. A line that is only at the top can be dialogue, so it is counted as doubtful and not shown. Romaji and Japanese lines, drawings and the single letters of typeset text are left out and counted. Copies of a sign, for its shadow or each frame, become one.
+- **Where.** `place` has four rows of 42 characters at the top, and dialogue keeps two lines at the bottom, so they cannot meet. Signs go first, then lyrics. A line takes the highest rows that are free for its whole time. If there are none it loses time at one end, but keeps at least a second. Otherwise it is left out. A line that begins or ends outside the picture is cut there. Every such change is returned with its reason, and one line can have several.
 - **Lyrics that were heard.** If at least half the words of a lyric are in the dialogue at that moment, in order, only the dialogue is shown.
-- **The file.** `ass` adds two styles and the new events behind the dialogue. The dialogue lines stay byte for byte the same, and without signs so does the whole file.
-- **Without a translation** there is nothing at the top. **SRT** has no place for a second text, so it holds dialogue only.
+- **What is stored.** `keep` adds what was read to `sign_set`, with the number of lines that were not taken, by reason. A row never changes and belongs to one source. The lines are part of the `render` stage of the revision, so new signs render the file again without listening, and a video without signs keeps its file.
+- **The check.** `validation.check` gets the number of the row as `top`, places the lines again and compares the whole file. The playback check draws dialogue and signs apart, so that neither hides that the other is missing.
+- **The file.** `ass` adds two styles and the new events on a second layer, in order of time. The dialogue lines stay byte for byte the same, and without signs so does the whole file.
+- **Without a translation** there is nothing at the top. **SRT** has no place for a second text, so it holds dialogue only, and the check refuses an SRT with signs.
 
-**Limits.** The words that decide on a style are a guess from common names and are not measured on real tracks. A sign without any of these marks is taken for dialogue of the translation, and is not counted.
+**Limits.** The words that decide on a style are a guess from common names and are not measured on real tracks. A sign without any of these marks is taken for dialogue of the translation. The demo prints how many lines were, as `as_dialogue`. An episode that already has captions of its dub is skipped as before, so it gets no signs either.
 
 ### Before offering ASS to the publisher (C24)
 
