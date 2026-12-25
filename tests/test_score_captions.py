@@ -771,6 +771,19 @@ class CommandLine(unittest.TestCase):
         halves = whole["agreement"] | {"offset_ms": -612.5, "drift_ms": 40.5}
         self.assertEqual(pool([whole | {"agreement": halves}])["caption_agreement"]["moved_episodes"], 1)
 
+    def test_negative_counts_cannot_cancel_errors_but_times_stay_signed(self):
+        good = score(REFERENCE, REFERENCE, fps=24, speech=[])
+        good["agreement"]["offset_ms"] = -612.5
+        good["speech_timing"]["start_ms"] = [-90]
+        self.assertEqual(pool([good])["speech_start"]["signed_median_ms"], -90)
+        for field, key in (("words", "wrong"), ("commas", 0), ("layout", "under_20_frames"),
+                           ("layout", "gaps_under_two_frames")):
+            bad = copy.deepcopy(good)
+            bad[field][key] = -1
+            for reports in ([bad], [good, bad], [bad, good]):
+                with self.subTest(field=field, key=key), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                    pool(reports)
+
     def test_frame_counts_are_integers_or_unknown(self):
         measured = score(REFERENCE, REFERENCE, fps=24)
         unknown = score(REFERENCE, REFERENCE)

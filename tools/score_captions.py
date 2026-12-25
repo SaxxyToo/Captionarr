@@ -659,7 +659,7 @@ def total(parts):
 
 
 def alike(model, found):
-    """Whether a part of a report has every field of the model and no other. A whole number in the model is a count.
+    """Whether a part of a report has every field of the model and no other. An integer in the model represents a nonnegative count.
 
     Any finite number may stand for a fraction in the model, and for null, which may also stay."""
     if isinstance(model, dict):
@@ -668,7 +668,7 @@ def alike(model, found):
         one = model[0] if model else 0.0
         return isinstance(found, list) and len(found) == (len(model) or len(found)) and all(alike(one, x) for x in found)
     if type(model) is int:
-        return type(found) is int
+        return type(found) is int and found >= 0
     return model is found is None or type(found) in (int, float) and isfinite(found)
 
 
@@ -686,7 +686,7 @@ def pool(counts):
         # With no fps the model has nulls here, but a measured value counts whole cues or gaps.
         for key in ("under_20_frames", "gaps_under_two_frames"):
             value = c["layout"][key]
-            if value is not None and type(value) is not int:
+            if value is not None and not alike(0, value):
                 raise InvalidInput("not_a_score")
     whole = lambda key: total([c[key] for c in counts])
     listed = lambda values: None if values is None else [x for v in values for x in v]
