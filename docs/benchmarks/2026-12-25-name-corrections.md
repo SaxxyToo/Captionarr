@@ -18,6 +18,8 @@ The same model and settings each time.
 
 A stretch of S is taken over only if it *replaces* one to four words of N, holds a word of a name that was sent, and is at most one word longer. Nothing is added where N heard nothing, and nothing is deleted. The corrected words stand in the time that N gave the stretch. The rule is `corrections` in `tools/study_names.py`, fixed before the run.
 
+All three are laid out with the default layout of the run commit at the frame rate of the episode. It skips the quiet beginning of a word, as measured in the hearing that the words come from, so in N for X.
+
 The names are titles of character pages in the shows' public wikis, split into their parts by a program and corrected by nobody. The captions chose none of them.
 
 ## Episodes
@@ -58,7 +60,16 @@ X against N, for each show alone. Intervals draw the episodes of a show 10,000 t
 | Ends within 0.25 s, the scorer's own rate | 76.1% | 76.0% | 74.4% | 72.6% | 72.6% | 72.0% |
 | Hearing time, all episodes | 685 s | | 674 s | 467 s | | 501 s |
 
+X has no hearing time of its own: it needs N and S. For one episode, the median and range in seconds:
+
+| | N | S |
+| --- | ---: | ---: |
+| Show 1 | 34.7 (28.9 to 37.8) | 33.0 (26.9 to 40.0) |
+| Show 2 | 27.4 (23.5 to 30.5) | 28.4 (24.5 to 42.4) |
+
 "Invented" is what [name lens v1](name-lens-v1.md) calls inserted: a listed name in the subtitle with no such name at that place in the captions.
+
+**Condition 2 is no second safeguard.** It is the difference of condition 1 as a share of the listed names, with a limit and narrow episodes of its own.
 
 **S alone would not pass:** in both shows many cues begin and end at other words, and in show 2 it also invents names and makes more errors in other words.
 
@@ -81,6 +92,8 @@ Each correction was put into N alone. It is right if the episode then has fewer 
 | Show 2 | 121 | 113 | 1 | 7 |
 | **Both** | **472** | **452** | **2** | **18** |
 
+One correction can remove more than one word error, so the 452 are not the fall in errors. Added up, the effects of the single corrections are 365 fewer word errors in show 1 (4,410 to 4,045) and 132 fewer in show 2 (3,159 to 3,027). That is exactly the scorer's fall from N to X.
+
 ## What this does not show
 
 - **Two shows.** Their wikis name the characters well. A show with a thin wiki, or names that the wiki spells differently from the captions, can gain less.
@@ -91,4 +104,4 @@ Each correction was put into N alone. It is right if the episode then has fewer 
 
 ## Files
 
-Run commit `1752fc4`, driver SHA-256 `14a04987e802…`, both named on the issue before the run. The first start of the count was stopped by a time limit after 19 reports, before any result was printed or read, and started again unchanged. The count of single corrections was written after the result; its totals equal the scorer's word errors for N and X in both shows. The subtitles, lists and captions are private.
+Run commit `1752fc4`, driver SHA-256 `14a04987e802…`, both named on the issue before the run. The first start of the count was stopped by a time limit after 19 reports, before any result was printed or read, and started again unchanged. The reports of the first start were overwritten and not compared with the second. The program that counts single corrections was written after the result. The subtitles, lists and captions are private.
