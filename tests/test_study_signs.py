@@ -54,7 +54,8 @@ class Scoring(unittest.TestCase):
         for kind, row in zip(key["kinds"], sheet, strict=True):
             row["answer"] = wrong[kind].pop() if wrong.get(kind) else right.get(kind, "spoken")
         shown = of.get("sign", 0) + of.get("lyric", 0)
-        key |= {"show": name.rstrip("0123456789"), "found": shown, "no_place": 0, "accepted": True} | facts
+        key |= {"show": name.rstrip("0123456789"), "picture": f"{PRIVATE} picture {name}", "found": shown,
+                "not_taken": {}, "changes": {}, "no_place": 0, "accepted": True} | facts  # fmt: skip
         for part, data in (("sheet", sheet), ("key", key)):
             (self.folder / f"{name}.{part}.json").write_text(json.dumps(data))
         return sheet
@@ -140,6 +141,32 @@ class Scoring(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty, self.assertRaises(Refused):
             score(empty)
 
+    def test_one_episode_under_many_names_is_refused(self):
+        for show in "ABCDEFGH":
+            self.episode(f"{show}1", {"sign": 10, "lyric": 10, "dialogue": 40})
+        counted = study_signs.count(self.folder)
+        self.assertEqual((counted["shows"], counted["over_all"]["episodes"]), (8, {"drawn": 8, "to_judge": 480}))
+        self.assertEqual(score(self.folder)["result"], "too little to pass")
+        for results in (counted, score(self.folder)):
+            self.assertNotIn(PRIVATE, json.dumps(results))
+        key, sheet = (json.loads((self.folder / f"A1.{part}.json").read_text()) for part in ("key", "sheet"))
+        another = {"A2": key, "B2": {**key, "show": "B"}, "C2": {**key, "picture": ""}}
+        another["D2"] = {name: value for name, value in key.items() if name != "picture"}
+        for name, copy in another.items():
+            for part, data in (("sheet", sheet), ("key", copy)):
+                (self.folder / f"{name}.{part}.json").write_text(json.dumps(data))
+            for command in (study_signs.count, score):
+                with self.subTest(name, command=command.__name__), self.assertRaises(Refused) as error:
+                    command(self.folder)
+                self.assertNotIn(PRIVATE, str(error.exception))
+            (self.folder / f"{name}.key.json").unlink()
+        # Two episodes can have the same lines
+        self.episode("A2", {"sign": 10, "lyric": 10, "dialogue": 40})
+        counted = study_signs.count(self.folder)
+        self.assertEqual((counted["over_all"]["episodes"]["drawn"], counted["over_all"]["lines"]["sign"]), (9, 90))
+        self.assertEqual(counted["by_show"]["A"]["lines"], {"sign": 20, "lyric": 20, "dialogue": 80, "doubtful": 0})
+        self.assertEqual(score(self.folder)["episodes"], 9)
+
     def test_the_second_judge_is_compared_and_decides_nothing(self):
         sheet = self.episode("A1", {"sign": 5})
         before = score(self.folder)
@@ -180,26 +207,42 @@ class WholeWay(unittest.TestCase):
             count = len(demo.lines(demo.DUB))
             self.assertEqual(key["of"], {"sign": 1, "lyric": 1, "dialogue": count, "doubtful": 1})
             self.assertEqual((key["found"], key["no_place"], key["accepted"]), (2, 0, True))
+            self.assertEqual(command("count", root / "out"), 0)  # nothing is judged yet
+            self.assertEqual(study_signs.count(root / "out")["over_all"], {
+                "episodes": {"drawn": 1, "to_judge": count + 3}, "lines": key["of"], "not_taken": {"doubtful": 1},
+                "changes": {"moved_another_line": 1}})  # fmt: skip
             sheet = json.loads((root / "out/A1.sheet.json").read_text())
             for row in sheet:
                 row["answer"] = {"A river": "sung", f"Bakery {PRIVATE}": "sign"}.get(row["text"], "spoken")
             (root / "out/A1.sheet.json").write_text(json.dumps(sheet))
             self.assertEqual(command("score", root / "out"), 0)
             self.assertIn('"found": 1.0', out.getvalue())
+            for again in (("A", "2"), ("B", "1")):  # the same video under another name
+                self.assertEqual(command(*draws[:4], "--show", again[0], "--episode", again[1]), 1)
+            self.assertEqual(out.getvalue().count("drawn before, under another name"), 2)
+            self.assertEqual(len(list((root / "out").iterdir())), 2)
+            self.assertNotIn(key["picture"], out.getvalue() + (root / "out/A1.sheet.json").read_text())
+            draws = *draws[:3], root / "more", *draws[4:]
             # A trace of another run, and a letter that says too much
             twice = [s for s in steps[0] if s["step"] == "signs"] + steps[0]
-            other = [{**s, "signs": 9} if s["step"] == "signs" else s for s in steps[0]]
-            for rows in (other, steps[1], twice):
+            # Another episode with as many lines of each kind
+            demo.episode(root / "b.mkv", text=demo.styled(("Signs", 1, 4, "Butcher"), *rows[1:]))
+            self.assertEqual(command("draw", root / "b.mkv", *draws[2:-1], "2"), 1)
+            self.assertIn("another video", out.getvalue())
+            old = [{k: v for k, v in s.items() if k != "read"} for s in steps[0]]
+            for rows in (old, steps[1], twice):
                 trace(rows)
                 self.assertEqual(command(*draws[:-1], "2"), 1)
             self.assertIn("kept an earlier subtitle", out.getvalue())
             left = {"left_out_no_room": 1, "left_out_too_long": 1, "left_out_in_the_dialogue": 5, "moved_no_room": 5}
             trace([{**s, **left} if s["step"] == "top" else s for s in steps[0]])
             self.assertEqual(command(*draws[:-1], "2"), 0)
-            self.assertEqual(json.loads((root / "out/A2.key.json").read_text())["no_place"], 2)
+            self.assertEqual(json.loads((root / "more/A2.key.json").read_text())["no_place"], 2)
+            counted = study_signs.count(root / "more")
+            self.assertEqual(counted["over_all"]["changes"], {**left, "moved_another_line": 1})
             trace(steps[0])
             self.assertEqual(command(*draws[:4], "--show", "Title", "--episode", "3"), 1)
-            self.assertEqual(command("score", root / "nothing"), 1)
+            self.assertEqual([command(name, root / "nothing") for name in ("score", "count")], [1, 1])
             for word in (PRIVATE, "river", str(root)):
                 self.assertNotIn(word, out.getvalue())
 
