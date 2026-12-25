@@ -19,6 +19,7 @@ import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 from statistics import median
 
@@ -657,10 +658,31 @@ def total(parts):
     return sum(parts)
 
 
+def alike(model, found):
+    """Whether a part of a report has every field of the model and no other. A whole number in the model is a count.
+
+    Any finite number may stand for a fraction in the model, and for null, which may also stay."""
+    if isinstance(model, dict):
+        return isinstance(found, dict) and found.keys() == model.keys() and all(alike(model[k], found[k]) for k in model)
+    if isinstance(model, list):  # three counts, or measurements of any number
+        one = model[0] if model else 0.0
+        return isinstance(found, list) and len(found) == (len(model) or len(found)) and all(alike(one, x) for x in found)
+    if type(model) is int:
+        return type(found) is int
+    return model is found is None or type(found) in (int, float) and isfinite(found)
+
+
 def pool(counts):
     """Percentages over all episodes, from summed counts and never from averages of percentages."""
     if not counts:
         raise InvalidInput("nothing_to_pool")
+    # A sum follows the fields of the first episode, so one that is missing there would vanish without a word.
+    model = score(b"[Events]", b"[Events]", names={}, speech=[])
+    model["agreement"]["offset_ms"] = 0.0  # a median, so it can be half of a millisecond
+    for c in counts:
+        unknown = {k: None for k in ("names", "speech_timing") if isinstance(c, dict) and k in c and c[k] is None}
+        if not alike(model | unknown, c):
+            raise InvalidInput("not_a_score")
     whole = lambda key: total([c[key] for c in counts])
     listed = lambda values: None if values is None else [x for v in values for x in v]
     marks = lambda key: [sum(c[key][k] for c in counts) for k in range(3)]
@@ -688,10 +710,6 @@ def pool(counts):
 
     same = [c["agreement"] for c in counts]
     cards = {side: total([a[side] for a in same]) for side in ("candidate", "captions")}
-    # total follows the first episode's keys. Unknown frame counts must be explicit nulls.
-    layout_keys = score_layout([], None).keys()
-    if any(c["layout"].keys() != layout_keys for c in counts):
-        raise InvalidInput("not_a_score")
     layout = total([{k: v for k, v in c["layout"].items() if k != "characters_per_second"} for c in counts])
     speed = listed([c["layout"]["characters_per_second"] for c in counts])
     return {
@@ -905,7 +923,7 @@ def many(paths):
     one_condition(reports, "not_a_score")
     try:
         scores = pool([r["counts"] for r in reports])
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError):
         raise InvalidInput("not_a_score") from None
     return {"schema": "captionarr-pool-v1", "scorer": SCORER, "condition": reports[0]["condition"], **scores}
 

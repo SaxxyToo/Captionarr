@@ -1,5 +1,6 @@
 """C07 proves the scorer on errors counted by hand. Every line is made up."""
 
+import copy
 import json
 import random
 import re
@@ -726,6 +727,57 @@ class CommandLine(unittest.TestCase):
                 bad.write_bytes(data)
                 self.refused(self.score(candidate=bad), code)
         self.refused(self.score(candidate=self.root / "missing.ass"), "unreadable_input")
+
+    def test_pooling_refuses_a_missing_unknown_or_empty_field_anywhere(self):
+        whole = score(REFERENCE, REFERENCE, names={"Orrin": []}, speech=[[1000, 3000, "Hold the lantern, Orrin."]], fps=24)
+        plain = score(REFERENCE, REFERENCE)
+        self.assertEqual(pool([whole, plain])["episodes"], 2)
+        self.assertEqual(pool([plain, whole])["episodes"], 2)
+
+        def places(part, path=()):
+            if isinstance(part, dict):
+                for key, value in part.items():
+                    yield (*path, key)
+                    yield from places(value, (*path, key))
+
+        may_be_null = {"names", "speech_timing", "under_20_frames", "gaps_under_two_frames", "drift_ms"}
+        found = list(places(whole))
+        self.assertGreater(len(found), 50)
+        for *path, key in found:
+            changes = {"missing": lambda d, k: d.pop(k), "unknown": lambda d, k: d.update({f"{k}?": 1}),
+                       "text": lambda d, k: d.update({k: "1"}), "true": lambda d, k: d.update({k: True}),
+                       "infinite": lambda d, k: d.update({k: float("inf")})}  # fmt: skip
+            if key not in may_be_null:
+                changes["null"] = lambda d, k: d.update({k: None})
+            for change, apply in changes.items():
+                bad = copy.deepcopy(whole)
+                part = bad
+                for step in path:
+                    part = part[step]
+                apply(part, key)
+                for name, order in (("alone", [bad]), ("first", [bad, whole]), ("last", [whole, bad])):
+                    with self.subTest(field=".".join((*path, key)), change=change, place=name):
+                        with self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                            pool(order)
+        for marks in ([1, 0], [1, 0, 0, 0], [1, 0, None], [1, 0, False], [1, 0, 0.5]):
+            with self.subTest(marks=marks), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                pool([whole | {"commas": marks}])
+        for speed in (True, float("nan"), "13"):
+            with self.subTest(speed=speed), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                pool([whole | {"layout": whole["layout"] | {"characters_per_second": [13.5, speed]}}])
+        for wrong in (0.5, 1.0):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                pool([whole | {"words": whole["words"] | {"wrong": wrong}}])
+        halves = whole["agreement"] | {"offset_ms": -612.5, "drift_ms": 40.5}
+        self.assertEqual(pool([whole | {"agreement": halves}])["caption_agreement"]["moved_episodes"], 1)
+
+    def test_a_number_without_end_gives_no_result(self):
+        path, report = self.root / "huge.json", json.loads(self.score("delivered").stdout)
+        report["counts"]["agreement"]["offset_ms"] = "HUGE"
+        for number in ("1e999", "NaN", "1" + 400 * "0"):
+            with self.subTest(number=number[:5]):
+                path.write_text(json.dumps(report).replace('"HUGE"', number), encoding="utf-8")
+                self.refused(self.run_tool("pool", path), "not_a_score")
 
     def test_pooling_requires_layout_fields_even_when_fps_is_unknown(self):
         first, second = self.root / "first.json", self.root / "second.json"
