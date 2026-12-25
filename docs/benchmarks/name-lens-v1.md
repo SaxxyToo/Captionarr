@@ -65,7 +65,7 @@ The identity holds exactly because every occurrence is in one of the four carrie
 
 ## Population floor
 
-**A choice made on this page, not a registered rule.** An episode with fewer than 20 reference occurrences of listed names is reported with its counts and marked narrow: its counts still enter the pooled total, and its show row says the number rather than contributing a verdict. So the loss of a show, its interval and its decision come only from the other episodes. A show with nothing but narrow episodes stays inconclusive. The figure is a judgement to stop one episode with two names driving a percentage, and a reviewer may prefer to derive it from the registered per-show uncertainty instead.
+**A choice made on this page, not a registered rule.** An episode with fewer than 20 reference occurrences of listed names is reported with its counts and marked narrow: its counts still enter the pooled total, and its show row says the number. It gives no verdict of its own, but a show is judged twice against the same tolerance: without its narrow episodes, and with all of them. **A show is clear only if both are clear.** It is worse if either shows a loss, and inconclusive otherwise. Without the first, a gain in a few names could hide a loss in the rest of the show. Without the second, a loss could hide in the narrow episodes. A show with fewer than two sources outside its narrow episodes stays inconclusive. The figure is a judgement to stop one episode with two names driving a percentage, and a reviewer may prefer to derive it from the registered per-show uncertainty instead.
 
 ## How a result may be used
 

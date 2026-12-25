@@ -230,6 +230,9 @@ class PooledNames(unittest.TestCase):
             made.append(({"franchise": franchise, "show": show, "source": source}, counts))
         return pool_names(made, limit)
 
+    def loss(self, show, over="all_episodes"):
+        return show[over]["loss_pp"], show[over]["loss_95"]
+
     def test_counts_add_up_and_a_clean_gain_passes(self):
         got = self.study(*((f"f{n}", f"s{n}", f"{n}{e}", 3, 1, 96) for n in range(3) for e in "ab"))
         pooled = got["pooled"]
@@ -239,7 +242,7 @@ class PooledNames(unittest.TestCase):
         self.assertEqual((pooled["baseline_share"], pooled["candidate_share"], pooled["gain_pp"]), (97, 99, 2))
         # Every cluster is the same, so every draw is too.
         self.assertEqual((pooled["net_95"], pooled["gain_95"]), ([12, 12], [2, 2]))
-        shows = [(s["loss_pp"], s["loss_95"], s["decision"]) for s in got["shows"]]
+        shows = [(*self.loss(s), s["decision"]) for s in got["shows"]]
         self.assertEqual(shows, [(-2, [-2, -2], "clear")] * 3)
         self.assertTrue(got["passes"])
 
@@ -269,7 +272,7 @@ class PooledNames(unittest.TestCase):
 
     def test_all_dubs_of_a_source_stay_together(self):
         show = self.study(("f1", "s1", "a", 0, 5, 95), ("f1", "s1", "a", 5, 0, 95))["shows"][0]
-        self.assertEqual((show["episodes"], show["loss_95"], show["decision"]), (2, None, "inconclusive"))
+        self.assertEqual((show["episodes"], self.loss(show)[1], show["decision"]), (2, None, "inconclusive"))
 
     def test_a_show_is_judged_by_its_share_against_the_limit(self):
         for broken, limit, decision in ((1, 1, "clear"), (2, 1, "worse"), (3, 3, "clear"), (0, 0, "clear")):
@@ -277,7 +280,7 @@ class PooledNames(unittest.TestCase):
                 got = self.study(*(("f1", "s1", e, 0, broken, 100 - broken) for e in "abc"), limit=limit)
                 self.assertEqual(got["shows"][0]["decision"], decision)
         got = self.study(("f1", "s1", "a", 0, 4, 96), ("f1", "s1", "b", 4, 0, 96))
-        self.assertEqual((got["shows"][0]["loss_95"], got["shows"][0]["decision"]), ([-4, 4], "inconclusive"))
+        self.assertEqual((self.loss(got["shows"][0])[1], got["shows"][0]["decision"]), ([-4, 4], "inconclusive"))
 
     def test_a_limit_met_exactly_is_not_exceeded(self):
         got = self.study(*(("f1", "s1", e, 0, 3, 997) for e in "ab"), limit=0.3)
@@ -288,20 +291,39 @@ class PooledNames(unittest.TestCase):
         self.assertEqual({s["decision"] for s in got["shows"]}, {"clear"})
         self.assertEqual((got["pooled"]["net"], got["pooled"]["net_95"][0], got["passes"]), (10, 0, False))
 
-    def test_an_episode_with_few_names_counts_but_does_not_judge_its_show(self):
-        harmed = [("f1", "s1", e, 0, 20, 380) for e in "ab"]
-        got = self.study(*harmed, ("f1", "s1", "c", 10, 0, 0))
+    def test_a_gain_in_a_narrow_episode_does_not_hide_a_loss(self):
+        got = self.study(*(("f1", "s1", e, 0, 20, 380) for e in "ab"), ("f1", "s1", "c", 10, 0, 0))
         show = got["shows"][0]
-        self.assertEqual((show["loss_pp"], show["loss_95"], show["decision"]), (5, [5, 5], "worse"))
+        self.assertEqual((self.loss(show, "without_narrow"), show["decision"]), ((5, [5, 5]), "worse"))
+        self.assertEqual((self.loss(show), show["all_episodes"]["decision"]), ((3.7, [-100, 5]), "inconclusive"))
         self.assertEqual((show["episodes"], show["narrow_episodes"], show["occurrences"]), (3, 1, 810))
+        self.assertEqual([show[k]["occurrences"] for k in ("without_narrow", "all_episodes")], [800, 810])
         self.assertEqual((show["net"], got["pooled"]["net"]), (-30, -30))
-        # Twenty names are enough, and a narrow dub does not take the other dub of its source along.
-        show = self.study(("f1", "s1", "a", 0, 1, 19), ("f1", "s1", "b", 0, 1, 19), ("f1", "s1", "b", 0, 19, 0))
-        self.assertEqual((show["shows"][0]["loss_95"], show["shows"][0]["narrow_episodes"]), ([5, 5], 1))
 
-    def test_a_show_with_only_narrow_episodes_is_not_cleared(self):
-        show = self.study(*(("f1", "s1", e, 5, 0, 5) for e in "abc"))["shows"][0]
-        self.assertEqual((show["loss_pp"], show["loss_95"], show["decision"]), (None, None, "inconclusive"))
+    def test_a_loss_in_a_narrow_episode_does_not_stay_hidden(self):
+        rows = [(f"f{i}", f"s{i}", f"{i}{j}", 10 if i else 0, 0, 20) for i in range(6) for j in "ab"]
+        self.assertTrue(self.study(*rows)["passes"])
+        got = self.study(*rows, ("f0", "s0", "0c", 0, 10, 0))
+        show = got["shows"][0]
+        self.assertGreater(got["pooled"]["net_95"][0], 0)
+        self.assertEqual(self.loss(show, "without_narrow"), (0, [0, 0]))
+        self.assertEqual(show["without_narrow"]["decision"], "clear")
+        self.assertEqual((self.loss(show)[0], show["decision"], got["passes"]), (20, "inconclusive", False))
+        # Here every draw is a loss, so it is shown and not only possible.
+        got = self.study(*(("f1", "s1", e, 0, 0, 20) for e in "ab"), *(("f1", "s1", e, 0, 10, 0) for e in "ab"))
+        show = got["shows"][0]
+        self.assertEqual((show["without_narrow"]["decision"], show["decision"]), ("clear", "worse"))
+
+    def test_twenty_names_are_enough_and_dubs_are_sorted_one_by_one(self):
+        rows = [("f1", "s1", "a", 0, 1, 19), ("f1", "s1", "b", 0, 1, 19), ("f1", "s1", "b", 0, 19, 0)]
+        show = self.study(*rows)["shows"][0]
+        self.assertEqual((self.loss(show, "without_narrow"), show["narrow_episodes"]), ((5, [5, 5]), 1))
+
+    def test_a_show_with_only_narrow_episodes_stays_inconclusive(self):
+        for fixed, broken in ((5, 0), (0, 5)):
+            with self.subTest(fixed=fixed):
+                show = self.study(*(("f1", "s1", e, fixed, broken, 5) for e in "abc"))["shows"][0]
+                self.assertEqual((self.loss(show, "without_narrow"), show["decision"]), ((None, None), "inconclusive"))
 
     def test_one_harmed_show_is_not_pooled_away(self):
         good = [(f"f{n}", f"s{n}", f"{n}{e}", 20, 0, 80) for n in range(4) for e in "ab"]
@@ -313,7 +335,7 @@ class PooledNames(unittest.TestCase):
     def test_without_names_nothing_is_known(self):
         got = self.study(("f1", "s1", "a", 0, 0, 0), ("f2", "s2", "b", 9, 0, 11))
         self.assertIsNone(got["pooled"]["net_95"])
-        self.assertEqual((got["shows"][0]["loss_pp"], got["shows"][0]["decision"]), (None, "inconclusive"))
+        self.assertEqual((self.loss(got["shows"][0]), got["shows"][0]["decision"]), ((None, None), "inconclusive"))
         self.assertEqual([s["narrow_episodes"] for s in got["shows"]], [1, 0])
         # A draw can hold only the franchise without names, and then it has no share.
         rows = [("f1", "s1", "a", 0, 0, 0), ("f2", "s2", "b", 9, 0, 91), ("f3", "s3", "c", 9, 0, 91)]

@@ -585,22 +585,36 @@ def pool_names(episodes, max_show_loss):
             "candidate_share": shares[1],
         }
 
-    shows = []
-    for show in sorted({place["show"] for place, _ in episodes}):
-        part = [e for e in episodes if e[0]["show"] == show]
-        report = row(part)[1]
-        # An episode with few names counts, but a percentage of a few names must not judge its show.
-        sources = by_cluster([e for e in part if e[1]["occurrences"] >= FEW_NAMES], "source")
+    def judge(part):
+        """The loss of a show over these episodes, and what its interval says about the limit."""
+        sources = by_cluster(part, "source")
+        occurrences, net = map(sum, zip(*sources, strict=True)) if sources else (0, 0)
         ends = interval(sources, loss)
         decision = "inconclusive"
         if ends and ends[0] > max_show_loss:
             decision = "worse"
         elif ends and ends[1] <= max_show_loss:
             decision = "clear"
-        point = loss(*map(sum, zip(*sources, strict=True))) if sources else None
-        shows.append(
-            {"show": len(shows) + 1, **report, "loss_pp": shown(point), "loss_95": shown(ends), "decision": decision}
-        )
+        return {
+            "episodes": len(part),
+            "occurrences": occurrences,
+            "loss_pp": shown(loss(occurrences, net)),
+            "loss_95": shown(ends),
+            "decision": decision,
+        }
+
+    shows = []
+    for show in sorted({place["show"] for place, _ in episodes}):
+        part = [e for e in episodes if e[0]["show"] == show]
+        # A few names can hide a loss elsewhere in the show, and a loss can hide in the episodes with few names.
+        wide, every = judge([e for e in part if e[1]["occurrences"] >= FEW_NAMES]), judge(part)
+        decision = "inconclusive"
+        if wide["loss_95"] and "worse" in (wide["decision"], every["decision"]):
+            decision = "worse"
+        elif wide["decision"] == every["decision"] == "clear":
+            decision = "clear"
+        both = {"without_narrow": wide, "all_episodes": every}
+        shows.append({"show": len(shows) + 1, **row(part)[1], **both, "decision": decision})
     counts, report = row(episodes)
     franchises = by_cluster(episodes, "franchise")
     net = interval(franchises, lambda n, net: net)
