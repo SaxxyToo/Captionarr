@@ -1,12 +1,13 @@
-# Install from source
+# Install from source and in a container
 
-How to get a working development installation on a Linux machine, and how to tell that it works. Nothing here
-creates a release: there is no image, no service unit and no upgrade path yet, and [the roadmap](ROADMAP.md)
-carries those under C41. This page is the part that exists today.
+How to get a working development installation on a Linux machine, from source or from the local container image,
+and how to tell that it works. Nothing here creates a release: no image is published, and there is no service unit
+or upgrade path yet; [the roadmap](ROADMAP.md) carries those under C41. This page is the part that exists today.
 
-Every command and every number below was run on 24 and 25 December 2026, on a Linux host with Python 3.13.5 and
-FFmpeg 7.1.6. The two model entries marked **loaded and heard** were fetched, verified, loaded through
-`captionarr/whisper.py` and given audio; the third was fetched and verified but not loaded here.
+Every source command and every number below was run on 24 and 25 December 2026, on a Linux host with Python 3.13.5
+and FFmpeg 7.1.6. The container section was built and run on 25 December 2026 in a one-shot container with no
+network and the model mounted read-only. The two model entries marked **loaded and heard** were fetched, verified,
+loaded through `captionarr/whisper.py` and given audio; the third was fetched and verified but not loaded here.
 
 ## What has to be there
 
@@ -171,6 +172,44 @@ exit status.
 The folder given to the tool must be new or from an earlier run of the same episode. For another video, use a
 new folder.
 
+## Run in a container
+
+The repository carries a `Dockerfile` with two targets — `cpu` (the default, and the last stage) and `gpu` — and
+a `compose.yaml`. No image is published yet, so build it from a clone. No model is in any image: models live in
+the `/models` volume, and `provision_model.py` is still the only code that uses the network.
+
+```sh
+docker build -t captionarr:cpu .
+mkdir -p models config media
+python3 -B tools/provision_model.py small --into models
+docker compose up -d
+docker compose ps
+```
+
+The healthcheck runs `python3 -B tools/check_install.py --state /config/state --model /models/$CAPTIONARR_MODEL`,
+with `CAPTIONARR_MODEL=small` by default; set it to the model you provisioned. The compose file mounts `./models`
+read-only, `./config` writable and `./media` read-only (change these with `CAPTIONARR_MODELS`, `CAPTIONARR_CONFIG`
+and `CAPTIONARR_MEDIA`) and sets `network_mode: none`.
+
+There is no long-running application service yet — C40 owns the API and UI — so the container keeps a
+`sleep infinity` command alive for the healthcheck and for `docker compose exec`:
+
+```sh
+docker compose exec captionarr python3 -B tools/check_install.py --model /models/small --state /config/state
+docker compose exec captionarr python3 -m tests.fixtures.episodes.generate /config/episodes
+docker compose exec captionarr python3 -B tools/demonstrate_episode.py \
+    /config/episodes/no-translation/episode.mkv /config/run --model /models/small
+```
+
+The last command ends `done`, exit status 0, on the same made-up episode as step 4. For a GPU machine,
+`docker build -t captionarr:gpu --target gpu .` adds `nvidia-cublas-cu12` and `nvidia-cudnn-cu12` (CUDA 12 and
+cuDNN 9); whether a GPU image is published is the owner's decision, and the commented lines in `compose.yaml`
+show how to select it.
+
+**What leaves the machine: nothing, until a provider is enabled.** The only network step on this page is
+`provision_model.py` fetching a model; the container runs with `network_mode: none`, and no telemetry, update
+check or remote call exists in the code. A remote speech provider (C61) is a separate, explicit opt-in and is off.
+
 ## Where things live
 
 | Path | Holds | Written to? |
@@ -182,7 +221,7 @@ new folder.
 
 ## Not here yet
 
-An image, a compose file and an Unraid template are C41's next slice, and two owner decisions come first: which
-models an installation offers by default, and whether a GPU image is published at all. Nothing on this page
-depends on either. The host this page was written on has no container runtime, so an image written there could
-not have been built or run — which is why there is not one.
+A published image, an Unraid template, releases and an upgrade path are still C41's work. Two decisions remain the
+owner's: which models an installation offers by default, and whether a GPU image is published at all. Nothing on
+this page depends on either. The CPU image above was built and run on a host with Docker 29.10.2; the GPU target
+is not run here, because that host has no GPU.

@@ -1,0 +1,47 @@
+# Captionarr from a clone: CPU image, three host paths, a healthcheck, no network.
+#
+#   docker build -t captionarr:cpu .   # or let `docker compose up -d` build it (target cpu)
+#   mkdir -p models config media
+#   python3 -B tools/provision_model.py small --into models     # the one network step, run on the host
+#   docker compose up -d
+#
+# The container has no network at runtime. There is no long-running application service yet (C40 owns
+# the API and UI), so the command keeps the container alive for the healthcheck and for `docker compose
+# exec`; run the tools through it, for example:
+#
+#   docker compose exec captionarr python3 -B tools/check_install.py \
+#       --model /models/small --state /config/state
+#   docker compose exec captionarr python3 -B tools/demonstrate_episode.py \
+#       /config/episodes/no-translation/episode.mkv /config/run --model /models/small
+
+services:
+  captionarr:
+    build:
+      context: .
+      target: cpu
+    image: captionarr:cpu
+    command: ["sleep", "infinity"]
+    restart: unless-stopped
+    network_mode: none
+    environment:
+      CAPTIONARR_MODEL: ${CAPTIONARR_MODEL:-small}
+    volumes:
+      - ${CAPTIONARR_MODELS:-./models}:/models:ro
+      - ${CAPTIONARR_CONFIG:-./config}:/config
+      - ${CAPTIONARR_MEDIA:-./media}:/media:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -B tools/check_install.py --state /config/state --model /models/${CAPTIONARR_MODEL:-small}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
+
+    # NVIDIA: this host has no GPU, and publishing a GPU image is still the owner's decision. To try it
+    # on a machine with the NVIDIA Container Toolkit, build the gpu target and change the service to:
+    #
+    # build:
+    #   context: .
+    #   target: gpu
+    # image: captionarr:gpu
+    # gpus: all
+    # (or the Unraid Nvidia-Driver plugin with --runtime=nvidia; keep network_mode: none)
