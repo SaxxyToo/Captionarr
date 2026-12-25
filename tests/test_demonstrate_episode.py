@@ -320,7 +320,7 @@ class Demonstration(unittest.TestCase):
 
         self.assertEqual(self.go("names", terms=terms(*given), hearing=hearing), "done")
         self.assertEqual((asked, named.heard), ([["Orrin", "Vess"]], 1))
-        self.assertEqual(self.of("names"), [{"translations": 1, "terms": 3, "chosen": 2, "common": 0,
+        self.assertEqual(self.of("names"), [{"translations": 1, "terms": 3, "chosen": 2, "common": 0, "other_lines": 0,
                                              "sources": {"wiki_metadata": 1, "approved_community": 1}}])  # fmt: skip
         self.assertEqual(self.of("repair"), [{"decisions": 4, "replaced": 1}])
         self.assertEqual(self.subtitle.read_text("utf-8").count("Orrin"), 1)
@@ -333,6 +333,26 @@ class Demonstration(unittest.TestCase):
                 self.assertEqual([n["chosen"] for n in self.of("names")], [0])
                 self.assertEqual(self.of("repair"), [{"decisions": 0, "replaced": 0}])
                 self.assertNotIn("Orrin", self.subtitle.read_text("utf-8"))
+
+    def test_the_translations_of_other_episodes_are_read_from_files(self):
+        one, two, bad = (self.root / name for name in ("one.ass", "two.SRT", "empty.ass"))
+        one.write_text(styled(("Signs", 1, 2, "Vess Inn")), "utf-8")
+        two.write_text("1\n00:00:01,000 --> 00:00:02,000\nThe orrin, please.\n", "utf-8")
+        bad.write_text(render.HEADER, "utf-8")
+        others = tool._others([str(one), str(two)])
+        self.assertTrue({"Vess Inn", "The orrin, please."} <= set(others))
+        here, asked = glossary.Scope(series="s"), []
+        terms = glossary.resolve([glossary.Spelling(t, t, "wiki_metadata", here) for t in ("Orrin", "Vess")], [], here)
+        self.assertEqual(self.go("names", terms=terms, others=others,
+                                 hearing=lambda chosen: asked.append(chosen) or Named()), "done")  # fmt: skip
+        self.assertEqual(asked, [["Vess"]])
+        self.assertEqual([(n["common"], n["other_lines"]) for n in self.of("names")], [(1, len(others))])
+        for path in (bad, self.root / "missing.ass", self.made / "names.mkv"):
+            with self.subTest(path.name), self.assertRaises(tool.Held):
+                tool._others([str(one), str(path)])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            with mock.patch("sys.argv", ["x", "v", "f", "--model", "m", "--others", str(one)]):
+                tool.main()
 
     def test_a_glossary_file_is_read_with_the_personal_choices(self):
         path, here = self.root / "glossary.json", glossary.Scope(series="s", season=1)

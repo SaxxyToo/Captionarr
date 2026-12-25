@@ -1,7 +1,7 @@
 """One episode from import to playback, on a copy. The demonstration that ends M2, and not a way to run a library.
 
     python3 tools/demonstrate_episode.py VIDEO FOLDER --model SPEECH_MODEL [--video] [--signs]
-                                         [--names NAMES | --glossary GLOSSARY]
+                                         [--names NAMES | --glossary GLOSSARY [--others TRANSLATION ...]]
 
 VIDEO is only read. Its copy, the database and every output are in FOLDER, which has to be new or from an earlier run.
 Running it again shows what is not done twice, and running it with another VIDEO shows what a new cut does.
@@ -83,10 +83,11 @@ class Job:
 class Episode:
     """What is known about the video at one path while its outputs are made."""
 
-    def __init__(self, store, video, recognizer, trace, layout, signs_too=False, named=None, terms=(), hearing=None):
+    def __init__(self, store, video, recognizer, trace, layout, signs_too=False, named=None, terms=(), hearing=None,
+                 others=()):  # fmt: skip
         self.store, self.video, self.recognizer, self.named = store, os.path.abspath(video), recognizer, named
         self.trace, self.signs_too, self.top = trace, signs_too, None
-        self.terms, self.hearing = terms, hearing
+        self.terms, self.hearing, self.others = terms, hearing, others
         self.seen = observe(self.video)
         self.layout = layout or (render.Layout(fps=self.seen.fps) if self.seen.fps else render.Layout())
         found = store.record(self.video, self.seen)
@@ -124,11 +125,11 @@ class Episode:
     def names(self, verdicts):
         """Chooses the names for the second hearing by the translations. Without any there is no second hearing."""
         read = [signs.read(t, self.seen.picture.start) for t in captions.translated(self.video, verdicts).values()]
-        found = names.hint(self.terms, [x.text for one in read for x in (*one.lines, *one.others)])
+        found = names.hint(self.terms, [x.text for one in read for x in (*one.lines, *one.others)], self.others)
         self.named = self.hearing([n.text for n in found.names]) if found.names else None
         sources = Counter(source for n in found.names for source in {t.source for t in n.terms})
         self.trace("names", translations=len(read), terms=len(self.terms), chosen=len(found.names),
-                   sources=sources, common=len(found.common))  # fmt: skip
+                   sources=sources, common=len(found.common), other_lines=len(self.others))  # fmt: skip
 
     def signs(self, verdicts):
         """Keeps the signs and lyrics of the translated track that has the most. Without any the file is as it was."""
@@ -281,7 +282,7 @@ def playback(video, subtitle, trace) -> None:
 
 
 def run(store, video, recognizer, trace, *, layout=None, videos=None, signs_too=False, named=None,
-        terms=(), hearing=None) -> str:  # fmt: skip
+        terms=(), hearing=None, others=()) -> str:  # fmt: skip
     """Makes the subtitles of one video, beside it, and answers "done" or the reason why something is not there.
 
     An explicit layout overrides the average picture rate. Unknown rates use the default layout.
@@ -289,13 +290,14 @@ def run(store, video, recognizer, trace, *, layout=None, videos=None, signs_too=
     ``named`` is a recogniser with names, for a second hearing that may correct the first at a name. It is off too, and
     says nothing about a subtitle that is there already. Instead of it, ``terms`` are what ``glossary.resolve`` gave for
     this episode, and ``hearing`` makes such a recogniser from the names of them that a translation has.
+    ``others`` are the lines of the translations of the show's other episodes.
     ``videos`` is a folder for a second copy of the video with the subtitle inside. A failure leaves what was published
     before. Whether that still belongs to this video is in the trace and in the store, and never assumed."""
     video, result = os.path.abspath(video), "done"
     jobs.recover(store)
     publish.recover(store)
     try:
-        episode = Episode(store, video, recognizer, trace, layout, signs_too, named, terms, hearing)
+        episode = Episode(store, video, recognizer, trace, layout, signs_too, named, terms, hearing, others)
         found = sound.settle(store, episode.source, video, episode.seen)
         trace("select", kinds=[s.kind for s in found.streams], outputs=len(found.outputs), question=found.question)
         if found.question:
@@ -354,6 +356,18 @@ def _terms(store, path):
     return glossary.resolve(spellings, glossary.choices(store), glossary.Scope(**given["episode"]))
 
 
+def _others(paths):
+    """The lines of these subtitle files. One that cannot be read is an error, not one without words."""
+    lines = []
+    for path in paths:
+        text = captions._texts(path, [0]).get(0) if path.lower().endswith(captions.TEXT_FILES) else None
+        found = signs.read(text or "")
+        if not (found.lines or found.others):
+            raise Held("other_translation_unreadable")
+        lines += [x.text for x in (*found.lines, *found.others)]
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("video")
@@ -364,7 +378,12 @@ def main():
     again = parser.add_mutually_exclusive_group()
     again.add_argument("--names", help="JSON list of the names of this episode, to hear it once more with them")
     again.add_argument("--glossary", help='JSON with "episode", a scope, and "spellings". The translation chooses')
+    parser.add_argument("--others", nargs="+", default=(), metavar="TRANSLATION",
+                        help="subtitle files that translate the show's other episodes, never captions of the dub"
+                        ". With --glossary, their ordinary words are not sent as names")  # fmt: skip
     a = parser.parse_args()
+    if a.others and not a.glossary:
+        parser.error("--others needs --glossary")
     began = time.monotonic()
 
     def trace(step, **found):
@@ -380,7 +399,8 @@ def main():
             if a.names:
                 named = Whisper(a.model, names=json.loads(pathlib.Path(a.names).read_text("utf-8")))
             result = run(store, sample, Whisper(a.model), trace, videos=videos, signs_too=a.signs, named=named,
-                         terms=terms, hearing=lambda chosen: Whisper(a.model, names=chosen))  # fmt: skip
+                         terms=terms, others=_others(a.others),
+                         hearing=lambda chosen: Whisper(a.model, names=chosen))  # fmt: skip
     except Exception as error:  # noqa: BLE001 - as above
         result = getattr(error, "reason", None) or type(error).__name__
     trace("result", result=result)
