@@ -178,11 +178,20 @@ def score(folder) -> dict:
         shows.setdefault(key["show"], Counter()).update(_judged(key, sheet))
         second = folder / f"{name}.second.json"
         if second.exists():
-            first = {row["n"]: row for row in sheet}
-            for row in json.loads(second.read_text("utf-8")):
-                if row["answer"] not in ANSWERS or row["text"] != first.get(row["n"], {}).get("text"):
-                    raise Refused("a second sheet has another line, or no known answer")
-                agree.update(lines=1, same=row["answer"] == first[row["n"]]["answer"])
+            remaining = {row["n"]: row for row in sheet}
+            answers = json.loads(second.read_text("utf-8"))
+            if not isinstance(answers, list):
+                raise Refused("a second sheet must be a list of answers")
+            for row in answers:
+                number = row.get("n") if isinstance(row, dict) else None
+                first = remaining.pop(number, None) if type(number) is int else None
+                if first is None or row.get("answer") not in ANSWERS:
+                    raise Refused("a second sheet repeats a line, has another line, or has no known answer")
+                if row.get("text") != first["text"] or any(
+                    type(row.get(k)) not in (int, float) or row[k] != first[k] for k in ("start", "end")
+                ):
+                    raise Refused("a second sheet has different times or text")
+                agree.update(lines=1, same=int(row["answer"] == first["answer"]))
     if not shows:
         raise Refused("there is no key in this folder")
     total, rng, names = sum(shows.values(), Counter()), random.Random(SEED), sorted(shows)

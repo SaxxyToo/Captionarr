@@ -167,10 +167,34 @@ class Scoring(unittest.TestCase):
         self.assertEqual(counted["by_show"]["A"]["lines"], {"sign": 20, "lyric": 20, "dialogue": 80, "doubtful": 0})
         self.assertEqual(score(self.folder)["episodes"], 9)
 
+    def test_second_answers_must_be_for_distinct_original_events(self):
+        row = self.episode("A1", {"sign": 1})[0]
+        path = self.folder / "A1.second.json"
+        invalid = (
+            [row] * 10, [row, dict(row, answer="spoken")], [dict(row, n=False)], [dict(row, n=1)],
+            [dict(row, start=row["start"] + 30)], [dict(row, end=row["end"] + 30)],
+            [{k: v for k, v in row.items() if k != "start"}], [dict(row, answer="")],
+            [dict(row, start=False)], [None], {},
+        )
+        for case, rows in enumerate(invalid):
+            with self.subTest(case=case):
+                path.write_text(json.dumps(rows))
+                with self.assertRaises(Refused) as error:
+                    score(self.folder)
+                self.assertNotIn(PRIVATE, str(error.exception))
+
+    def test_one_answer_from_the_second_judge_gives_integer_counts(self):
+        row = self.episode("A1", {"sign": 1})[0]
+        for answer, same in (("sign", 1), ("spoken", 0)):
+            (self.folder / "A1.second.json").write_text(json.dumps([dict(row, answer=answer)]))
+            counts = score(self.folder)["second_judge"]
+            self.assertEqual(counts, {"lines": 1, "same": same})
+            self.assertIs(type(counts["same"]), int)
+
     def test_the_second_judge_is_compared_and_decides_nothing(self):
         sheet = self.episode("A1", {"sign": 5})
         before = score(self.folder)
-        second = [sheet[0], {**sheet[1], "answer": "spoken"}]
+        second = [{**sheet[1], "answer": "spoken"}, sheet[0]]
         (self.folder / "A1.second.json").write_text(json.dumps(second))
         self.assertEqual(score(self.folder), before | {"second_judge": {"lines": 2, "same": 1}})
 
