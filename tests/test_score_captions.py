@@ -745,7 +745,8 @@ class CommandLine(unittest.TestCase):
         self.assertGreater(len(found), 50)
         for *path, key in found:
             changes = {"missing": lambda d, k: d.pop(k), "unknown": lambda d, k: d.update({f"{k}?": 1}),
-                       "text": lambda d, k: d.update({k: "1"})}  # fmt: skip
+                       "text": lambda d, k: d.update({k: "1"}), "true": lambda d, k: d.update({k: True}),
+                       "infinite": lambda d, k: d.update({k: float("inf")})}  # fmt: skip
             if key not in may_be_null:
                 changes["null"] = lambda d, k: d.update({k: None})
             for change, apply in changes.items():
@@ -758,9 +759,25 @@ class CommandLine(unittest.TestCase):
                     with self.subTest(field=".".join((*path, key)), change=change, place=name):
                         with self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
                             pool(order)
-        for marks in ([1, 0], [1, 0, 0, 0], [1, 0, None]):
+        for marks in ([1, 0], [1, 0, 0, 0], [1, 0, None], [1, 0, False], [1, 0, 0.5]):
             with self.subTest(marks=marks), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
                 pool([whole | {"commas": marks}])
+        for speed in (True, float("nan"), "13"):
+            with self.subTest(speed=speed), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                pool([whole | {"layout": whole["layout"] | {"characters_per_second": [13.5, speed]}}])
+        for wrong in (0.5, 1.0):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(InvalidInput, "^not_a_score$"):
+                pool([whole | {"words": whole["words"] | {"wrong": wrong}}])
+        halves = whole["agreement"] | {"offset_ms": -612.5, "drift_ms": 40.5}
+        self.assertEqual(pool([whole | {"agreement": halves}])["caption_agreement"]["moved_episodes"], 1)
+
+    def test_a_number_without_end_gives_no_result(self):
+        path, report = self.root / "huge.json", json.loads(self.score("delivered").stdout)
+        report["counts"]["agreement"]["offset_ms"] = "HUGE"
+        for number in ("1e999", "NaN", "1" + 400 * "0"):
+            with self.subTest(number=number[:5]):
+                path.write_text(json.dumps(report).replace('"HUGE"', number), encoding="utf-8")
+                self.refused(self.run_tool("pool", path), "not_a_score")
 
     def test_pooling_requires_layout_fields_even_when_fps_is_unknown(self):
         first, second = self.root / "first.json", self.root / "second.json"
