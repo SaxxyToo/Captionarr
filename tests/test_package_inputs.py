@@ -518,6 +518,57 @@ class HiddenReference(unittest.TestCase):
         remux(source, video, *inputs)
         self.refused("shorter than it claims", video)
 
+    def test_a_picture_that_claims_more_than_it_delivers_is_refused(self):
+        # Codex's case: the picture's own tag says more than its packets contain, and the sound is intact. Two
+        # seconds is under the tail allowance, so only a stream's own claim can catch it.
+        video, real = self.built["stereo"]["video"], tool.probe
+        picture = tool.picture_seconds(video, PICTURE)
+
+        def overstated(path):
+            info = real(path)
+            for s in info["streams"]:
+                if s["codec_type"] == "video":
+                    s.setdefault("tags", {})["DURATION"] = f"00:00:{picture + 2:09.6f}"
+            return info
+
+        with mock.patch.object(tool, "probe", overstated):
+            self.refused("shorter than it claims", video)
+
+    def test_sound_that_claims_more_than_it_delivers_is_refused(self):
+        # Claude's case: a copy cut at its end loses both streams, so the sound stops short of its own claim too.
+        video, real = self.built["stereo"]["video"], tool.probe
+
+        def overstated(path):
+            info = real(path)
+            for s in info["streams"]:
+                if s["codec_type"] == "audio":
+                    heard = tool.picture_seconds(path, s["index"])
+                    s.setdefault("tags", {})["DURATION"] = f"00:00:{heard + 2:09.6f}"
+            return info
+
+        with mock.patch.object(tool, "probe", overstated):
+            self.refused("shorter than it claims", video)
+
+    def test_a_length_no_stream_states_must_be_explained_by_the_sound(self):
+        # Codex's case: no DURATION tags at all, so the container's length is all there is, and it says more than the
+        # packets contain. Nothing in the file accounts for the difference, so it is not a tail.
+        video, real = self.built["stereo"]["video"], tool.probe
+
+        def untagged(path):
+            info = real(path)
+            for s in info["streams"]:
+                s.get("tags", {}).pop("DURATION", None)
+            info["format"]["duration"] = f"{tool.picture_seconds(path, PICTURE) + 2:.6f}"
+            return info
+
+        with mock.patch.object(tool, "probe", untagged):
+            self.refused("shorter than it claims", video)
+
+    def test_a_sound_that_keeps_its_promise_still_passes(self):
+        # the tail this change exists for: the sound says it ends later than the picture, and then does
+        video = self.outlasting("mkv")
+        self.package(video)
+
     def test_without_the_lengths_of_its_streams_the_length_of_the_file_counts(self):
         video, real = self.outlasting("mkv"), tool.probe
 

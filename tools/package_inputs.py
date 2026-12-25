@@ -36,6 +36,11 @@ NEAR_LIMIT = 0.9  # of the caption lines, with NEAR_WORDS of each in order. Tran
 NEAR_WORDS = 0.6
 OWN_LIMIT = 0.6  # of the translation's own lines. Only a few very short tracks go over it, and are refused
 MISSING_SECONDS = 1.0
+# How far the picture may end before the sound before the file is more likely broken than merely tailed. The
+# picture and the sound of a whole episode commonly differ by a second at the very end; a copy that lost part of
+# its picture differs by far more. One second caught the tails, so the two are told apart by size, not by which
+# stream stops first.
+TAIL_SECONDS = 3.0
 TEXT_CODECS = ("ass", "ssa", "subrip", "webvtt", "mov_text", "text")
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 PLACE = re.compile(r"\\an[1-9](?![0-9])|\\pos\(-?[0-9.]+,-?[0-9.]+\)")
@@ -105,6 +110,19 @@ def tagged_length(stream):
     """The length in the tags of a Matroska stream. MKVToolNix can add a language to the name of the tag."""
     tags = stream.get("tags", {})
     return tags.get("DURATION") or next((v for k, v in tags.items() if k.startswith("DURATION-")), None)
+
+
+def own_end(stream, matroska):
+    """What one stream says about where it ends, or ``None`` when the file states nothing for it.
+
+    Matroska counts from zero and carries the length in a tag; other files count from their own start and carry it in
+    the stream. Only a stream's own claim can say whether that stream was cut: the length of the whole file is a report
+    about all of them.
+    """
+    length = seconds(tagged_length(stream) if matroska else stream.get("duration"))
+    if not length:
+        return None
+    return length if matroska else (seconds(stream.get("start_time")) or 0.0) + length
 
 
 def claimed_end(info, picture):
@@ -297,8 +315,31 @@ def package(video, audio, translation, reference, input_dir, withheld_dir, speak
     pictures = [s for s in info["streams"] if s["codec_type"] == "video" and not s["disposition"]["attached_pic"]]
     if len(pictures) != 1:
         raise Refused("the episode needs exactly one picture stream")
-    if picture_seconds(video, pictures[0]["index"]) < claimed_end(info, pictures[0]) - MISSING_SECONDS:
-        raise Refused("the episode is shorter than it claims, so it is not a whole copy")
+    picture = picture_seconds(video, pictures[0]["index"])
+    matroska = "matroska" in info["format"]["format_name"]
+    # A stream that states its own length must last that long. This catches a picture whose packets were cut while
+    # its own metadata still claims more, and a copy cut at the end — where the sound stops short too, which is what
+    # tells a cut copy from a tail.
+    own = own_end(pictures[0], matroska)
+    if own is not None and picture < own - MISSING_SECONDS:
+        raise Refused(f"the picture is shorter than it claims by {own - picture:.1f}s, so it is not a whole copy")
+    reached = []  # how far each kept sound really runs, in seconds
+    for index in audio:
+        sound = pick(info, index, "audio", "audio")
+        heard = picture_seconds(video, sound["index"])
+        reached.append(heard)
+        said = own_end(sound, matroska)
+        if said is not None and heard < said - MISSING_SECONDS:
+            raise Refused(f"the sound is shorter than it claims by {said - heard:.1f}s, so it is not a whole copy")
+    # What remains is a tail, and a tail must be explained by the sound that is actually there. A file whose streams
+    # state no length falls back to the length of the whole file, so without this an invented container length would
+    # be forgiven as a tail that nothing accounts for.
+    shortfall = claimed_end(info, pictures[0]) - picture
+    explained = max(reached, default=0.0) - picture
+    if shortfall > TAIL_SECONDS or shortfall > max(0.0, explained) + MISSING_SECONDS:
+        raise Refused(
+            f"the picture is shorter than it claims by {shortfall:.1f}s, so it is not a whole copy"
+        )
     if has_picture_captions(video, pictures[0]["index"]):
         raise Refused("captions are hidden inside the picture itself")
     kept = [pictures[0], *(pick(info, i, "audio", "audio") for i in audio)]
