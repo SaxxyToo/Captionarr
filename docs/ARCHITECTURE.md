@@ -231,6 +231,18 @@ Render after repair. Persist speech time separately from screen time. Generate d
 
 `captionarr/render.py` (C23) is that step. It takes the heard words, with the readings that the repair step chose, and keeps the numbers and times of the transcript words that each piece of text stands for. It groups the text into cues in one pass, times them in one pass and returns the ASS bytes. It writes nothing. `render.revision(layout)` names the renderer, its break weights and the layout, and is the `render` stage of an export revision. A recognizer can split a word, such as "five" and "-star". It stores the second piece without a leading space, and `recognition.joined` finds it. Such pieces are shown as one word, up to the width of a line and seven seconds. Another width gives other cues from the same words and speech times. The cue-to-word map comes back with every cue; storing it follows when the editor needs it.
 
+### Signs and lyrics
+
+`captionarr/signs.py` (C36) shows the signs and lyrics of a translated track as plain text at the top, by [decision 0009](decisions/0009-presentation-priority.md). **Nothing in the application calls it yet.** It reads and writes no file.
+
+- **Which lines.** `read` takes a track as FFmpeg writes it. The name of a style decides first, such as "Signs" or "OP". Then a music note or marked syllables mean a lyric, and an exact place means a sign, unless at least half of the texts have one. A line that is only at the top can be dialogue, so it is counted as doubtful and not shown. Romaji and Japanese lines, drawings and the single letters of typeset text are left out and counted. Copies of a sign, for its shadow or each frame, become one.
+- **Where.** `place` has four rows of 42 characters at the top, and dialogue keeps two lines at the bottom, so they cannot meet. Signs go first, then lyrics. A line takes the highest rows that are free for its whole time. If there are none it loses time at one end, but keeps at least a second. Otherwise it is left out. Every such change is returned with its reason.
+- **Lyrics that were heard.** If at least half the words of a lyric are in the dialogue at that moment, in order, only the dialogue is shown.
+- **The file.** `ass` adds two styles and the new events behind the dialogue. The dialogue lines stay byte for byte the same, and without signs so does the whole file.
+- **Without a translation** there is nothing at the top. **SRT** has no place for a second text, so it holds dialogue only.
+
+**Limits.** The words that decide on a style are a guess from common names and are not measured on real tracks. A sign without any of these marks is taken for dialogue of the translation, and is not counted.
+
 ### Before offering ASS to the publisher (C24)
 
 Call `validation.check` with the selected track, finished transcript and repair IDs, layout, voices, picture duration, candidate bytes and a fresh planner decision for that revision. Only a render plan can advance. An interrupted write goes through reconciliation and a missing restorable export through restore. A hold leaves the destination and recovery evidence intact. Show the planner’s visibility separately so an incompatible or unknown file is never offered as a verified fallback.
