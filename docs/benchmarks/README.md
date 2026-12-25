@@ -74,7 +74,7 @@ These decide whether an idea is worth building. They use shows already used for 
 
 | Record | Question | Episodes | Outcome |
 | --- | --- | --- | --- |
-| [Starts from the sound](2026-12-25-sound-starts.md) | Does skipping the quiet beginning of a word help on shows that had no part in it? | 8 drawn from 2 unused shows, 8 scored | Passes. Starts 46.39% to 78.27%, ends 66.73% to 74.24%, fast cards 4.76% to 6.02%. Blind playback is still open |
+| [Starts from the sound](2026-12-25-sound-starts.md) | Does skipping the quiet beginning of a word help on shows that had no part in it? | 8 drawn from 2 unused shows, 8 scored | Passes. Starts 46.39% to 78.27%, ends 66.73% to 74.24%, fast cards 4.76% to 6.02%. The default since 25 December 2026 by the owner's decision; the blind playback was stopped without a verdict |
 
 ## Reviewed comparisons
 
