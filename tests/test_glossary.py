@@ -208,6 +208,73 @@ class InRepair(Fresh):
             self.assertEqual([r.text for r in readings(self.store, transcript, decided)], text)
 
 
+class Linked(unittest.TestCase):
+    """The table of decision 0011 for entries that share a name. ``read`` stands in for the reader of C65."""
+
+    WIDE = {"id": "gl-1", "name": "nm-1", "term": "Orrin", "scope": ALL}
+    NARROW = {"id": "gl-2", "name": "nm-1", "term": "Orryn", "scope": SECOND}
+    FIRST = Scope(franchise="f", series="s", season=1)
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = st.Store(pathlib.Path(folder.name) / "state")
+        self.addCleanup(self.store.close)
+
+    def read(self, entries, episode=HERE):
+        way = {old: e["id"] for e in entries for old in e.get("supersedes", ())}
+        way |= {e["id"]: e["name"] for e in entries if "name" in e}
+        spellings = [said(e["term"], scope=e["scope"], name=e["id"]) for e in entries]
+        return resolve(spellings, choices(self.store), episode, successors=way)
+
+    def texts(self, *entries, episode=HERE):
+        return sorted((t.text, t.inherited) for t in self.read(entries, episode))
+
+    def alone(self, entry):
+        return {k: v for k, v in entry.items() if k != "name"}
+
+    def test_a_personal_franchise_spelling_holds_once_and_a_reset_shows_each_scope(self):
+        choose(self.store, Choice("Oren", ALL, name="gl-1"))
+        self.assertEqual(self.texts(self.WIDE, self.NARROW), [("Oren", "Orryn")])
+        self.assertEqual(self.texts(self.WIDE, self.NARROW, episode=self.FIRST), [("Oren", "Orrin")])
+        (term,) = self.read([self.WIDE, self.NARROW])
+        self.assertEqual([c.name for c in term.choices], ["gl-1"])  # the entry it was made with
+        self.assertEqual(reset(self.store, term.choices), 1)
+        self.assertEqual(self.texts(self.WIDE, self.NARROW), [("Orryn", "Orryn")])
+        self.assertEqual(self.texts(self.WIDE, self.NARROW, episode=self.FIRST), [("Orrin", "Orrin")])
+
+    def test_without_the_field_every_entry_stands_alone_whatever_its_spelling(self):
+        choose(self.store, Choice("Oren", ALL, name="gl-1"))
+        same = {**self.NARROW, "term": "Orrin"}
+        for other in (self.alone(same), {**same, "name": "nm-2"}):
+            self.assertEqual(self.texts(self.alone(self.WIDE), other), [("Oren", "Orrin"), ("Orrin", "Orrin")])
+
+    def test_two_linked_choices_are_both_kept_and_part_again_on_a_rollback(self):
+        apart = self.alone(self.WIDE), self.alone(self.NARROW)
+        for wide, narrow, holds in ((ALL, SECOND, "narrow"), (ALL, ALL, "narrow"), (SECOND, ALL, "wide")):
+            with self.subTest(wide=wide, narrow=narrow):
+                choose(self.store, Choice("wide", wide, name="gl-1"))
+                choose(self.store, Choice("narrow", narrow, name="gl-2"))
+                before = self.texts(*apart)
+                self.assertEqual(before, [("narrow", "Orryn"), ("wide", "Orrin")])
+                (term,) = self.read([self.WIDE, self.NARROW])
+                self.assertEqual((term.text, {c.text for c in term.choices}), (holds, {"wide", "narrow"}))
+                self.assertEqual(self.texts(*apart), before)
+                reset(self.store, choices(self.store))
+
+    def test_a_choice_follows_a_replaced_entry_to_its_name(self):
+        choose(self.store, Choice("Oren", ALL, name="gl-1"))
+        new = {**self.WIDE, "id": "gl-9", "term": "Orrine", "supersedes": ["gl-1"]}
+        self.assertEqual(self.texts(new, self.NARROW), [("Oren", "Orryn")])
+        self.assertEqual([c.name for c in choices(self.store)], ["gl-1"])
+
+    def test_the_choice_of_a_vanished_entry_waits_for_a_person_and_moves_nowhere(self):
+        choose(self.store, Choice("Oren", ALL, name="gl-1"))
+        gone, other = self.read([{**self.NARROW, "term": "Orrin"}])
+        self.assertEqual((gone.name, gone.text, gone.inherited, gone.flags), ("gl-1", "Oren", None, ("entry_gone",)))
+        self.assertEqual((other.text, other.choices), ("Orrin", ()))
+
+
 class Kept(unittest.TestCase):
     """Personal choices in the database."""
 

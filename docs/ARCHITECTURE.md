@@ -163,7 +163,7 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | Suggestion | Shown as unverified and never proposed for dialogue. Neither is a spelling that rests on a translation only |
 | Mishearing | Kept with the name, together with every weaker or replaced spelling. The next part looks for them |
 
-**Not here yet:** a screen or command for personal choices, reading a release file, and the hint that the recogniser gets. The caller has to say which spellings are about the same name. Release files have no field that links two entries for one name at different scopes, so that needs an answer before they are read.
+**Not here yet:** a screen or command for personal choices, reading a release file, and the hint that the recogniser gets. The caller has to say which spellings are about the same name. In a release file the [shared `name`](decisions/0011-community-glossary-files.md#one-name-several-entries) of its entries says so, and `successors` takes the way from an entry to it.
 
 ### Which names are in an episode
 

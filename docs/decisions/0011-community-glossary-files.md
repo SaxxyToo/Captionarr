@@ -1,6 +1,6 @@
 # 0011 · Community glossary release files and personal overrides
 
-Proposed with #78 (early decision) · 24 December 2026
+Proposed with #78 (early decision) · 24 December 2026 · The field `name` was added with #176 on 25 December 2026, as chosen by the owner
 
 **Context.** `PRODUCT.md` organises glossary features (entries with canonical/alternate names, pronunciation, locations, groups, terms, relationships, descriptions, episode relevance, mishearings, sources and review state; franchise defaults with series/season context; personal preference applied last with reset-to-inherited; source precedence: personal override → approved community spelling → official English dub spelling agreed across episodes → established wiki/metadata → official English localization → translation evidence → unverified suggestion needing review; resolve scope within a source class; local evidence never silently changes the shared dictionary; versioned files in a separate repository validated before activation; exclude dialogue, audio and private library details). C65 (M6) implements community glossary distribution; this note fixes the file contract and privacy boundary now so C30/C56/C65/C66 do not rework it later. No glossary code or data exists in the tree yet.
 
@@ -29,6 +29,7 @@ Entry (allowed keys only; required: `kind`, `id`, `term`, `scope`, `review`, `so
 | --- | --- | --- |
 | `kind` | yes | `"entry"` |
 | `id` | yes | stable opaque identifier within the release (`gl-<hex>`), never derived from private data; carries across releases and is what a personal override attaches to |
+| `name` | no | public identifier of the name that this entry is about (`nm-<hex>`), shared by all entries for the same name; see [One name, several entries](#one-name-several-entries) |
 | `term` | yes | canonical spelling, 1–120 characters, no newlines |
 | `alternates` | no | accepted other spellings (max 20, each ≤120 chars, no newlines) — left as written |
 | `mishearings` | no | wrong heard forms to correct (max 20, each ≤120 chars, no newlines) — used to propose review, not as accepted spellings; possessives and plurals (`Orrin's`, `Orrins`) are matched by the matching code and never listed here or in `alternates` |
@@ -52,6 +53,25 @@ Entry (allowed keys only; required: `kind`, `id`, `term`, `scope`, `review`, `so
 - Resolution order is `PRODUCT.md`'s, class first and scope within a class: personal override (most specific personal scope applied last) → approved community spelling → official English dub agreed across episodes → wiki/metadata → official localization → translation evidence → unverified suggestion requiring review. A **personal override wins at every community scope**: a personal spelling set for the whole franchise beats a community entry for season 2; a more specific personal override beats a broader personal one.
 - **Override identity survives spelling changes.** An override attached to an entry `id` keeps applying when a community release changes `term` (e.g. "Orrin" → "Oren") or when the entry moves through `supersedes`; it wins over the new spelling. An override for a term with no community entry matches by `scope` + `term`. If the entry disappears from a release, the override **stays in force** locally and is shown in review until the administrator resets it. Reset-to-inherited removes only the personal override and shows the inherited value from the active snapshot; update or rollback never rewrites or deletes a personal override.
 - A release update is a diff against the active snapshot: additions, changed spellings, deprecations and equally ranked conflicts are listed before activation; conflicting same-rank sources are shown together, the default is applied meanwhile, and the show glossary review shows both. A recognition-hint change is marked for a separate decoding decision (ARCHITECTURE) and never applied silently to delivered text; display-only corrections can be replayed to text. Before rebuilding older episodes the preview lists affected local shows/episodes and changed entries; nothing rebuilds until the administrator confirms.
+
+### One name, several entries
+
+An entry has one scope, so a name with a spelling for the whole franchise and another for one season needs two entries. Without a link they would be two names, and a personal spelling would replace only one of them. Entries with the same `name` are about one name.
+
+- **The identifier** is opaque and public. It is never made from a spelling or from private data. `nm-` and `gl-` never mix: a `name` that looks like an entry id, or an `id` that looks like a name, is refused.
+- **Nothing is inferred.** Two entries with the same `term` and no shared `name` stay two names. `related` and `supersedes` do not link names either.
+- **Without the field** an entry stands alone, so a file without any `name` works as before. It is an optional field, so the schema stays 1.
+- **Lookup only.** A personal override keeps the entry `id` it was made with, in the database and wherever it is shown or reset. The reader follows `supersedes` to the current entry and then takes its `name`, each time and from the active release. It never writes the result back.
+- **Refused before activation:** a circle in `supersedes`, and an entry that two others claim to replace, because an override could not follow it. The previous release stays active.
+- **In the build of a release:** two approved entries with one `name` and the same scope are listed as a conflict. So is an entry that replaces another and has a different `name`.
+
+| Case | Result |
+| --- | --- |
+| Franchise and season entry share a `name`, and there is a personal franchise spelling | One name. The personal spelling holds. A reset shows the season spelling in that season and the franchise spelling elsewhere |
+| Both entries have a personal spelling, and a release links them | Both are kept. The narrower one holds, and of equally narrow ones the newer. The update preview shows it |
+| A rollback takes the link away | Each personal spelling is back at its own entry |
+| An entry is replaced | The override follows it to the new entry and to that entry's `name` |
+| An entry disappears without a successor | Its override stays in force and is shown for review. It does not move to another entry, also not to one with the same spelling |
 
 ### Integrity, activation, failure and rollback
 
@@ -80,6 +100,6 @@ No dialogue or transcript text, no subtitle/ASS/SRT content or quotes from episo
 
 ```json
 {"kind":"header","format":"captionarr-glossary/1","schema":1,"release":"2026-12-24.001","created":"2026-12-24","entry_count":2,"previous_release":null}
-{"kind":"entry","id":"gl-0001","term":"Orrin","alternates":["Oren"],"mishearings":["Orin"],"scope":{"series":"synthetic-show-1","season":1},"category":"character","sources":[{"class":"approved_community","ref":"synthetic-review-1","agreement":3}],"review":{"state":"approved","reviewed_at":"2026-12-23"}}
+{"kind":"entry","id":"gl-0001","name":"nm-0001","term":"Orrin","alternates":["Oren"],"mishearings":["Orin"],"scope":{"series":"synthetic-show-1","season":1},"category":"character","sources":[{"class":"approved_community","ref":"synthetic-review-1","agreement":3}],"review":{"state":"approved","reviewed_at":"2026-12-23"}}
 {"kind":"entry","id":"gl-0002","term":"Sable Harbor","alternates":["Sable Harbour"],"scope":{"franchise":"synthetic-franchise-1"},"category":"place","sources":[{"class":"wiki_metadata","ref":"synthetic-wiki-1"}],"review":{"state":"suggested","reviewed_at":"2026-12-23"},"flags":[{"flag":"needs_review","reason":"single metadata source"}]}
 ```
