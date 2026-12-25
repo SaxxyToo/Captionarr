@@ -94,6 +94,9 @@ class Validation(Fresh):
         self.assertEqual(self.check(top=top).reason, "invalid_output")  # announced, and not in the file
         self.assertEqual(self.check(data=data.replace(b"Bakery", b"Banker"), top=top).reason, "invalid_output")
         self.assertEqual(self.check(data=data, top=top, format="srt").reason, "invalid_format")
+        silent = self.heard(words=[])
+        alone = signs.ass([], signs.place(found.lines, [], 20)[0])
+        self.assertEqual(self.check(transcript=silent, data=alone, top=top).reason, "coverage")  # signs are no speech
         other = self.store.record(self.root / "other.mkv", video(picture="again")).source
         for wrong in (99, True, "1", signs.keep(self.store, other, 0, found)):
             self.assertEqual(self.check(data=data, top=wrong).reason, "missing_input")

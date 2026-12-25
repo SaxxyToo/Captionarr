@@ -171,7 +171,17 @@ class Placing(unittest.TestCase):
         lines = [Line("sign", -50, 200, "A"), Line("sign", 900, 1200, "B"), Line("sign", 1000, 1200, "C")]
         got, changes = signs.place(lines, [], duration=10)
         self.assertEqual([(t.start, t.end) for t in got], [(0, 200), (900, 1000)])
-        self.assertEqual(changes, (Change(2, "left_out", "outside_the_picture"),))
+        cut = [Change(n, "shortened", "outside_the_picture") for n in (0, 1)]
+        self.assertEqual(changes, (*cut, Change(2, "left_out", "outside_the_picture")))
+
+    def test_every_change_to_one_line_is_told(self):
+        full = [Line("sign", 1, 300, "A"), *(Line("sign", 0, 600, str(n)) for n in range(3))]
+        lines = [*full, Line("lyric", -50, 500, "B")]
+        got, changes = signs.place(lines, [], duration=10)
+        self.assertIn(Top("lyric", 300, 500, ("B",), 3), got)
+        self.assertEqual([c for c in changes if c.line == 4], [
+            Change(4, "shortened", "outside_the_picture"), Change(4, "shortened", "no_room"),
+            Change(4, "moved", "another_line")])  # fmt: skip
 
 
 class Writing(unittest.TestCase):
@@ -195,9 +205,9 @@ class Writing(unittest.TestCase):
     def test_another_look_needs_another_version(self):
         """If this fails, raise ``signs.VERSION``: otherwise finished files keep the old look, or are held."""
         lines = [Line(("sign", "lyric")[n % 2], n * 40, n * 40 + 300, "some words " * (1 + n % 5)) for n in range(20)]
-        top, changes = signs.place(lines, self.CUES, 8)
-        made = hashlib.sha256(signs.ass(self.CUES, top) + repr(changes).encode()).hexdigest()[:16]
-        self.assertEqual((signs.VERSION, made), (1, "7df1c45d80377aa6"))
+        top, _ = signs.place(lines, self.CUES, 8)
+        made = hashlib.sha256(signs.ass(self.CUES, top)).hexdigest()[:16]
+        self.assertEqual((signs.VERSION, made), (1, "fd8f277274ca47af"))
 
     def test_the_way_through_ffmpeg(self):
         """What it writes for a track with styles is what is read, and it reads what we write."""

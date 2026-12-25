@@ -220,7 +220,8 @@ def place(
     """Signs first and then lyrics, each as high as there is room for its whole time.
 
     Where there is none, a line loses time at one end, and it is left out if less than ``LEAST`` would remain. A lyric
-    that the dialogue holds already is left out. ``duration`` is the length of the picture in seconds."""
+    that the dialogue holds already is left out. One line can have several changes. ``duration`` is the
+    length of the picture in seconds."""
     limit = None if duration is None else int(duration * 100)
     taken: list[list[tuple[int, int]]] = [[] for _ in range(ROWS)]
     top, changes = [], []
@@ -246,9 +247,11 @@ def place(
             if (a, b) != (start, end) and b - a < LEAST:
                 changes.append(Change(n, "left_out", "no_room"))
                 continue
+            if (start, end) != (line.start, line.end):
+                changes.append(Change(n, "shortened", "outside_the_picture"))
             if (a, b) != (start, end):
                 changes.append(Change(n, "shortened", "no_room"))
-            elif row:
+            if row:
                 changes.append(Change(n, "moved", "another_line"))
             for r in taken[row : row + len(rows)]:
                 r.append((a, b))
