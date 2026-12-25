@@ -5,8 +5,8 @@ order is the one of PRODUCT.md. A personal choice stands above everything and is
 so taking it away shows what lies below it.
 
 Only the personal choices are stored, with ``choose`` and ``reset``. They are private and never leave the database.
-Nothing here changes dialogue: a known mishearing becomes a candidate for ``repair``, where it has to be chosen. Which
-spellings are about the same name is for the caller to say.
+Nothing here changes dialogue: ``names`` finds the spellings in a transcript, and ``repair`` lets a chooser decide.
+Which spellings are about the same name is for the caller to say.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import time
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
-from .repair import Candidate, _storable
+from .repair import _storable
 from .store import Store, _writing
 
 CLASSES = (
@@ -215,16 +215,6 @@ def _term(name: str | None, mine: list[Choice], here: list[Spelling], *, gone: b
         name, first.text, first.source, first.scope, inherited, tuple(_flags(here)), tuple(mine), tuple(others),
         tuple(accepted), tuple(wrong), tuple(flags),
     )  # fmt: skip
-
-
-def candidates(terms: Iterable[Term], heard: str) -> tuple[Candidate, ...]:
-    """What these heard words could be instead, for ``repair`` to choose from. Nothing is replaced here.
-
-    A right form of any name stays as it is, also if it is a known mishearing of another one."""
-    usable = [t for t in terms if t.source not in NEVER_PROPOSED]
-    if any(heard == t.text or heard in t.accepted for t in usable):
-        return ()
-    return tuple(dict.fromkeys(Candidate(t.text, "glossary") for t in usable if heard in t.misheard))
 
 
 # --- personal choices -------------------------------------------------------------------------------------------------

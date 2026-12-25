@@ -161,9 +161,25 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | Equal sources that differ | Flagged as a conflict. Equal means the same class and equally narrow, also if one names the show and the other its community. Dub captions of more episodes go first. Otherwise the order of the alphabet decides, only so that the answer is the same every time |
 | Dub and wiki differ | Both are given and flagged. A personal choice or an approved community entry has settled it |
 | Suggestion | Shown as unverified and never proposed for dialogue. Neither is a spelling that rests on a translation only |
-| Mishearing | `candidates()` gives what the words could be instead, for the chooser above. A right form of any name is left alone |
+| Mishearing | Kept with the name, together with every weaker or replaced spelling. The next part looks for them |
 
-**Not here yet:** a screen or command for personal choices, reading a release file, and finding names in a transcript, with possessives and plurals. The caller has to say which spellings are about the same name. Release files have no field that links two entries for one name at different scopes, so that needs an answer before they are read.
+**Not here yet:** a screen or command for personal choices, reading a release file, and the hint that the recogniser gets. The caller has to say which spellings are about the same name. Release files have no field that links two entries for one name at different scopes, so that needs an answer before they are read.
+
+### Which names are in an episode
+
+[`captionarr/names.py`](../captionarr/names.py) looks for the spellings that hold for an episode in the words that were heard. It reads only what it is given, so the same words and spellings always give the same answer, without a network. It changes nothing.
+
+| Part | Rule |
+| --- | --- |
+| Found | Every name that is in the words, with its source, its flags and its places. The others are left out |
+| Doubt | A known mishearing becomes a doubt for the chooser above, with every name it could be. Without a chooser the words stay as heard. A name that is only a suggestion is never offered |
+| Right | What is spelled right for any name is left alone. That comes first, so no doubt holds a part of it, also not a longer known mishearing |
+| Longest match | A part of a longer name is not taken for another one. Words do not join across a comma or the end of a sentence, and a mark that stands alone is not part of a name |
+| Endings | A possessive is matched and kept: `Orin's` becomes `Orrin's`. So is a plural of a word with a capital, but not where the name ends in a hissing sound |
+| Capitals | A small letter does not match a form with a capital: an orange is a fruit, also if `Orange` is a mishearing. A difference in capitals alone is never a doubt |
+| Unknown | Words with a capital inside a sentence that no spelling knows and that are never written small, the most frequent first. They stay as heard and wait for a person |
+
+**Limits:** a name that is wrong in a new way is not a doubt, because only known mishearings are. If it has a capital, it is listed as unknown. A name that only ever starts a sentence is not listed, and a form of address such as `Orin-san` is not taken apart.
 
 Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
 
