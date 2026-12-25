@@ -389,6 +389,21 @@ class CorrectionsDecision(unittest.TestCase):
                 got = corrections_answer(corrected(**change))
                 self.assertEqual((self.failed(got), got["passes"]), ([want, []], not want))
 
+    def test_a_limit_of_half_a_point_is_exact(self):
+        # 214 - 189 of 5000 is 0.5 points, but 0.5000000000000004 if two rounded shares are subtracted.
+        for fast, holds in ((214, True), (215, False)):
+            episodes = corrected()
+            for n, (*_, times) in enumerate(episodes[::2]):
+                for arm, count in (("baseline", 189), ("candidate", fast)):
+                    times[arm] = {"cards": 625, "fast": count // 8 + (n < count % 8)}
+            with self.subTest(fast):
+                got = corrections_answer(episodes)
+                self.assertEqual((got["shows"][0]["conditions"]["fast_cards"], got["passes"]), (holds, holds))
+        episodes = corrected()
+        for *_, times in episodes[::2]:
+            times["candidate"] = {"cards": 0, "fast": 0}
+        self.assertEqual(self.failed(corrections_answer(episodes)), [["fast_cards"], []])
+
     def test_too_little_to_decide_does_not_pass(self):
         self.assertFalse(corrections_answer(corrected(episodes=7))["passes"])
         self.assertFalse(corrections_answer(corrected(names=19))["passes"])

@@ -19,6 +19,7 @@ import json
 import re
 import sys
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 from statistics import median
 
@@ -39,7 +40,7 @@ MAX_POOLED, MAX_POOLED_END, MAX_SHOW = 0.2, 0.5, 1.0  # percentage points of wor
 SMALL_PARTS = {"", "the", "of", "and", "a"}  # of a name, which do not make a stretch one about a name
 MOST_REPLACED, MOST_LONGER = 4, 1  # words
 CORRECTED_SHOWS, CORRECTED_EPISODES, CORRECTED_FULL = 2, 8, 4  # shows, and in each: episodes, and those with enough names
-MAX_FEWER_NEAR = MAX_MORE_FAST = 0.5  # percentage points
+MAX_FEWER_NEAR = MAX_MORE_FAST = Fraction(1, 2)  # percentage points, exactly
 
 
 # --- terms ------------------------------------------------------------------------------------------------------------
@@ -391,8 +392,8 @@ def check_times(times):
 
 def judge_corrections(names, episodes):
     """The seven conditions of #192 for every show. ``episodes`` holds ``(place, name counts, errors, times)``."""
-    shown = lambda v: [shown(x) for x in v] if isinstance(v, list) else None if v is None else round(v, 2) + 0.0
-    points = lambda part, all_of: 100 * part / all_of if all_of else None
+    shown = lambda v: [shown(x) for x in v] if isinstance(v, list) else None if v is None else round(float(v), 2) + 0.0
+    points = lambda part, all_of: Fraction(100 * part, all_of) if all_of else None
     within = lambda value, ends: value is not None and bool(ends) and value <= MAX_POOLED and ends[1] <= MAX_POOLED_END
     at_most = lambda value, limit: value is not None and value <= limit
     shows = []
