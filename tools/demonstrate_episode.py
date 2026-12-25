@@ -1,6 +1,6 @@
 """One episode from import to playback, on a copy. The demonstration that ends M2, and not a way to run a library.
 
-    python3 tools/demonstrate_episode.py VIDEO FOLDER --model SPEECH_MODEL [--video]
+    python3 tools/demonstrate_episode.py VIDEO FOLDER --model SPEECH_MODEL [--video] [--signs]
 
 VIDEO is only read. Its copy, the database and every output are in FOLDER, which has to be new or from an earlier run.
 Running it again shows what is not done twice, and running it with another VIDEO shows what a new cut does.
@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from contextlib import suppress
 from dataclasses import asdict
 
@@ -28,7 +29,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from captionarr import captions, embed, exports, jobs, planner, publish, recognition, render, repair, sound, speech
-from captionarr import validation
+from captionarr import signs, validation
 from captionarr.observe import Unusable, observe
 from captionarr.store import Store
 
@@ -81,9 +82,9 @@ class Job:
 class Episode:
     """What is known about the video at one path while its outputs are made."""
 
-    def __init__(self, store, video, recognizer, trace, layout):
+    def __init__(self, store, video, recognizer, trace, layout, signs_too=False):
         self.store, self.video, self.recognizer = store, os.path.abspath(video), recognizer
-        self.trace = trace
+        self.trace, self.signs_too, self.top = trace, signs_too, None
         self.seen = observe(self.video)
         self.layout = layout or (render.Layout(fps=self.seen.fps) if self.seen.fps else render.Layout())
         found = store.record(self.video, self.seen)
@@ -112,6 +113,20 @@ class Episode:
         self.trace("captions", verdicts=[v.result for v in found.verdicts], result=found.action, reason=found.reason)
         if found.action != "process":
             raise Held(found.reason)
+        if self.signs_too:
+            self.signs(found.verdicts)
+
+    def signs(self, verdicts):
+        """Keeps the signs and lyrics of the translated track that has the most. Without any the file is as it was."""
+        tracks = captions.translated(self.video, verdicts)
+        stream, found = signs.choose(tracks, self.seen.picture.start) or (None, signs.Found((), {}))
+        self.top = signs.keep(self.store, self.source, stream, found) if found.lines else None
+        kinds = Counter(line.kind for line in found.lines)
+        self.trace("signs", tracks=len(tracks), chosen=stream, signs=kinds["sign"], lyrics=kinds["lyric"],
+                   not_taken=found.left, as_dialogue=found.dialogue)  # fmt: skip
+
+    def above(self):
+        return () if self.top is None else signs.kept(self.store, self.top, self.source)
 
     def deliver(self, position, destination, action):
         """Does what the planner says for this output until nothing is left, and returns the last decision."""
@@ -122,8 +137,9 @@ class Episode:
         transcript = int(old.stages.transcript) if kept else speech.known(
             store, self.source, position, self.seen, self.recognizer)  # fmt: skip
         correction, ready = old.stages.correction if kept else "new", "words" if transcript and not kept else "nothing"
+        look = render.revision(self.layout) + signs.revision(self.above())
         for _ in range(STEPS):
-            stages = planner.Stages(self.recognized(transcript), str(transcript or "new"), correction, render.revision(self.layout))
+            stages = planner.Stages(self.recognized(transcript), str(transcript or "new"), correction, look)
             plan = self.plan(track, stages, old, destination, ready, bool(kept))
             self.trace("plan", output=action, work=plan.work, reason=plan.reason, visible=plan.visible)
             if plan.work == "decode":
@@ -180,11 +196,14 @@ class Episode:
             words = render.voiced(words, speech.silence_of(self.store, transcript))
         shown = render.shown(words, readings=repair.readings(self.store, transcript, decisions)) if words else []
         cues = render.cues(shown, self.layout, self.duration)
-        data = render.ass(cues)
+        top, changes = signs.place(self.above(), cues, self.duration)
+        if self.top is not None:
+            self.trace("top", shown=len(top), **Counter(f"{c.what}_{c.reason}" for c in changes))
+        data = signs.ass(cues, top)
         # Nothing assesses the speech yet, so only what the check finds by itself can stop this.
         checked = validation.check(
             self.store, track=track, transcript=transcript, plan=plan, data=data, duration=self.duration,
-            findings=(), attempts=0, decisions=decisions, layout=self.layout,
+            findings=(), attempts=0, decisions=decisions, layout=self.layout, top=self.top,
         )  # fmt: skip
         self.trace("check", work=checked.work, reason=checked.reason, cues=len(cues), review=len(checked.review))
         if checked.work != "publish":
@@ -198,11 +217,11 @@ class Episode:
 
 
 def _frame(video, at, subtitle=None) -> str:
-    """The digest of the picture at one moment, drawn with the subtitle by the library that players use."""
+    """The digest of the picture at one moment, drawn with the text of a subtitle by the library that players use."""
     with tempfile.TemporaryDirectory() as folder:
         chain = f"setpts=PTS-STARTPTS,trim=start={at},"
         if subtitle:
-            shutil.copyfile(subtitle, os.path.join(folder, "shown.ass"))  # a filter cannot take every path
+            pathlib.Path(folder, "shown.ass").write_text(subtitle, "utf-8")  # a filter cannot take every path
             chain += "ass=shown.ass,"
         args = ["ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{video}", "-map", "0:V:0"]
         args += ["-vf", chain + "format=yuv420p", "-frames:v", "1", "-f", "hash", "-"]
@@ -213,30 +232,40 @@ def _frame(video, at, subtitle=None) -> str:
 
 
 def playback(video, subtitle, trace) -> None:
-    """Draws the installed file. The picture has to change while a cue is up, and to stay as it was before the first."""
-    lines = [x.split(",", 3)[1:3] for x in pathlib.Path(subtitle).read_text("utf-8").splitlines() if x[:9] == "Dialogue:"]
-    times = [[captions._seconds(t) for t in line] for line in lines]
-    first, last = next((t for t in times if t[1] - t[0] >= 0.5), times[0])
-    middle, before = (first + last) / 2, 0.0 if times[0][0] > 0.2 else None
-    video, subtitle = os.path.abspath(video), os.path.abspath(subtitle)
-    shown = _frame(video, middle) != _frame(video, middle, subtitle)
-    clean = None if before is None else _frame(video, before) == _frame(video, before, subtitle)
-    trace("playback", drawn=shown, clean_before=clean)
-    if not shown or clean is False:
+    """Draws the installed file. The picture has to change while a cue is up, and to stay as it was before the first.
+
+    Dialogue and signs are on two layers. Each is compared with the file without it, so neither can hide the other."""
+    text, video, layers = pathlib.Path(subtitle).read_text("utf-8"), os.path.abspath(video), {}
+    for line in text.splitlines():
+        if line.startswith("Dialogue:"):
+            layer, *times = line.removeprefix("Dialogue:").split(",", 3)[:3]
+            layers.setdefault(layer.strip(), []).append([captions._seconds(t) for t in times])
+
+    def drawn(layer):
+        first, last = next((t for t in layers[layer] if t[1] - t[0] >= 0.5), layers[layer][0])
+        rest = "".join(x for x in text.splitlines(True) if not x.startswith(f"Dialogue: {layer},"))
+        return _frame(video, (first + last) / 2, rest) != _frame(video, (first + last) / 2, text)
+
+    shown = {name: drawn(layer) for name, layer in (("drawn", "0"), ("signs_drawn", "1")) if layer in layers}
+    early = min(t[0] for times in layers.values() for t in times) <= 0.2
+    clean = None if early else _frame(video, 0.0) == _frame(video, 0.0, text)
+    trace("playback", **shown, clean_before=clean)
+    if not all(shown.values()) or clean is False:
         raise Held("not_shown")
 
 
-def run(store, video, recognizer, trace, *, layout=None, videos=None) -> str:
+def run(store, video, recognizer, trace, *, layout=None, videos=None, signs_too=False) -> str:
     """Makes the subtitles of one video, beside it, and answers "done" or the reason why something is not there.
 
     An explicit layout overrides the average picture rate. Unknown rates use the default layout.
+    ``signs_too`` also shows the signs and lyrics of a translated track. It is off until real episodes were measured.
     ``videos`` is a folder for a second copy of the video with the subtitle inside. A failure leaves what was published
     before. Whether that still belongs to this video is in the trace and in the store, and never assumed."""
     video, result = os.path.abspath(video), "done"
     jobs.recover(store)
     publish.recover(store)
     try:
-        episode = Episode(store, video, recognizer, trace, layout)
+        episode = Episode(store, video, recognizer, trace, layout, signs_too)
         found = sound.settle(store, episode.source, video, episode.seen)
         trace("select", kinds=[s.kind for s in found.streams], outputs=len(found.outputs), question=found.question)
         if found.question:
@@ -288,6 +317,7 @@ def main():
     parser.add_argument("folder", help="new, or from an earlier run")
     parser.add_argument("--model", required=True, help="folder of a faster-whisper model")
     parser.add_argument("--video", dest="embed", action="store_true", help="also make a video with the subtitle inside")
+    parser.add_argument("--signs", action="store_true", help="also show translated signs and lyrics at the top")
     a = parser.parse_args()
     began = time.monotonic()
 
@@ -300,7 +330,7 @@ def main():
         sample = _copy(a.video, a.folder)
         with Store(os.path.join(a.folder, "state")) as store:
             videos = os.path.join(a.folder, "with-subtitles") if a.embed else None
-            result = run(store, sample, Whisper(a.model), trace, videos=videos)
+            result = run(store, sample, Whisper(a.model), trace, videos=videos, signs_too=a.signs)
     except Exception as error:  # noqa: BLE001 - as above
         result = getattr(error, "reason", None) or type(error).__name__
     trace("result", result=result)
