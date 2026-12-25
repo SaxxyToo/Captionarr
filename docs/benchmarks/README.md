@@ -57,11 +57,17 @@ python3 tools/score_captions.py pool-names --cohort COHORT.json --max-show-loss 
 
 [`tools/study_signs.py`](../../tools/study_signs.py) belongs to part 3 of [#195](https://github.com/saxlabdev/Captionarr/issues/195) and holds its limits. Everything it writes holds subtitle text and is private. What `score` prints does not.
 
-- `draw` takes a video and the trace of its run with `--signs`. It chooses the lines to judge, mixes them, and writes a sheet without the program's answer and a separate key. A trace of other lines, or of another version of the reader, is refused.
+- `draw` takes a video, and the subtitle and the trace of its run with `--signs`. It chooses the lines to judge, mixes them, and writes a sheet without the program's answer and a separate key. A trace of other lines or of another version of the reader is refused, and so is a subtitle that the trace does not fit.
+- **The judges are named before any sheet is answered.** Nobody who judges opens a key. The second judge gets only `*.second.json`, and never the first answers.
 - **Every episode counts once.** The key holds the fingerprint of the picture, which is not printed and not in the sheet. The same picture under a second name is refused by all three commands, and so is a key without one. The same episode encoded again has another fingerprint, so the list of episodes still has to be checked by hand.
 - `count` tells how many shows, episodes and lines of each kind there are, and what was left out for which reason. It needs no answers, so it can be posted before judging.
-- `score` weighs every judged line by how many lines of its kind the episode has. It checks four of the six limits. Lyrics that were left out as already in the dialogue, and cut-off text in the picture, still need eyes.
-- A second judge may answer any subset of the sheet in any order. Keep each original row number, start, end and text, and give only one answer per row. Repeated or changed events are refused. Agreement is reported separately and does not affect the verdict.
+- `score` weighs every judged line by how many lines of its kind the episode has. It checks all six limits, and needs every answer for that.
+- **The second judge's lines are chosen by `draw`:** a tenth of every sheet, and at least one. All of them have to be answered, in any order, with their number, times and text unchanged. Agreement is reported separately and does not affect the verdict.
+- **By eye:** `*.eyes.json` is answered last, because it tells what some lines were taken for.
+  - It lists *every* lyric that was left out as already in the dialogue, with the dialogue around it. The answer is `held` if the dialogue has the words of that line, else `not held`.
+  - It names up to three moments of the episode. The seed chooses them, first among the lines at the top that are up together with dialogue, at the middle of that time. Each is drawn 720 and 1080 lines high from the video itself. The answer is `not fine` if in either picture a letter with its outline is not whole inside the frame, or meets or covers a letter of the dialogue or its outline. Else it is `fine`.
+- **The dialogue stays as it was:** after publishing, the demo compares the dialogue lines of the file with those of the same subtitle without signs, byte for byte. `count` tells for how many episodes they differ (`other_dialogue`), and one such episode fails the test.
+- **The interval** shows how much shows differ. It does not hold the error from judging only some lines of an episode.
 - **"Cannot tell"** is left out of the shares, and the lines that were told stand for all lines of their kind in that episode. So it assumes that the unclear lines are like the clear ones. Their number is printed. If nobody could tell any line of a kind, there is no pass.
 
 ## Run accounting
