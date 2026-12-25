@@ -2,19 +2,24 @@
 
     python3 tools/score_captions.py score CANDIDATE.ass --input DIR --withheld DIR > one.json
     python3 tools/score_captions.py pool one.json two.json
+    python3 tools/score_captions.py names BASE.ass CANDIDATE.ass --input DIR --withheld DIR --names NAMES.json
+    python3 tools/score_captions.py pool-names --cohort COHORT.json --max-show-loss 1 one.json two.json
 
-Implements ``word-cues-v1`` and ``caption-agreement-v1``. Reports hold counts and times, never subtitle text or paths.
+Implements ``word-cues-v1``, ``caption-agreement-v1`` and ``name-lens-v1``. Reports hold counts and times, never
+subtitle text or paths.
 """
 
 import argparse
 import hashlib
 import json
+import random
 import re
 import sys
 import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 from statistics import median
 
@@ -25,6 +30,8 @@ else:
 
 SCHEMA = "captionarr-score-v1"
 SCORER = "word-cues-v1"
+NAMES_SCHEMA = "captionarr-names-v1"
+LENS = "name-lens-v1"
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 ASIDE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 DRAWN = re.compile(r"\\p(\d+)")
@@ -39,6 +46,8 @@ SHORT_MS = 1000
 OFFSET_MS = 500
 DRIFT_MS = 300
 DRIFT_STARTS = 50
+FEW_NAMES = 20
+DRAWS = 10_000
 
 
 class InvalidInput(ValueError):
@@ -246,27 +255,48 @@ def check_names(names):
     return spellings
 
 
-def score_names(ref, cand, pairs, spellings):
-    """Every listed name in the reference counts once, and only in an accepted spelling."""
+def find_names(words, spellings):
+    """``(first word, words, name)`` for every listed name, the longest spelling first. A word is used once."""
     longest = max((len(s.split()) for s in spellings), default=0)
-    where = {i: k for k, (i, _) in enumerate(pairs) if i is not None}
-    total = exact = missing = outside = i = 0
-    while i < len(ref):
-        for size in range(min(longest, len(ref) - i), 0, -1):
-            name = spellings.get(bare(ref[i : i + size]))
+    found, i = [], 0
+    while i < len(words):
+        for size in range(min(longest, len(words) - i), 0, -1):
+            name = spellings.get(bare(words[i : i + size]))
             if name:
-                span = pairs[where[i] : where[i + size - 1] + 1]
-                heard = [cand[j] for _, j in span if j is not None]
-                total += 1
-                missing += not heard
-                exact += bool(heard) and spellings.get(bare(heard)) == name
+                found.append((i, size, name))
                 i += size
                 break
         else:
-            word = ref[i]
-            outside += word.raw[0].isupper() and not word.opens and word.text.split("'")[0] != "i"
             i += 1
-    return {"total": total, "exact": exact, "missing": missing, "outside_list": outside}
+    return found
+
+
+def heard_names(ref, cand, pairs, spellings):
+    """Per listed name in the reference: its name, the candidate words at that place, and whether they spell it."""
+    where = {i: k for k, (i, _) in enumerate(pairs) if i is not None}
+    out = []
+    for i, size, name in find_names(ref, spellings):
+        # Words the candidate adds inside the name belong to it.
+        span = [j for _, j in pairs[where[i] : where[i + size - 1] + 1] if j is not None]
+        out.append((name, span, bool(span) and spellings.get(bare([cand[j] for j in span])) == name))
+    return out
+
+
+def score_names(ref, cand, pairs, spellings):
+    """Every listed name in the reference counts once, and only in an accepted spelling."""
+    heard = heard_names(ref, cand, pairs, spellings)
+    listed = {i + k for i, size, _ in find_names(ref, spellings) for k in range(size)}
+    outside = sum(
+        word.raw[0].isupper() and not word.opens and word.text.split("'")[0] != "i"
+        for i, word in enumerate(ref)
+        if i not in listed
+    )
+    return {
+        "total": len(heard),
+        "exact": sum(right for *_, right in heard),
+        "missing": sum(not span for _, span, _ in heard),
+        "outside_list": outside,
+    }
 
 
 def score_turns(ref, cand, matched, cards):
@@ -473,6 +503,135 @@ def score(candidate, reference, *, names=None, speech=None, fps=None, styles=Non
     }
 
 
+# --- name-lens-v1 -----------------------------------------------------------------------------------------------------
+
+
+def inserted_places(cand, heard, spellings):
+    """``(first word, words)`` of listed names an arm writes where the reference has no such name left to match."""
+    free, inserted = set(range(len(heard))), []
+    at = {j: n for n, (_, span, _) in enumerate(heard) for j in span}
+    for i, size, name in find_names(cand, spellings):
+        n = next((at[j] for j in range(i, i + size) if at.get(j) in free and heard[at[j]][0] == name), None)
+        if n is None:
+            inserted.append((i, size))
+        else:
+            free.remove(n)
+    return inserted
+
+
+def compare_names(baseline, candidate, reference, names, *, styles=None, reference_styles=None):
+    """What happened to each listed name of the reference between two arms, from the bytes of three ASS files."""
+    spellings = check_names(names)
+    ref = read_words(read_cards(reference, reference_styles)[0])
+    right, inserted = [], []
+    for data in (baseline, candidate):
+        arm = read_words(read_cards(data, styles)[0])
+        heard = heard_names(ref, arm, align([w.text for w in ref], [w.text for w in arm]), spellings)
+        right.append([one for *_, one in heard])
+        inserted.append(len(inserted_places(arm, heard, spellings)))
+    states = Counter(zip(*right, strict=True))
+    fixed, broken = states[False, True], states[True, False]
+    return {
+        "occurrences": len(right[0]),
+        "fixed": fixed,
+        "broken": broken,
+        "kept_right": states[True, True],
+        "kept_wrong": states[False, False],
+        "net": fixed - broken,
+        "inserted_baseline": inserted[0],
+        "inserted_candidate": inserted[1],
+    }
+
+
+def interval(clusters, statistic):
+    """The 95% interval of protocol v2: whole clusters drawn with replacement, nearest-rank percentiles.
+
+    A cluster is ``[occurrences, net]``. None with fewer than two that hold a name, or if any draw has no answer."""
+    if sum(n > 0 for n, _ in clusters) < 2:
+        return None
+    draw, values = random.Random(0), []
+    for _ in range(DRAWS):
+        value = statistic(*map(sum, zip(*draw.choices(clusters, k=len(clusters)), strict=True)))
+        if value is None:
+            return None
+        values.append(value)
+    values.sort()
+    return [values[-(-25 * DRAWS // 1000) - 1], values[-(-975 * DRAWS // 1000) - 1]]
+
+
+def by_cluster(episodes, key):
+    """``[occurrences, net]`` of every cluster, in the order of its ID."""
+    out = {}
+    for place, counts in episodes:
+        out[place[key]] = add(out.get(place[key], [0, 0]), [counts["occurrences"], counts["net"]])
+    return [out[k] for k in sorted(out)]
+
+
+def pool_names(episodes, max_show_loss):
+    """``episodes`` are ``(place, counts)``. Decisions use the exact values, and only the report is rounded."""
+    gain = lambda n, net: 100 * net / n if n else None
+    loss = lambda n, net: -100 * net / n if n else None
+    # Adding zero turns -0.0 into 0.0.
+    shown = lambda v: [shown(x) for x in v] if isinstance(v, list) else None if v is None else round(v, 2) + 0.0
+
+    def row(part):
+        counts = total([c for _, c in part])
+        few = sum(c["occurrences"] < FEW_NAMES for _, c in part)
+        shares = [share(counts["kept_right"] + counts[k], counts["occurrences"]) for k in ("broken", "fixed")]
+        return counts, {
+            "episodes": len(part),
+            "narrow_episodes": few,
+            **counts,
+            "baseline_share": shares[0],
+            "candidate_share": shares[1],
+        }
+
+    def judge(part):
+        """The loss of a show over these episodes, and what its interval says about the limit."""
+        sources = by_cluster(part, "source")
+        occurrences, net = map(sum, zip(*sources, strict=True)) if sources else (0, 0)
+        ends = interval(sources, loss)
+        decision = "inconclusive"
+        if ends and ends[0] > max_show_loss:
+            decision = "worse"
+        elif ends and ends[1] <= max_show_loss:
+            decision = "clear"
+        return {
+            "episodes": len(part),
+            "occurrences": occurrences,
+            "loss_pp": shown(loss(occurrences, net)),
+            "loss_95": shown(ends),
+            "decision": decision,
+        }
+
+    shows = []
+    for show in sorted({place["show"] for place, _ in episodes}):
+        part = [e for e in episodes if e[0]["show"] == show]
+        # A few names can hide a loss elsewhere in the show, and a loss can hide in the episodes with few names.
+        wide, every = judge([e for e in part if e[1]["occurrences"] >= FEW_NAMES]), judge(part)
+        decision = "inconclusive"
+        if wide["loss_95"] and "worse" in (wide["decision"], every["decision"]):
+            decision = "worse"
+        elif wide["decision"] == every["decision"] == "clear":
+            decision = "clear"
+        both = {"without_narrow": wide, "all_episodes": every}
+        shows.append({"show": len(shows) + 1, **row(part)[1], **both, "decision": decision})
+    counts, report = row(episodes)
+    franchises = by_cluster(episodes, "franchise")
+    net = interval(franchises, lambda n, net: net)
+    return {
+        "pooled": {
+            **report,
+            "franchises": len(franchises),
+            "net_95": net,
+            "gain_pp": shown(gain(counts["occurrences"], counts["net"])),
+            "gain_95": shown(interval(franchises, gain)),
+        },
+        "shows": shows,
+        "passes": bool(net and net[0] > 0 and all(s["decision"] == "clear" for s in shows)),
+    }
+
+
 # --- pooling ----------------------------------------------------------------------------------------------------------
 
 
@@ -499,10 +658,36 @@ def total(parts):
     return sum(parts)
 
 
+def alike(model, found):
+    """Whether a part of a report has every field of the model and no other. An integer in the model represents a nonnegative count.
+
+    Any finite number may stand for a fraction in the model, and for null, which may also stay."""
+    if isinstance(model, dict):
+        return isinstance(found, dict) and found.keys() == model.keys() and all(alike(model[k], found[k]) for k in model)
+    if isinstance(model, list):  # three counts, or measurements of any number
+        one = model[0] if model else 0.0
+        return isinstance(found, list) and len(found) == (len(model) or len(found)) and all(alike(one, x) for x in found)
+    if type(model) is int:
+        return type(found) is int and found >= 0
+    return model is found is None or type(found) in (int, float) and isfinite(found)
+
+
 def pool(counts):
     """Percentages over all episodes, from summed counts and never from averages of percentages."""
     if not counts:
         raise InvalidInput("nothing_to_pool")
+    # A sum follows the fields of the first episode, so one that is missing there would vanish without a word.
+    model = score(b"[Events]", b"[Events]", names={}, speech=[])
+    model["agreement"]["offset_ms"] = 0.0  # a median, so it can be half of a millisecond
+    for c in counts:
+        unknown = {k: None for k in ("names", "speech_timing") if isinstance(c, dict) and k in c and c[k] is None}
+        if not alike(model | unknown, c):
+            raise InvalidInput("not_a_score")
+        # With no fps the model has nulls here, but a measured value counts whole cues or gaps.
+        for key in ("under_20_frames", "gaps_under_two_frames"):
+            value = c["layout"][key]
+            if value is not None and not alike(0, value):
+                raise InvalidInput("not_a_score")
     whole = lambda key: total([c[key] for c in counts])
     listed = lambda values: None if values is None else [x for v in values for x in v]
     marks = lambda key: [sum(c[key][k] for c in counts) for k in range(3)]
@@ -583,13 +768,51 @@ def load(path):
         raise InvalidInput("invalid_json") from None
 
 
-def one(args):
+def episode(args):
+    """The hidden reference, checked against the folder the tested system was given, with both records."""
     try:
         reference = Path(reference_for(args.input, args.withheld)).read_bytes()
         manifest = load(Path(args.input) / "manifest.json")
         record = load(Path(args.withheld) / "record.json")
+        return reference, manifest.get("condition"), record["input_sha256"], record["reference_sha256"]
     except (Refused, KeyError, TypeError, AttributeError):
         raise InvalidInput("reference_mismatch") from None
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def paired_names(args):
+    baseline, candidate = (Path(p).read_bytes() for p in (args.baseline, args.candidate))
+    return report_names(episode(args), baseline, candidate, load(args.names), args.style, args.reference_style)
+
+
+def report_names(given, baseline, candidate, names, style=None, reference_style=None):
+    """The report on one episode, from what was read once. ``given`` is the answer of ``episode``."""
+    reference, condition, input_sha256, reference_sha256 = given
+    styles = [sorted(set(s or [])) for s in (style, reference_style)]
+    counts = compare_names(baseline, candidate, reference, names, styles=style, reference_styles=reference_style)
+    return {
+        "schema": NAMES_SCHEMA,
+        "scorer": SCORER,
+        "lens": LENS,
+        "condition": condition,
+        "input_sha256": input_sha256,
+        "reference_sha256": reference_sha256,
+        "baseline_sha256": digest(baseline),
+        "candidate_sha256": digest(candidate),
+        "settings_sha256": digest(json.dumps([names, *styles], sort_keys=True).encode()),
+        "names_sha256": digest(json.dumps(names, sort_keys=True).encode()),
+        "counts": counts,
+        "baseline_share": share(counts["kept_right"] + counts["broken"], counts["occurrences"]),
+        "candidate_share": share(counts["kept_right"] + counts["fixed"], counts["occurrences"]),
+        "narrow": counts["occurrences"] < FEW_NAMES,
+    }
+
+
+def one(args):
+    reference, condition, input_sha256, reference_sha256 = episode(args)
     candidate = Path(args.candidate).read_bytes()
     names = load(args.names) if args.names else None
     speech = load(args.speech) if args.speech else None
@@ -607,14 +830,97 @@ def one(args):
     return {
         "schema": SCHEMA,
         "scorer": SCORER,
-        "condition": manifest.get("condition"),
-        "input_sha256": record["input_sha256"],
-        "reference_sha256": record["reference_sha256"],
-        "candidate_sha256": hashlib.sha256(candidate).hexdigest(),
+        "condition": condition,
+        "input_sha256": input_sha256,
+        "reference_sha256": reference_sha256,
+        "candidate_sha256": digest(candidate),
         # Names, speech and styles change the score, so two arms must share them. The candidate's style is among them.
-        "settings_sha256": hashlib.sha256(given.encode()).hexdigest(),
+        "settings_sha256": digest(given.encode()),
         "counts": counts,
         "scores": pool([counts]),
+    }
+
+
+def one_condition(reports, code):
+    """Every episode once, and all of them given the same kind of help."""
+    if not all(isinstance(r["input_sha256"], str) and isinstance(r["condition"], str) for r in reports):
+        raise InvalidInput(code)
+    if len({r["input_sha256"] for r in reports}) != len(reports):
+        raise InvalidInput("episode_repeated")
+    if len({r["condition"] for r in reports}) != 1:
+        raise InvalidInput("mixed_conditions")
+
+
+def check_cohort(cohort):
+    """``{input_sha256: {"franchise": ID, "show": ID, "source": ID}}`` for every episode of the study."""
+    keys, inside = {"franchise", "show", "source"}, {}
+    if not isinstance(cohort, dict) or not cohort:
+        raise InvalidInput("invalid_cohort")
+    for place in cohort.values():
+        if not isinstance(place, dict) or place.keys() != keys:
+            raise InvalidInput("invalid_cohort")
+        if not all(isinstance(v, str) and v for v in place.values()):
+            raise InvalidInput("invalid_cohort")
+        # A show in two franchises, or a source in two shows, would break up what has to be drawn together.
+        for part, whole in (("show", "franchise"), ("source", "show")):
+            if inside.setdefault((part, place[part]), place[whole]) != place[whole]:
+                raise InvalidInput("invalid_cohort")
+    return cohort
+
+
+def check_counts(counts):
+    """The counts of one ``names`` report, if they agree with each other."""
+    states = ("fixed", "broken", "kept_right", "kept_wrong")
+    keys = {"occurrences", *states, "net", "inserted_baseline", "inserted_candidate"}
+    if not isinstance(counts, dict) or counts.keys() != keys or not all(type(v) is int for v in counts.values()):
+        raise InvalidInput("not_a_name_comparison")
+    if any(v < 0 for k, v in counts.items() if k != "net"):
+        raise InvalidInput("not_a_name_comparison")
+    if counts["occurrences"] != sum(counts[k] for k in states) or counts["net"] != counts["fixed"] - counts["broken"]:
+        raise InvalidInput("not_a_name_comparison")
+    return counts
+
+
+def many_names(args):
+    return pool_reports(load(args.cohort), [load(p) for p in args.reports], args.max_show_loss)
+
+
+def pool_reports(cohort, reports, max_show_loss):
+    """The answer of ``pool-names``, from what was read once."""
+    if not 0 <= max_show_loss <= 100:
+        raise InvalidInput("invalid_limit")
+    check_cohort(cohort)
+    digests = ("reference_sha256", "names_sha256")
+    keys = {"scorer", "lens", "condition", "input_sha256", *digests, "counts"}
+    if not all(isinstance(r, dict) and r.get("schema") == NAMES_SCHEMA and keys <= r.keys() for r in reports):
+        raise InvalidInput("not_a_name_comparison")
+    if any((r["scorer"], r["lens"]) != (SCORER, LENS) for r in reports):
+        raise InvalidInput("another_scorer")
+    one_condition(reports, "not_a_name_comparison")
+    if not all(isinstance(r[k], str) and r[k] for r in reports for k in digests):
+        raise InvalidInput("not_a_name_comparison")
+    # A reference belongs to one dub of one video. The same input packed twice has two digests and is still one episode.
+    if len({r["reference_sha256"] for r in reports}) != len(reports):
+        raise InvalidInput("reference_repeated")
+    if not {r["input_sha256"] for r in reports} <= cohort.keys():
+        raise InvalidInput("episode_not_in_cohort")
+    lists = {}
+    for r in reports:
+        if lists.setdefault(cohort[r["input_sha256"]]["show"], r["names_sha256"]) != r["names_sha256"]:
+            raise InvalidInput("names_differ_in_show")
+    result = pool_names([(cohort[r["input_sha256"]], check_counts(r["counts"])) for r in reports], max_show_loss)
+    missing = len(cohort) - len(reports)
+    return {
+        "schema": "captionarr-names-pool-v1",
+        "scorer": SCORER,
+        "lens": LENS,
+        "condition": reports[0]["condition"],
+        "cohort_sha256": digest(json.dumps(cohort, sort_keys=True).encode()),
+        "max_show_loss_pp": max_show_loss,
+        "episodes_missing": missing,
+        **result,
+        # An episode left out could be the one that got worse.
+        "passes": result["passes"] and not missing,
     }
 
 
@@ -625,15 +931,10 @@ def many(paths):
         raise InvalidInput("not_a_score")
     if any(r["scorer"] != SCORER for r in reports):
         raise InvalidInput("another_scorer")
-    if not all(isinstance(r["input_sha256"], str) and isinstance(r["condition"], str) for r in reports):
-        raise InvalidInput("not_a_score")
-    if len({r["input_sha256"] for r in reports}) != len(reports):
-        raise InvalidInput("episode_repeated")
-    if len({r["condition"] for r in reports}) != 1:
-        raise InvalidInput("mixed_conditions")
+    one_condition(reports, "not_a_score")
     try:
         scores = pool([r["counts"] for r in reports])
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError):
         raise InvalidInput("not_a_score") from None
     return {"schema": "captionarr-pool-v1", "scorer": SCORER, "condition": reports[0]["condition"], **scores}
 
@@ -651,9 +952,26 @@ def main():
     s.add_argument("--style", action="append", help="a dialogue style of the candidate")
     s.add_argument("--reference-style", action="append", help="a dialogue style of the reference")
     commands.add_parser("pool", help="pool the scores of several episodes").add_argument("reports", nargs="+")
+    n = commands.add_parser("names", help="show which names a candidate fixes, breaks or inserts against a baseline")
+    n.add_argument("baseline")
+    n.add_argument("candidate")
+    n.add_argument("--input", required=True, help="folder both systems were given")
+    n.add_argument("--withheld", required=True, help="folder with the hidden reference")
+    n.add_argument("--names", required=True, help='JSON file, {"name": ["other accepted spelling"]}')
+    n.add_argument("--style", action="append", help="a dialogue style of both subtitles")
+    n.add_argument("--reference-style", action="append", help="a dialogue style of the reference")
+    p = commands.add_parser("pool-names", help="pool the name comparisons of a study, with intervals")
+    p.add_argument("reports", nargs="+")
+    p.add_argument(
+        "--cohort",
+        required=True,
+        help='JSON file with every episode of the study, {"input_sha256": {"franchise": ID, "show": ID, "source": ID}}',
+    )
+    p.add_argument("--max-show-loss", type=float, required=True, help="registered max_show_names_loss_pp")
     args = parser.parse_args()
+    run = {"score": one, "names": paired_names, "pool": lambda a: many(a.reports), "pool-names": many_names}
     try:
-        report = one(args) if args.command == "score" else many(args.reports)
+        report = run[args.command](args)
     except (InvalidInput, OSError) as problem:
         code = str(problem) if isinstance(problem, InvalidInput) else "unreadable_input"
         print(json.dumps({"error": code}), file=sys.stderr)

@@ -15,6 +15,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from decimal import Decimal
 
 from . import breaks
 from .recognition import INSIDE, Word, joined
@@ -32,6 +33,7 @@ DELAY = 50  # the most a start moves later so that a short one before it can be 
 LONGEST = 700
 VISIBLE = 5  # crowded words get at least this
 READ = 20  # characters a second
+LEFT = 0.08  # seconds of a word that stay when its quiet beginning is skipped
 
 
 class RenderError(Exception):
@@ -55,6 +57,7 @@ class Layout:
     width: int = 42
     single: int = 32  # up to this many characters stay on one line
     fps: float = 24000 / 1001
+    skip_silence: bool = True  # a word starts where it is heard, as ``voiced`` says
 
     def frames(self, count: int) -> int:
         return math.ceil(count * 100 / self.fps - 1e-9)
@@ -68,10 +71,38 @@ class Cue:
     words: tuple[int, ...]
 
 
-def revision(layout: Layout = Layout()) -> str:
+def picture_end(duration: float) -> int:
+    """Last whole hundredth of the picture, from the difference of two millisecond timestamps."""
+    # Discard subtraction noise before truncating. 263.931 - 0.021 is just below 263.91 in binary.
+    return int(Decimal(str(round(duration, 6))) * 100)
+
+
+def revision(layout: Layout = Layout(), *, duration: float | None = None) -> str:
     """The ``render`` stage of ``planner.Stages``."""
-    text = json.dumps({"version": VERSION, "weights": breaks.WEIGHTS, **asdict(layout)}, sort_keys=True)
+    values = asdict(layout)
+    # Preserve existing revisions unless the old calculation could have clipped the last cue differently.
+    if duration is not None and (limit := picture_end(duration)) != int(duration * 100):
+        values["picture_end"] = limit
+    if not layout.skip_silence:
+        del values["skip_silence"]  # the name from before it existed, for the same file
+    text = json.dumps({"version": VERSION, "weights": breaks.WEIGHTS, **values}, sort_keys=True)
     return f"ass-{VERSION}-" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def voiced(words: Sequence[Word], silence: Sequence[float | None]) -> list[Word]:
+    """The words without the quiet beginning of each, for ``Layout.skip_silence``. The heard times stay in the store.
+
+    A start only ever moves later, never past the next heard start, and the end stays. Words without a time in between
+    do not lift that bound. Unknown silence moves nothing."""
+    out = []
+    following = math.inf
+    for word, quiet in reversed(list(zip(words, silence, strict=True))):
+        heard = word.start
+        if heard is not None and quiet:
+            word = replace(word, start=max(heard, min(heard + quiet, word.end - LEFT, following)))
+        out.append(word)
+        following = following if heard is None else heard
+    return out[::-1]
 
 
 def shown(
@@ -188,7 +219,7 @@ def cues(text: Sequence[Shown], layout: Layout = Layout(), duration: float | Non
     parts = [text[i:j] for i, j in chosen]
     laid = [_lines(part, layout) or (part[0].text,) for part in parts]
     spans = [(round(p[0].start * 100), round(max(one.end for one in p) * 100)) for p in parts]
-    times = _times(spans, [len(" ".join(x)) for x in laid], layout, None if duration is None else int(duration * 100))
+    times = _times(spans, [len(" ".join(x)) for x in laid], layout, None if duration is None else picture_end(duration))
     return [
         Cue(start, end, rows, tuple(n for one in part for n in one.words))
         for (start, end), rows, part in zip(times, laid, parts, strict=True)

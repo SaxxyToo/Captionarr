@@ -6,7 +6,7 @@ import hashlib
 import unittest
 from unittest import mock
 
-from captionarr import planner
+from captionarr import planner, render
 from captionarr.planner import Published, Stages, Track, explain, plan
 from captionarr.store import StoreError
 from tests import test_identities, test_planner_contract
@@ -74,6 +74,14 @@ class Planning(unittest.TestCase):
     def test_a_layout_change_reuses_the_words(self):
         wanted = dataclasses.replace(V1, render="layout-b")
         self.assertEqual(self.decide(stages=wanted), ("render", "layout_changed", "previous"))
+
+    def test_picture_limit_only_rebuilds_affected_renders(self):
+        previous = dataclasses.replace(V1, render=render.revision())
+        self.old = dataclasses.replace(self.old, stages=previous)
+        for duration, action in ((4.349, "restore"), (4.35, "render"), (263.931 - 0.021, "render"), (4.351, "restore")):
+            with self.subTest(duration=duration):
+                wanted = dataclasses.replace(V1, render=render.revision(duration=duration))
+                self.assertEqual(self.decide(stages=wanted, installed=None)[0], action)
 
     def test_a_missing_subtitle_is_restored_from_its_saved_bytes(self):
         self.assertEqual(self.decide(installed=None), ("restore", "missing", "nothing"))

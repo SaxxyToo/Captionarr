@@ -138,6 +138,25 @@ def inside(video, start: float = 0.0) -> tuple[Track, ...]:
     return tuple(Track("inside", n, _shown(texts[n], start) if n in texts else None, n in marked) for n in wanted)
 
 
+def translated(video, verdicts: Iterable[Verdict]) -> dict[int, str]:
+    """The English text tracks inside the video that are not this dub, as FFmpeg writes them, by their number.
+
+    A track without a language is not among them, because it can be in any. Raises :class:`Unusable` if one that was
+    compared before cannot be read now, so that it is never taken for a video without a translation."""
+    video = os.path.abspath(video)
+    others = [v.track for v in verdicts if v.result == "different" and v.track.words]
+    wanted = [track.number for track in others if track.place == "inside"]
+    if wanted:
+        streams = _streams(video)
+        if streams is None or max(wanted) >= len(streams):
+            raise Unusable("unreadable", "the subtitle tracks cannot be read again")
+        wanted = [n for n in wanted if language(streams[n].get("tags", {}).get("language")) == "eng"]
+    texts = _texts(video, wanted)
+    if len(texts) != len(wanted):
+        raise Unusable("unreadable", "the subtitle tracks cannot be read again")
+    return texts
+
+
 def beside(store: Store, video) -> tuple[Track, ...]:
     """The subtitle files that a player would offer with this video, unless their name gives another language."""
     folder, name = os.path.split(os.path.abspath(video))

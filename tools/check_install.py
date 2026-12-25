@@ -69,7 +69,7 @@ def runtime(asked: bool) -> tuple[bool, str]:
     if not asked:
         return True, "no model asked for, so no speech library is needed"
     absent = []
-    for one in ("faster_whisper", "ctranslate2"):
+    for one in ("faster_whisper", "ctranslate2", "tokenizers"):
         try:
             if find_spec(one) is None:
                 absent.append(one)
@@ -77,7 +77,7 @@ def runtime(asked: bool) -> tuple[bool, str]:
             absent.append(one)
     if absent:
         return False, ", ".join(absent) + " is not installed (pip install -r requirements-speech.txt)"
-    return True, "faster-whisper and ctranslate2 are installed"
+    return True, "faster-whisper, ctranslate2 and tokenizers are installed"
 
 
 def writable(state: pathlib.Path | None) -> tuple[bool, str]:

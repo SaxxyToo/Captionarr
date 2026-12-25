@@ -54,6 +54,19 @@ class Layouts(unittest.TestCase):
     def test_the_revision_names_the_layout(self):
         self.assertEqual(render.revision(), render.revision(Layout()))
         self.assertNotEqual(render.revision(), render.revision(Layout(width=32)))
+        self.assertEqual(render.revision(), "ass-2-2bc76b373abc3ee0")  # another name makes every finished file again
+        self.assertEqual(render.revision(Layout(skip_silence=False)), "ass-2-05f8b9358e42bbf7")
+
+    def test_a_word_can_start_where_it_is_heard(self):
+        words = [Word("a", 1.0, 2.0), Word("b", 1.5, 1.7), Word("c", 3.0, 3.1), Word("d", None, None), Word("e", 5.0, 6.0)]
+        moved = render.voiced(words, [0.3, 0.5, 0.05, 0.2, None])
+        self.assertEqual([w.start for w in moved], [1.3, 1.7 - render.LEFT, 3.1 - render.LEFT, None, 5.0])
+        self.assertEqual([(w.text, w.end) for w in moved], [(w.text, w.end) for w in words])
+        self.assertEqual(render.voiced(words, [0.9, 0, 0, 0, 0])[0].start, 1.5)  # not past the next word
+        gap = [Word("a", 0.0, 1.0), Word("b", None, None), Word("c", None, None), Word("d", 0.4, 0.6)]
+        self.assertEqual([w.start for w in render.voiced(gap, [0.8, 0, None, 0])], [0.4, None, None, 0.4])
+        short = [Word("a", 1.0, 1.05)]
+        self.assertEqual(render.voiced(short, [0.2]), short)  # never earlier than it was heard
 
     def test_sentences_and_pauses_end_a_subtitle(self):
         made = cues(shown(spoken("Hold the door open. Where did everyone go today?")))
@@ -118,6 +131,13 @@ class Voices(unittest.TestCase):
 class Times(unittest.TestCase):
     def one(self, *words, **options):
         return [(cue.start, cue.end) for cue in cues(shown(words), **options)]
+
+    def test_picture_end_keeps_whole_hundredths_after_subtraction(self):
+        for start, end, expected in ((0, 4.35, 435), (0.021, 263.931, 26391)):
+            word = Word("Exit", end - start - 1, end - start)
+            for change, limit in ((-0.001, expected - 1), (0, expected), (0.001, expected)):
+                with self.subTest(start=start, change=change):
+                    self.assertEqual(self.one(word, duration=end + change - start)[0][1], limit)
 
     def test_alone_it_leads_lingers_and_lasts_a_second(self):
         self.assertEqual(self.one(Word("Go.", 5.0, 5.2)), [(478, 578)])

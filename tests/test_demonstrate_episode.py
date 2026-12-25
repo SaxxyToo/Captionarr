@@ -10,12 +10,13 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import tempfile
 import unittest
 from unittest import mock
 
-from captionarr import exports, jobs, publish, render, speech
+from captionarr import captions, exports, jobs, publish, recognition, render, speech
 from captionarr.recognition import Request, Word
 from captionarr.store import Store
 from tests.fixtures.episodes import generate
@@ -42,16 +43,25 @@ def lines(words):
             (words[n : n + 8] for n in range(0, len(words), 8))]  # fmt: skip
 
 
-def episode(path, words=DUB, text=None, picture="navy"):
+def styled(*rows):
+    """A translated track with styles: dialogue all through it, and rows of a style, two times and a text."""
+    rows = [("Default", a, b, text) for a, b, _, text in lines(script("meaning"))] + list(rows)
+    return render.HEADER + "".join(
+        f"Dialogue: 0,{render._clock(round(a * 100))},{render._clock(round(b * 100))},{style},,0,0,0,,{text}\n"
+        for style, a, b, text in rows
+    )
+
+
+def episode(path, words=DUB, text=None, picture="navy", fps=24, language="eng"):
     with tempfile.TemporaryDirectory() as folder:
         work = pathlib.Path(folder)
         generate._write_audio(work / "dub.wav", words, 2, RATE, SECONDS)
-        args = ["-f", "lavfi", "-i", f"color=c={picture}:s=320x180:r=24:d={SECONDS}", "-i", work / "dub.wav"]
+        args = ["-f", "lavfi", "-i", f"color=c={picture}:s=320x180:r={fps}:d={SECONDS}", "-i", work / "dub.wav"]
         maps = ["-map", "0:v", "-map", "1:a", "-metadata:s:a:0", "language=eng"]
         if text:
-            (work / "text.ass").write_text(generate.ass(lines(text)), encoding="utf-8")
+            (work / "text.ass").write_text(text if isinstance(text, str) else generate.ass(lines(text)), "utf-8")
             args += ["-i", work / "text.ass"]
-            maps += ["-map", "2:s", "-metadata:s:s:0", "language=eng", "-metadata:s:s:0", f"title={SECRET}"]
+            maps += ["-map", "2:s", "-metadata:s:s:0", f"language={language}", "-metadata:s:s:0", f"title={SECRET}"]
         made = work / "made.mkv"
         generate._run("ffmpeg", "-v", "error", "-nostdin", *args, *maps, "-c:v", "ffv1", "-c:a", "flac", made)
         shutil.copyfile(made, path)
@@ -85,6 +95,29 @@ class Listener:
         return [Word(" " + w[2], a, b, 0.9) for (a, b), w in zip(found, self.words, strict=True)]
 
 
+class Named(Listener):
+    """The same tones, heard with a name. One word is another one. At other places there is a word more, two others, or one less."""
+
+    def __init__(self, broken=False):
+        words = [list(w) for w in DUB]
+        words[3][2], words[12][2] = "Orrin", "Orrin never"
+        words[20][2], words[21][2] = "indeed", "Orrin"
+        words[29][2], words[30][2] = "", "Orrin"
+        super().__init__(words, broken)
+
+    def request(self):
+        return Request("tones 1", "made-up", "1", "en", "Orrin, Vess", {}, {"beam": 5, "prompt_as": "hotwords"})
+
+    def hear(self, samples):
+        out = []
+        for word in super().hear(samples):
+            parts, long = word.text.split(), word.end - word.start
+            for n, part in enumerate(parts):
+                times = (word.start + long * k / len(parts) for k in (n, n + 1))
+                out.append(Word(" " + part, *times, word.confidence))
+        return out
+
+
 class Demonstration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -94,6 +127,17 @@ class Demonstration(unittest.TestCase):
         episode(cls.made / "plain.mkv")
         episode(cls.made / "translated.mkv", text=script("meaning"))
         episode(cls.made / "captioned.mkv", text=DUB)
+        cls.first = lines(DUB)[0]
+        song = " ".join(w[2] for w in DUB[8:16])  # is sung in the dub too, so the dialogue has it
+        rows = [
+            ("Signs", 0, 4, f"Bakery {SECRET}"), ("Signs", cls.first[0], 3, r"{\pos(9,9)}Open"),
+            ("ED", 2, 5, "A river"),
+            ("OP", *lines(DUB)[1][:2], song), ("Default", 20, 22, r"{\an8}Perhaps"),
+            ("Default", 5, 6, "Nobody marked me"),
+        ]  # fmt: skip
+        episode(cls.made / "signs.mkv", text=styled(*rows))
+        episode(cls.made / "more-signs.mkv", text=styled(*rows, ("Signs", 30, 33, "Station")))
+        episode(cls.made / "unknown.mkv", text=styled(*rows), language="und")
         episode(cls.made / "cut.mkv", OTHER, picture="maroon")
 
     def setUp(self):
@@ -154,6 +198,113 @@ class Demonstration(unittest.TestCase):
         self.assertEqual(self.go("captioned"), "official_captions")
         self.assertFalse(self.subtitle.exists())
 
+    def top(self, text=None):
+        text = self.subtitle.read_text("utf-8") if text is None else text
+        return [x.split(",,")[-1] for x in text.splitlines() if x.startswith("Dialogue: 1,")]
+
+    def test_signs_are_off_unless_somebody_asks(self):
+        self.assertEqual(self.go("signs"), "done")
+        off = self.subtitle.read_bytes()
+        self.assertEqual((self.top(), self.of("signs"), self.of("top")), ([], [], []))
+        self.folder = self.root / "plain"
+        self.assertEqual(self.go(), "done")
+        self.assertEqual(self.subtitle.read_bytes(), off)
+
+    def test_signs_from_import_to_playback_and_away_again(self):
+        self.assertEqual(self.go("signs", videos=True), "done")
+        off = self.subtitle.read_bytes()
+        quiet = {"listener": Listener(broken=True), "videos": True}
+        with mock.patch.object(speech, "_decode", side_effect=AssertionError):
+            self.assertEqual(self.go("signs", signs_too=True, **quiet), "done")
+            self.assertEqual((self.work(), self.work("video")), (["render", "skip"], ["render", "skip"]))
+            (trace,) = self.of("signs")
+            self.assertRegex(trace.pop("read"), r"^\+top-\d+-[0-9a-f]{16}$")  # a digest, no text
+            self.assertEqual(trace, {
+                "tracks": 1, "chosen": 0, "signs": 2, "lyrics": 2, "not_taken": {"doubtful": 1},
+                "as_dialogue": len(lines(DUB)) + 1})  # fmt: skip
+            found = {"shown": 3, "left_out_in_the_dialogue": 1, "moved_another_line": 2}
+            self.assertEqual(self.of("top"), [found, found])
+            self.assertEqual(self.of("playback"), [{"drawn": True, "signs_drawn": True, "clean_before": None}])
+            self.assertEqual(self.top(), [f"Bakery {SECRET}", "Open", "A river"])
+            on = self.subtitle.read_bytes()
+            self.assertEqual([x for x in on.splitlines() if x.startswith(b"Dialogue: 0")],
+                             [x for x in off.splitlines() if x.startswith(b"Dialogue: 0")])  # fmt: skip
+            inside = generate._run("ffmpeg", "-v", "error", "-i", self.embedded, "-map", "0:s:1", "-f", "ass", "-")
+            self.assertEqual(self.top(inside.decode()), self.top())
+            # The same again does nothing, a lost file comes back, and without the option the signs go.
+            self.assertEqual(self.go("signs", signs_too=True, **quiet), "done")
+            self.assertEqual((self.work(), self.work("video"), self.of("top")), (["skip"], ["skip"], []))
+            self.subtitle.unlink()
+            self.assertEqual(self.go("signs", signs_too=True, **quiet), "done")
+            self.assertEqual((self.work(), self.subtitle.read_bytes()), (["restore", "skip"], on))
+            self.assertEqual(self.go("signs", **quiet), "done")
+        self.assertEqual((self.work(), self.subtitle.read_bytes()), (["render", "skip"], off))
+
+    def test_other_signs_in_the_same_episode_are_rendered_without_listening(self):
+        self.assertEqual(self.go("signs", signs_too=True), "done")
+        self.assertEqual(self.go("more-signs", Listener(broken=True), signs_too=True), "done")
+        self.assertEqual((self.work(), "Station" in self.top()), (["render", "skip"], True))
+
+    def test_without_marks_or_a_known_language_nothing_changes(self):
+        for name, seen in (("translated", (1, 0)), ("unknown", (0, None)), ("plain", (0, None))):
+            with self.subTest(name):
+                self.folder = self.root / name
+                self.assertEqual(self.go(name), "done")
+                before = self.subtitle.read_bytes()
+                self.assertEqual(self.go(name, Listener(broken=True), signs_too=True), "done")
+                self.assertEqual((self.work(), self.subtitle.read_bytes()), (["skip"], before))
+                (found,) = self.of("signs")
+                self.assertEqual((found["tracks"], found["chosen"], found["signs"]), (*seen, 0))
+
+    def test_only_a_translation_inside_the_video_is_used(self):
+        for place, result, count in (("inside", "different", 1), ("inside", "same", 0), ("beside", "different", 0)):
+            seen = captions.Verdict(captions.Track(place, 0, ((0.0, "word"),)), result, "words")
+            self.assertEqual(len(captions.translated(self.made / "signs.mkv", [seen])), count)
+
+    def test_a_track_that_cannot_be_read_again_never_takes_the_signs_away(self):
+        self.go("signs", signs_too=True)
+        before, texts = self.subtitle.read_bytes(), captions._texts(str(self.video), [0])
+        with mock.patch.object(captions, "_texts", side_effect=[texts, {}]):
+            self.assertEqual(self.go("signs", signs_too=True), "unreadable")
+        self.assertEqual(self.subtitle.read_bytes(), before)
+
+    def test_signs_that_a_player_does_not_draw_are_a_failure(self):
+        real = tool._frame
+
+        def blind(video, at, text=None):
+            return real(video, at, text and re.sub("Dialogue: 1.*\n", "", text))
+
+        with mock.patch.object(tool, "_frame", side_effect=blind):
+            self.assertEqual(self.go("signs", signs_too=True), "not_shown")
+        self.assertEqual([(p["drawn"], p["signs_drawn"]) for p in self.of("playback")], [(True, False)])
+
+    def test_names_are_off_unless_somebody_asks(self):
+        self.assertEqual(self.go(), "done")
+        self.assertEqual(self.of("repair"), [{"decisions": 0, "replaced": 0}])
+        self.assertNotIn("Orrin", self.subtitle.read_text("utf-8"))
+        before, named = self.subtitle.read_bytes(), Named()
+        self.assertEqual(self.go(named=named), "done")  # what is there already is left alone
+        self.assertEqual((self.work(), named.heard), (["skip"], 0))
+        self.assertEqual(self.subtitle.read_bytes(), before)
+
+    def test_a_second_hearing_corrects_a_name_and_leaves_other_words_open(self):
+        named = Named()
+        self.assertEqual(self.go(named=named, videos=True), "done")
+        self.assertEqual((self.listener.heard, named.heard), (1, 1))  # for both outputs
+        self.assertEqual(self.of("repair"), [{"decisions": 4, "replaced": 1}] * 2)
+        text = self.subtitle.read_text("utf-8")
+        self.assertEqual((text.count("Orrin"), text.count("indeed"), text.count(SECRET)), (1, 0, len(DUB) - 1))
+        self.assertEqual([(c["reason"], c["review"]) for c in self.of("check")], [("minor_doubt", 5)] * 2)
+        self.assertEqual(self.installed(), [(True, "current")] * 2)
+        self.assertEqual(self.go(named=Named(broken=True), videos=True), "done")
+        self.assertEqual((self.work(), self.work("video")), (["skip"], ["skip"]))
+
+    def test_a_second_hearing_that_fails_publishes_nothing_and_can_be_repeated(self):
+        self.assertEqual(self.go(named=Named(broken=True)), "RuntimeError")
+        self.assertFalse(self.subtitle.exists())
+        self.assertEqual(self.go(named=Named()), "done")
+        self.assertEqual(self.listener.heard, 1)
+
     def test_a_repeat_hears_nothing_and_writes_nothing(self):
         for name in ("plain", "translated"):
             with self.subTest(name):
@@ -167,6 +318,15 @@ class Demonstration(unittest.TestCase):
                 self.assertEqual((self.work(), self.work("video")), (["skip"], ["skip"]))
                 self.assertEqual([(f.stat().st_ino, f.stat().st_mtime_ns) for f in files], before)
 
+    def test_picture_rate_sets_the_gap_unless_layout_is_explicit(self):
+        episode(self.made / "fast.mkv", fps=30)
+        with mock.patch.object(render, "cues", wraps=render.cues) as cues:
+            self.assertEqual(self.go("fast"), "done")
+            self.assertEqual(cues.call_args.args[1].frames(2), 7)
+            override = render.Layout(fps=25)
+            self.assertEqual(self.go("fast", listener=Listener(broken=True), layout=override), "done")
+            self.assertEqual(cues.call_args.args[1], override)
+
     def test_a_new_layout_uses_the_old_words(self):
         self.go()
         before = self.subtitle.read_bytes()
@@ -174,6 +334,15 @@ class Demonstration(unittest.TestCase):
             self.assertEqual(self.go(listener=Listener(broken=True), layout=render.Layout(width=16)), "done")
         self.assertEqual(self.work(), ["render", "skip"])
         self.assertTrue(self.subtitle.read_bytes() != before)
+
+    def test_silence_is_skipped_unless_the_layout_says_no_and_the_words_stay(self):
+        with mock.patch.object(speech, "silence_of", side_effect=lambda store, n: [0.1] * len(recognition.words_of(store, n))):
+            layout = render.Layout(skip_silence=False)
+            self.assertEqual(self.go(layout=layout), "done")
+            before = self.subtitle.read_bytes()
+            self.assertEqual(self.go(listener=Listener(broken=True)), "done")
+        self.assertEqual(self.work(), ["render", "skip"])
+        self.assertNotEqual(self.subtitle.read_bytes(), before)
 
     def test_a_lost_subtitle_is_restored_and_a_changed_one_is_left_alone(self):
         self.go()

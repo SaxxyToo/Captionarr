@@ -54,6 +54,10 @@ class Repair(Fresh):
         self.assertEqual(kept["heard"], "Zif Corl,")
         self.assertEqual([c["text"] for c in kept["candidates"]], ["Zyphquorl", "Ziff Coral"])
 
+    def test_an_accent_belongs_to_its_letter_and_not_to_the_marks_after_it(self):
+        self.assertEqual(repair._fitted("Rene\u0301,", "Zoe"), "Zoe,")
+        self.assertEqual(repair._fitted('"Rene\u0301"', "Zoe\u0301"), '"Zoe\u0301"')
+
     def test_only_the_sentence_and_the_same_moment_are_shown(self):
         chooser = Made(Answer(None, "unsure"), Answer(None, "unsure"))
         far = [Line(0, 1, "early"), MEANT, Line(MEANT.end, 99, "late")]

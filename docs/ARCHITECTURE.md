@@ -119,7 +119,7 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | --- | --- |
 | Sound | 16 kHz, one channel, in a temporary folder. A gap becomes silence, and so do the samples that an encoder put in front and a decoder skips. In surround only the centre is heard. A file that is not the observed one, or a sound that is not as long as its stream, is refused |
 | Pieces | At most five minutes, cut at the quietest half second of the last minute. The same sound is always cut in the same way. Given windows must not overlap. One that is partly outside the sound is cut to it, and one without any sound is refused |
-| Checkpoint | A `piece` row holds the words of one piece, its bounds and a digest of its samples. No words is an answer too. It is written before the next piece starts and never changes. Its `signals` column says how sure the recogniser was of each passage: the chance that nobody speaks, how repetitive the text is, the average token probability, and whether it had to try again. **Nothing acts on them yet.** They are not part of the identity, so older transcripts stay usable, with their signals unknown. `speech.passages_of` reads them. **Migration:** step 9 adds the column, and going back drops it |
+| Checkpoint | A `piece` row holds the words of one piece, its bounds and a digest of its samples. No words is an answer too. It is written before the next piece starts and never changes. Its `signals` column says how sure the recogniser was of each passage: the chance that nobody speaks, how repetitive the text is, the average token probability, and whether it had to try again. **Nothing acts on them yet.** They are not part of the identity, so older transcripts stay usable, with their signals unknown. `speech.passages_of` reads them. No signal does not mean a good one: faster-whisper leaves out a passage without text and says nothing about it. The `limits` column holds the limits at which the recogniser tried again or left a passage out, and who chose them. They are not part of the identity either, and `speech.limits_of` reads them. Older pieces have none. The `silence` column says how long each word is quiet at its beginning, as described below. **Migration:** step 9 adds `signals`, step 10 `limits` and step 12 `silence`; going back drops them |
 | Going on | The newest unfinished run with the same recognition identity continues at its first missing piece, if `Store.fits()` agrees and every kept piece has the bounds and samples of today. Otherwise a new run starts. An unknown input is never continued |
 | Stopping | `go_on` is called before decoding, before each piece and before the end. If `jobs.renew()` raises there, nothing more is heard and no transcript is written. A piece that was being heard at that moment is still kept, because it is evidence and not a delivery |
 | Finish | All pieces become one transcript in one transaction, with times from the start of the stream |
@@ -129,6 +129,10 @@ Nothing is stored here. Keeping the user's choice is a later task.
 - **The model is a local folder** and nothing is ever downloaded. A missing file is named before anything is loaded. The revision is a digest of the names and bytes of its files, so the same model in another folder is the same model. Before and after every load the files are checked against the request. If they changed, the run stops before the piece is kept, and goes on when the same bytes are back.
 - **The processor or graphics card, the way of calculating and the seed** are part of the request, because each can change the words. If the library would calculate in another way than asked, the run stops.
 - **Every piece is heard for itself,** by a freshly loaded model with the same seed. A hard passage is decoded by chance, and that chance goes on inside a loaded model. With one model for all pieces, a run that went on differed by a few words from one that never stopped.
+- **A recogniser often starts a word in the pause before it.** While the sound of a piece is there, `speech` measures how long each word stays at least 10 dB below its loudest 50 ms, in steps of 10 ms. Under 100 ms it is 0. `speech.silence_of` reads it. The heard times are never changed, and the measuring is not part of the identity, so older speech stays usable with its silence unknown.
+- **The renderer skips that silence by default.** A word starts where it is heard, but never earlier than its heard time, past the last 80 ms of the word, or past the next heard start. A word shorter than 80 ms keeps its heard start. The heard times stay in the store, and `render.Layout(skip_silence=False)` shows them as they are. Unknown silence moves nothing. The layout is part of the revision, and `validation` makes the same file again to compare. It [passed on two unused shows](benchmarks/2026-12-25-sound-starts.md). The owner chose it as the default on 25 December 2026, after stopping the blind playback without a verdict. A file from before is rendered again from the stored words. Words from before the silence was stored need a new hearing to gain from it, and nothing starts one for that alone.
+- **Names can be given to the recogniser,** and nothing does so yet. `Whisper(names=...)` sends them as `hotwords`, which reach every window of 30 seconds. A `prompt` reaches only the first window with speech. The library cuts a list over 223 tokens without a word, so names from the first one without room on are left out here, and the request holds what was sent. Sending them for the hearing that becomes the subtitle [did not pass](benchmarks/2026-12-25-names-first.md): it corrects many names and invents others. Taking only the corrections at names from such a second hearing [passed on two shows](benchmarks/2026-12-25-name-corrections.md). `captionarr/second.py` does that, [described below](#a-second-hearing-with-names), and it is off by default.
+- **Three limits are left to the library:** `log_prob_threshold`, `compression_ratio_threshold` and `no_speech_threshold`. What it really used is recorded with every piece. A test keeps them out of `SETTINGS`. Setting one would make it part of the request, and all stored speech would be heard again.
 
 ### How a doubtful place is settled
 
@@ -145,6 +149,56 @@ Nothing is stored here. Keeping the user's choice is a later task.
 | `decision` | One row for each question: everything that was shown, who chose, the result, the text and the explanation. It never changes. A chooser is not asked again once it chose or kept. If two workers ask at the same moment, the first stored choice or keep counts for both. A refused answer, or none, is asked again |
 
 `repair.readings()` names the ranges that are to be read differently. The heard words and their times stay as they are, and every range still points to them. A word that was never heard cannot be repaired here. That needs a second listen.
+
+### A second hearing with names
+
+[`captionarr/second.py`](../captionarr/second.py) compares the words with those of a second hearing that was given the names of the episode. **It is off by default.** The rule comes from [a test on two shows](benchmarks/2026-12-25-name-corrections.md).
+
+| Part | Rule |
+| --- | --- |
+| Doubt | The second hearing has a sent name in place of one to four heard words, and is at most one word longer. Nothing is added where nothing was heard, and nothing is deleted |
+| Already right | A name that the first hearing has too is no doubt, also behind a stammer: `O-Orrin` stays |
+| Taken without a person | `second.Names` is a chooser without a model. It takes one word for one word, and pieces of a word count as one |
+| Left open | Everything else stays as heard and is listed for review, because a name says nothing about the words beside it: `no Orange` must not become `yes Orrin` |
+| Stored | Both hearings, each under its own request. The first one's words and times never change |
+
+This is stricter than what was tested, where every such place was taken. On the 37 episodes of that test, counted afterwards by the captions, it takes 408 corrections that lower the word errors, 7 that change nothing and none that raise them. It leaves 58 open: 45, 11 and 2. The kept ones together still meet every limit of that test. It was written knowing those episodes, so this is a description and no new test.
+
+A failed second hearing stops the output, so that a subtitle without the corrections is never published as if they had been tried. A subtitle that is there already is left alone.
+
+### Which spelling of a name holds
+
+[`captionarr/glossary.py`](../captionarr/glossary.py) answers this for one episode, from spellings and personal choices that are given to it. It keeps the personal choices and changes no dialogue. The rules are those of the [product](../PRODUCT.md#glossary-behavior) and of decisions [0011](decisions/0011-community-glossary-files.md) and [0012](decisions/0012-glossary-data-sources.md).
+
+| Part | Rule |
+| --- | --- |
+| Order | The class of the source decides, and within a class the narrower scope: a season before its show, a show before its franchise. A scope that names something the episode does not is left out, and nothing unknown is guessed |
+| Personal choice | Wins at every scope, and the narrower choice wins over the wider one. It follows its entry through changed spellings and replaced entries, and stays when the entry is gone, which is flagged. `inherited` is what holds without it, so a reset only removes the choice. `inherited_flags` says what is open there |
+| Keeping choices | `choose()` adds a row to `spelling_choice` and `reset()` adds one that takes a choice back. The newest row of a name or term in a scope counts, and an older choice never returns. Rows never change, so a spelling that was taken back stays in the private database and its backups. A choice that was changed since it was shown is not reset. A screen has to say that a reset does not erase the old text, show every scope it affects, and read the choices again after a restore |
+| Dub captions | Count from two episodes that agree. The product says "several", and two is this module's reading. With one they are a suggestion |
+| Scored episodes | Their captions are left out completely, also as a suggestion. The caller has to name them as `withheld` |
+| Equal sources that differ | Flagged as a conflict. Equal means the same class and equally narrow, also if one names the show and the other its community. Dub captions of more episodes go first. Otherwise the order of the alphabet decides, only so that the answer is the same every time |
+| Dub and wiki differ | Both are given and flagged. A personal choice or an approved community entry has settled it |
+| Suggestion | Shown as unverified and never proposed for dialogue. Neither is a spelling that rests on a translation only |
+| Mishearing | Kept with the name, together with every weaker or replaced spelling. The next part looks for them |
+
+**Not here yet:** a screen or command for personal choices, reading a release file, and the hint that the recogniser gets. The caller has to say which spellings are about the same name. In a release file the [shared `name`](decisions/0011-community-glossary-files.md#one-name-several-entries) of its entries says so, and `successors` takes the way from an entry to it.
+
+### Which names are in an episode
+
+[`captionarr/names.py`](../captionarr/names.py) looks for the spellings that hold for an episode in the words that were heard. It reads only what it is given, so the same words and spellings always give the same answer, without a network. It changes nothing.
+
+| Part | Rule |
+| --- | --- |
+| Found | Every name that is in the words, with its source, its flags and its places. The others are left out |
+| Doubt | A known mishearing becomes a doubt for the chooser above, with every name it could be. Without a chooser the words stay as heard. A name that is only a suggestion is never offered |
+| Right | What is spelled right for any name is left alone. That comes first, so no doubt holds a part of it, also not a longer known mishearing |
+| Longest match | A part of a longer name is not taken for another one. Words do not join across a comma or the end of a sentence, and a mark that stands alone is not part of a name |
+| Endings | A possessive is matched and kept: `Orin's` becomes `Orrin's`. So is a plural of a word with a capital, but not where the name ends in a hissing sound. The words as they are go first: `Kessas` is not also the plural of `Kessa` where both are names |
+| Capitals | A small letter does not match a form with a capital: an orange is a fruit, also if `Orange` is a mishearing. A difference in capitals alone is never a doubt |
+| Unknown | Words with a capital inside a sentence that no spelling knows and that are never written small, the most frequent first. They stay as heard and wait for a person |
+
+**Limits:** a name that is wrong in a new way is not a doubt, because only known mishearings are. If it has a capital, it is listed as unknown. A name that only ever starts a sentence is not listed, and a form of address such as `Orin-san` is not taken apart.
 
 Store structured records in SQLite and large immutable assets in an application-managed store. Commit durable asset bytes before making a record reachable. Repair orphaned files conservatively. Persist human intent independently of cache cleanup.
 
@@ -191,7 +245,22 @@ Choose a measured model for the hardware with an advanced override. A remote spe
 
 Render after repair. Persist speech time separately from screen time. Generate distinct output identities per performance, language and format. Preserve earlier bytes for comparison. The publisher owns writes. Neither the editor nor a worker can publish through a separate path.
 
-`captionarr/render.py` (C23) is that step. It takes the heard words, with the readings that the repair step chose, and keeps the numbers and times of the transcript words that each piece of text stands for. It groups the text into cues in one pass, times them in one pass and returns the ASS bytes. It writes nothing. `render.revision(layout)` names the renderer, its break weights and the layout, and is the `render` stage of an export revision. A recognizer can split a word, such as "five" and "-star". It stores the second piece without a leading space, and `recognition.joined` finds it. Such pieces are shown as one word, up to the width of a line and seven seconds. Another width gives other cues from the same words and speech times. The cue-to-word map comes back with every cue; storing it follows when the editor needs it.
+`captionarr/render.py` (C23) is that step. It takes the heard words, with the readings that the repair step chose, and keeps the numbers and times of the transcript words that each piece of text stands for. It groups the text into cues in one pass, times them in one pass and returns the ASS bytes. It writes nothing. `render.revision(layout, duration=duration)` names the renderer, its break weights and the layout, and is the `render` stage of an export revision. Dialogue, signs and validation use the same last whole hundredth of the picture. The revision includes that limit only when the old calculation gave a different result. Those files render again from stored words. Other files keep their previous revision and can still be restored. A recognizer can split a word, such as "five" and "-star". It stores the second piece without a leading space, and `recognition.joined` finds it. Such pieces are shown as one word, up to the width of a line and seven seconds. Another width gives other cues from the same words and speech times. The cue-to-word map comes back with every cue; storing it follows when the editor needs it.
+
+### Signs and lyrics
+
+`captionarr/signs.py` (C36) shows the signs and lyrics of a translated track as plain text at the top, by [decision 0009](decisions/0009-presentation-priority.md). **It is off by default** until real episodes were measured (#195). The [episode demo](../tools/demonstrate_episode.py) turns it on with `--signs`.
+
+- **Which track.** `captions.translated` gives the English text tracks inside the video that the comparison with the speech called different. One without a language is not used, and neither are pictures or files beside the video. `choose` takes the track with the most signs and lyrics, and never mixes two. If a track cannot be read again, the step stops and the installed file stays.
+- **Which lines.** `read` takes a track as FFmpeg writes it. A style named for songs, such as "OP", a music note or marked syllables mean a lyric. After that a style named for signs or an exact place means a sign, but a place says nothing if at least half of the texts have one. A line that is only at the top can be dialogue, so it is counted as doubtful and not shown. Romaji and Japanese lines, drawings and the single letters of typeset text are left out and counted. Copies of a sign, for its shadow or each frame, become one if each copy is marked as a sign itself. A copy without a mark counts as dialogue.
+- **Where.** `place` has four rows of 42 characters at the top, and dialogue keeps two lines at the bottom, so they cannot meet. Signs go first, then lyrics. A line takes the highest rows that are free for its whole time. If there are none it loses time at one end, but keeps at least a second. Otherwise it is left out. A line that begins or ends outside the picture is cut there. Every such change is returned with its reason, and one line can have several.
+- **Lyrics that were heard.** If at least half the words of a lyric are in the dialogue at that moment, in order, only the dialogue is shown.
+- **What is stored.** `keep` adds what was read to `sign_set`, with the number of lines that were not taken, by reason. A row never changes and belongs to one source. The lines are part of the `render` stage of the revision, so new signs render the file again without listening, and a video without signs keeps its file.
+- **The check.** `validation.check` gets the number of the row as `top`, places the lines again and compares the whole file. The playback check draws dialogue and signs apart, so that neither hides that the other is missing.
+- **The file.** `ass` adds two styles and the new events on a second layer, in order of time. The dialogue lines stay byte for byte the same, and without signs so does the whole file.
+- **Without a translation** there is nothing at the top. **SRT** has no place for a second text, so it holds dialogue only, and the check refuses an SRT with signs.
+
+**Limits.** The words that decide on a style are a guess from common names and are not measured on real tracks. A sign without any of these marks is taken for dialogue of the translation. The demo prints how many lines were, as `as_dialogue`. An episode that already has captions of its dub is skipped as before, so it gets no signs either.
 
 ### Before offering ASS to the publisher (C24)
 
@@ -221,7 +290,9 @@ Two connections were missing and are now part of the package. `exports.published
 | A new cut, and the work fails | The old files stay in place, are reported as `incompatible` and `revision_changed`, and never count as the new build |
 | Captions of the dub inside the video | It stops before the full speech pass |
 
-Not joined yet, because nothing makes the input: doubtful words for the repair step (C30, C32), and an assessment of the speech for `validation.check`, whose `findings` stay empty. Missing speech is therefore not noticed. The layout uses its default frame rate, because an observation does not hold the one of the video.
+The [episode demo](../tools/demonstrate_episode.py) uses the average frame rate that [observation](../captionarr/observe.py) reads from the picture stream. If the rate is missing or invalid, the layout falls back to 24000/1001 fps. An explicit layout passed to `run` takes precedence. The same layout determines the render revision, cue timing and validation. Changing it can trigger a new render while reusing the stored words.
+
+The option `--names` hears the episode once more with a list of names and passes the [doubts of that hearing](#a-second-hearing-with-names) to repair. Two steps still need connecting. The demo does not pass the [name selector](../captionarr/names.py)'s doubts to repair (C31). It also passes `findings=()` to `validation.check` without assessing the speech (C32). A verified subtitle can therefore still omit speech that the recogniser missed.
 
 ## Commit, interruption and restore
 
@@ -295,6 +366,6 @@ unlisted files and symbolic links. It reports `problems` and `missing` separatel
 anything disappears or changes, into a temporary directory that is renamed onto a clean target outside the archive
 and outside any active store. A restored copy is left inactive (`RESTORE_PENDING`) and `publish`/`recover` refuse to
 touch anything until `backup.activate(target)` is called. **Stop the old installation before calling `activate`**:
-from that moment the restored copy may finish or clean up pending deliveries at the real library paths. There is no
-personal-edit record type in the schema yet; the database copy includes it when one exists. Pending delivery markers
+from that moment the restored copy may finish or clean up pending deliveries at the real library paths. Personal
+spellings are in the database copy. There is no record type for personal edits of captions in the schema yet. Pending delivery markers
 stay at their library paths; their state, path and digests are in the restored `delivery` rows.

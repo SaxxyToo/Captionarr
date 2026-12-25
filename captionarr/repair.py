@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Protocol
@@ -115,12 +116,17 @@ def _question(words: Sequence[Word], doubt: Doubt, lines: Sequence[Line]) -> Que
     )  # fmt: skip
 
 
+def _inside(text: str) -> tuple[str, str, str]:
+    """The marks before the words, the words, and the marks after them. An accent belongs to its letter."""
+    inner = [n for n, c in enumerate(text) if c.isalnum() or unicodedata.category(c).startswith("M")]
+    return (text[: inner[0]], text[inner[0] : inner[-1] + 1], text[inner[-1] + 1 :]) if inner else (text, "", "")
+
+
 def _fitted(heard: str, text: str) -> str:
     """The candidate between the marks that stood around the heard words. They belong to the sentence."""
-    inner = [n for n, c in enumerate(heard) if c.isalnum()]
-    if not inner:
+    head, words, tail = _inside(heard)
+    if not words:
         return text
-    head, tail = heard[: inner[0]], heard[inner[-1] + 1 :]
     return ("" if text.startswith(head) else head) + text + ("" if text.endswith(tail) else tail)
 
 

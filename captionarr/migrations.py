@@ -228,4 +228,41 @@ VIDEOS = (
 # How sure the recogniser was of each passage of a piece. NULL means that it did not say, as in every older row.
 SIGNALS = (("ALTER TABLE piece ADD COLUMN signals TEXT",), ("ALTER TABLE piece DROP COLUMN signals",))
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS)
+# The limits at which the recogniser gave up on an answer for this piece. NULL means that it did not say.
+LIMITS = (("ALTER TABLE piece ADD COLUMN limits TEXT",), ("ALTER TABLE piece DROP COLUMN limits",))
+
+# How long each word of the piece is quiet at its beginning, in seconds. NULL means that nobody measured it.
+SILENCE = (("ALTER TABLE piece ADD COLUMN silence TEXT",), ("ALTER TABLE piece DROP COLUMN silence",))
+
+# Personal spellings, as a history: the newest row of a name or term in a scope counts, and one without text takes the
+# choice back. They are private and never part of a glossary release.
+SPELLINGS = (
+    (
+        """CREATE TABLE spelling_choice (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, term TEXT,
+            franchise TEXT, series TEXT, season INTEGER, community_slug TEXT, text TEXT, created REAL NOT NULL,
+            CHECK ((name IS NULL) <> (term IS NULL)),
+            CHECK (coalesce(franchise, series, community_slug) IS NOT NULL)
+        ) STRICT""",
+        *_fixed("spelling_choice", "id = NEW.id"),
+    ),
+    ("DROP TABLE spelling_choice",),
+)
+
+# The signs and lyrics that were read from a translated track of a source, as JSON, and how many lines were not taken.
+SIGN_SETS = (
+    (
+        """CREATE TABLE sign_set (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, source INTEGER NOT NULL REFERENCES source (id),
+            stream INTEGER NOT NULL, lines TEXT NOT NULL, not_taken TEXT NOT NULL, created REAL NOT NULL,
+            UNIQUE (source, stream, lines, not_taken)
+        ) STRICT""",
+        *_fixed("sign_set", "id = NEW.id"),
+    ),
+    ("DROP TABLE sign_set",),
+)
+
+MIGRATIONS = (
+    IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS, SPELLINGS, SILENCE,
+    SIGN_SETS,
+)  # fmt: skip

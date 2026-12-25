@@ -1,6 +1,8 @@
 """C24. A well-formed subtitle can still belong to another performance."""
 
-from captionarr import planner, recognition, render, repair, validation
+from unittest import mock
+
+from captionarr import formats, planner, recognition, render, repair, signs, speech, validation
 from captionarr.planner import Delivery, Request, Revision, Track
 from captionarr.recognition import Word
 from tests.test_recognition import Fresh, SECRET, video
@@ -31,6 +33,19 @@ class Validation(Fresh):
         args = dict(track=self.track, transcript=self.transcript, plan=planned(), data=self.data,
                     duration=20, findings=(), attempts=0)
         return validation.check(self.store, **(args | changes))
+
+    def test_a_file_that_skips_silence_is_checked_with_the_measured_silence(self):
+        words = recognition.words_of(self.store, self.transcript)
+        layout, silence = render.Layout(skip_silence=False), [0.1] * len(words)
+        moved = render.ass(render.cues(render.shown(render.voiced(words, silence)), duration=20))
+        self.assertNotEqual(moved, self.data)
+        with mock.patch.object(speech, "silence_of", return_value=silence):
+            self.assertEqual(self.check(data=moved).reason, "verified")
+            self.assertEqual(self.check(data=self.data).reason, "invalid_output")
+            self.assertEqual(self.check(data=self.data, layout=layout).reason, "verified")
+            self.assertEqual(self.check(data=moved, layout=layout).reason, "invalid_output")
+        self.assertEqual(self.check().reason, "verified")  # unknown silence moves nothing
+        self.assertEqual(self.check(layout=render.Layout(skip_silence=1)).reason, "invalid_output")
 
     def test_valid_bytes_for_another_stream_cannot_publish(self):
         other = self.store.record(self.root / "b.mkv", video(picture="other", sound="new")).source
@@ -68,6 +83,24 @@ class Validation(Fresh):
         bad = self.heard(words=[Word("bad\x00text", 1, 2)])
         self.assertEqual(self.check(transcript=bad, data=self.rendered(bad)).reason, "invalid_output")
 
+    def test_signs_are_checked_like_the_dialogue(self):
+        found = signs.Found((signs.Line("sign", 0, 1999, "Bakery"), signs.Line("lyric", 0, 3000, "The river")), {})
+        words = recognition.words_of(self.store, self.transcript)
+        cues = render.cues(render.shown(words), duration=20)
+        data = signs.ass(cues, signs.place(found.lines, cues, 20)[0])
+        top = signs.keep(self.store, self.source, 0, found)
+        self.assertEqual(self.check(data=data, top=top).reason, "verified")
+        self.assertEqual(self.check(data=data).reason, "invalid_output")  # signs that nobody announced
+        self.assertEqual(self.check(top=top).reason, "invalid_output")  # announced, and not in the file
+        self.assertEqual(self.check(data=data.replace(b"Bakery", b"Banker"), top=top).reason, "invalid_output")
+        self.assertEqual(self.check(data=data, top=top, format="srt").reason, "invalid_format")
+        silent = self.heard(words=[])
+        alone = signs.ass([], signs.place(found.lines, [], 20)[0])
+        self.assertEqual(self.check(transcript=silent, data=alone, top=top).reason, "coverage")  # signs are no speech
+        other = self.store.record(self.root / "other.mkv", video(picture="again")).source
+        for wrong in (99, True, "1", signs.keep(self.store, other, 0, found)):
+            self.assertEqual(self.check(data=data, top=wrong).reason, "missing_input")
+
     def test_first_correction_is_bounded_across_findings_and_retains_verified_bytes(self):
         before = self.dump()
         for reason in ("coverage", "repetition", "hallucination", "sync"):
@@ -97,6 +130,20 @@ class Validation(Fresh):
         heard = self.heard(source=source, words=words)
         data = render.ass(render.cues(render.shown(recognition.words_of(self.store, heard)), duration=20))
         return self.check(track=Track(source, 1), transcript=heard, data=data)
+
+    def test_the_last_hundredth_must_fit_the_picture(self):
+        words = [Word("Exit", 3.1, 4.35)]
+        heard = self.heard(words=words)
+        for duration, end in ((4.34999, 434), (4.35, 435), (4.351, 435)):
+            with self.subTest(duration=duration):
+                cues = render.cues(render.shown(words), duration=duration)
+                self.assertEqual(cues[-1].end, end)
+                for kind, data in (("ass", render.ass(cues)), ("srt", formats.srt(cues))):
+                    check = self.check(transcript=heard, data=data, format=kind, duration=duration)
+                    self.assertEqual(check.reason, "verified")
+                    if duration == 4.35:
+                        short = self.check(transcript=heard, data=data, format=kind, duration=4.34999)
+                        self.assertEqual(short.reason, "invalid_output")
 
     def test_a_short_word_that_is_shown_a_little_late_is_no_drift(self):
         words = [Word("wait", 1.0, 1.25), Word("what?", 1.27, 1.42), Word("go.", 1.42, 1.58)]

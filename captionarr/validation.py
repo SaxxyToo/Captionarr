@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass
 from typing import Mapping
 
-from . import formats, planner, recognition, render, repair, speech
+from . import formats, planner, recognition, render, repair, signs, speech
 from .store import Store, StoreError
 
 
@@ -45,12 +45,13 @@ def check(
     store: Store, *, track: planner.Track | None, transcript: int, plan: planner.Decision,
     data: bytes, duration: float, findings: tuple[str, ...], attempts: int,
     decisions: tuple[int, ...] = (), layout: render.Layout = render.Layout(),
-    voices: Mapping[int, object] | None = None, format: str = "ass",
+    voices: Mapping[int, object] | None = None, format: str = "ass", top: int | None = None,
 ) -> Decision:
     """Use the fresh render plan for this track and revision, after processing.
 
     Supply significant findings from the completed speech assessment (empty if clear)
     and the number of recoveries already used for this job, including before restart.
+    ``top`` is the number that ``signs.keep`` gave to the signs and lyrics in this file.
     """
     def hold(reason, action):
         return Decision("hold", reason, action, plan.visible)
@@ -66,13 +67,15 @@ def check(
         return hold("unverified_delivery", "Compare the destination with the last verified delivery.")
     if format not in ("ass", "srt"):
         return hold("invalid_format", "Choose ASS or SRT output.")
+    if format == "srt" and top is not None:
+        return hold("invalid_format", "SRT has no place for signs. Render it without them.")
     if (type(attempts) is not int or attempts < 0 or not isinstance(findings, tuple)
             or any(not isinstance(f, str) or f not in REPAIR for f in findings)):
         return hold("incomplete_assessment", "Verify the speech assessment and recovery history.")
     if (not isinstance(track, planner.Track) or type(duration) not in (int, float)
             or not math.isfinite(duration) or duration <= 0 or not math.isfinite(duration * 100)
             or type(transcript) is not int or not isinstance(decisions, tuple)
-            or any(type(n) is not int for n in decisions)):
+            or any(type(n) is not int for n in decisions) or type(top) not in (int, type(None))):
         return hold("missing_input", "Verify the selected track, transcript and ASS picture duration.")
     if type(data) is not bytes or not data:
         return hold("invalid_output", "Render a complete ASS file.")
@@ -88,7 +91,9 @@ def check(
             audio_start = run["offset"]
             audio_end = audio_start + json.loads(audio["marks"])[-1] / 1000
             words = recognition.words_of(store, transcript)
+            silence = speech.silence_of(store, transcript)
             readings = repair.readings(store, transcript, decisions)
+            lines = () if top is None else signs.kept(store, top, track.source)
             doubts = [store._one("SELECT first, last, result FROM decision WHERE id = ?", n) for n in decisions]
     except StoreError:
         return hold("missing_input", "Verify the track, transcript and correction records together.")
@@ -106,22 +111,25 @@ def check(
         return recover("sync")
     if (not isinstance(layout, render.Layout) or type(layout.width) is not int or layout.width <= 0
             or type(layout.single) is not int or layout.single < 0
-            or type(layout.fps) not in (int, float) or not math.isfinite(layout.fps) or layout.fps <= 0):
+            or type(layout.skip_silence) is not bool or type(layout.fps) not in (int, float) or not math.isfinite(layout.fps) or layout.fps <= 0):
         return hold("invalid_output", "Check the layout and frame rate.")
     try:
-        cues = render.cues(render.shown(words, voices, readings), layout, duration)
+        placed = render.voiced(words, silence) if layout.skip_silence else words
+        cues = render.cues(render.shown(placed, voices, readings), layout, duration)
     except (render.RenderError, OverflowError):
         return hold("invalid_output", "Repair the cue timing and render again.")
     if [n for cue in cues for n in cue.words] != list(range(len(words))):
         return hold("invalid_output", "Rebuild the cue map from all transcript words in order.")
-    if any(not 0 <= c.start < c.end <= int(duration * 100) or (i and cues[i - 1].end > c.start)
+    limit = render.picture_end(duration)
+    if any(not 0 <= c.start < c.end <= limit or (i and cues[i - 1].end > c.start)
            for i, c in enumerate(cues)):
         return hold("invalid_output", "Correct overlapping or out-of-bounds cues.")
-    if any(c.end >= 3600000 for c in cues):  # ASS has one digit for hours
+    above, _ = signs.place(lines, cues, duration)
+    if any(c.end >= 3600000 for c in (*cues, *above)):  # ASS has one digit for hours
         return hold("invalid_output", "Choose an output format that can represent these times.")
-    expected = render.ass(cues) if format == "ass" else formats.srt(cues)
+    expected = signs.ass(cues, above) if format == "ass" else formats.srt(cues)
     if data != expected or any(b < 32 and b != 10 for b in data):
-        return hold("invalid_output", "Render again from the selected words, corrections and layout.")
+        return hold("invalid_output", "Render again from the selected words, corrections, signs and layout.")
     if findings:
         return recover(findings[0])
 
