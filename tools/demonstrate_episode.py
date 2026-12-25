@@ -137,7 +137,7 @@ class Episode:
         transcript = int(old.stages.transcript) if kept else speech.known(
             store, self.source, position, self.seen, self.recognizer)  # fmt: skip
         correction, ready = old.stages.correction if kept else "new", "words" if transcript and not kept else "nothing"
-        look = render.revision(self.layout) + signs.revision(self.above())
+        look = render.revision(self.layout, duration=self.duration) + signs.revision(self.above())
         for _ in range(STEPS):
             stages = planner.Stages(self.recognized(transcript), str(transcript or "new"), correction, look)
             plan = self.plan(track, stages, old, destination, ready, bool(kept))
