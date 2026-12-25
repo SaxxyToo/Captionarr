@@ -231,6 +231,9 @@ SIGNALS = (("ALTER TABLE piece ADD COLUMN signals TEXT",), ("ALTER TABLE piece D
 # The limits at which the recogniser gave up on an answer for this piece. NULL means that it did not say.
 LIMITS = (("ALTER TABLE piece ADD COLUMN limits TEXT",), ("ALTER TABLE piece DROP COLUMN limits",))
 
+# How long each word of the piece is quiet at its beginning, in seconds. NULL means that nobody measured it.
+SILENCE = (("ALTER TABLE piece ADD COLUMN silence TEXT",), ("ALTER TABLE piece DROP COLUMN silence",))
+
 # Personal spellings, as a history: the newest row of a name or term in a scope counts, and one without text takes the
 # choice back. They are private and never part of a glossary release.
 SPELLINGS = (
@@ -246,4 +249,4 @@ SPELLINGS = (
     ("DROP TABLE spelling_choice",),
 )
 
-MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS, SPELLINGS)
+MIGRATIONS = (IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS, SPELLINGS, SILENCE)

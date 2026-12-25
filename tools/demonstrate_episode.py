@@ -176,6 +176,8 @@ class Episode:
     def render(self, job, track, transcript, correction, plan, destination):
         decisions = () if correction == "as-heard" else tuple(map(int, correction.split(",")))
         words = recognition.words_of(self.store, transcript)
+        if self.layout.skip_silence:
+            words = render.voiced(words, speech.silence_of(self.store, transcript))
         shown = render.shown(words, readings=repair.readings(self.store, transcript, decisions)) if words else []
         cues = render.cues(shown, self.layout, self.duration)
         data = render.ass(cues)
