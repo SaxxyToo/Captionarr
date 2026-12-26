@@ -62,6 +62,25 @@ class Limits:
     source: str  # who chose them, for example the defaults of a version
 
 
+@dataclass(frozen=True)
+class Treatment:
+    """How the sound is prepared before it is heard. An unset part means today's treatment: the centre for six
+    channels or more, all channels mixed otherwise.
+
+    ``channel="all"`` is FFmpeg's default downmix of every channel into one (one of several possible mixes)."""
+
+    channel: str | None = None
+
+    def channel_name(self, channels: int) -> str:
+        if self.channel is None:
+            return "centre" if channels >= 6 else "all"
+        if self.channel not in ("all", "centre"):
+            raise StoreError("unknown channel treatment")
+        if self.channel == "centre" and channels < 6:
+            raise StoreError("this stream has no centre channel")
+        return self.channel
+
+
 class Recognizer(Protocol):
     """Hears samples of 16 bits, one channel, 16,000 a second. Times of its words count from the first sample."""
 
@@ -83,12 +102,12 @@ class Piece:
         return hashlib.sha256(self.samples).hexdigest()
 
 
-def _decode(video, seen: Observation, position: int, folder: str) -> bytes:
+def _decode(video, seen: Observation, position: int, folder: str, channel: str) -> bytes:
     """The stream from its own start. A gap becomes silence, or every time after it would be wrong."""
     video, track = os.path.abspath(video), seen.audio[position]
     path = os.path.join(folder, "sound.raw")
     # Encoders put samples in front that a decoder skips. The first one that is left has to keep its place too.
-    chain = "pan=mono|c0=FC," if track.channels >= 6 else ""
+    chain = "pan=mono|c0=FC," if channel == "centre" else ""
     chain += f"aresample={RATE}:async=1:first_pts={round(track.start * RATE)}"
     args = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-copyts", "-i", video]
     args += ["-map", f"0:a:{position}", "-af", chain]
@@ -134,15 +153,16 @@ def _pieces(samples: bytes, spans, offset: float) -> list[Piece]:
     return [Piece(a, b, samples[2 * a : 2 * b]) for a, b in bounds]
 
 
-def _asked(recognizer: Recognizer, seen: Observation, position: int, spans) -> Request:
+def _asked(recognizer: Recognizer, seen: Observation, position: int, spans, treatment: Treatment | None) -> Request:
     """The request with everything that is done to the sound, so that a change of any of it is another question."""
     asked = recognizer.request()
     if asked.preprocessing is None or asked.settings is None:
         return asked
-    channel = "centre" if seen.audio[position].channels >= 6 else "all"
+    channel = (treatment or Treatment()).channel_name(seen.audio[position].channels)
     cut = {"seconds": PIECE, "look": LOOK, "quiet": QUIET} if spans is None else {"spans": [list(s) for s in spans]}
     sound, settings = {"rate": RATE, "channel": channel, "gaps": "silence"}, {"pieces": cut}
-    if sound.keys() & asked.preprocessing.keys() or settings.keys() & asked.settings.keys():
+    reserved = sound.keys() | {"loudness"}  # loudness gets its key only when a treatment asks for it
+    if reserved & asked.preprocessing.keys() or settings.keys() & asked.settings.keys():
         raise StoreError("a recogniser may not name what is done to the sound")  # one of the two would be lost
     return replace(asked, preprocessing={**asked.preprocessing, **sound}, settings={**asked.settings, **settings})
 
@@ -279,7 +299,7 @@ def silence_of(store: Store, transcript: int) -> list[float | None]:
     return out if len(out) == words else [None] * words  # words that were not heard here have no pieces
 
 
-def _question(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer, spans):
+def _question(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer, spans, treatment):
     """The windows as they are kept, and the request."""
     if not store.is_source(source, seen):
         raise StoreError("what was seen is not this source")
@@ -290,12 +310,12 @@ def _question(store: Store, source: int, position: int, seen: Observation, recog
         times = [t for span in spans for t in span]
         if times != sorted(times):
             raise StoreError("windows have to follow each other")
-    return spans, _asked(recognizer, seen, position, spans)
+    return spans, _asked(recognizer, seen, position, spans, treatment)
 
 
-def known(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer) -> int | None:
+def known(store: Store, source: int, position: int, seen: Observation, recognizer: Recognizer, *, treatment: Treatment | None = None) -> int | None:
     """The transcript that :func:`transcribe` would return for the whole stream without listening, or ``None``."""
-    _, asked = _question(store, source, position, seen, recognizer, None)
+    _, asked = _question(store, source, position, seen, recognizer, None, treatment)
     return next(iter(recognition.reusable(store, source, position, asked)), None)
 
 
@@ -308,6 +328,7 @@ def transcribe(
     recognizer: Recognizer,
     *,
     spans: Iterable[tuple[float, float]] | None = None,
+    treatment: Treatment | None = None,
     go_on: Callable[[], object] = lambda: None,
     fresh: bool = False,
 ) -> int:
@@ -316,15 +337,19 @@ def transcribe(
     ``spans`` limits it to some windows, in seconds from the start of the picture. One that is partly outside the sound
     is cut to it, and one that is wholly outside is refused.
 
+    ``treatment`` changes what is done to the sound before it is heard; unset it keeps today's treatment, and a
+    treatment is part of the request, so asking another one is another question.
+
     ``go_on`` is called before every piece and before the transcript is written. It stops the work by raising, for
     example when :func:`jobs.renew` finds that the claim was lost, paused or cancelled. What was heard until then is
     kept. ``fresh`` starts from nothing."""
-    spans, asked = _question(store, source, position, seen, recognizer, spans)
+    spans, asked = _question(store, source, position, seen, recognizer, spans, treatment)
     if not fresh and (heard := recognition.reusable(store, source, position, asked)):
         return heard[0]
     go_on()
+    channel = (treatment or Treatment()).channel_name(seen.audio[position].channels)
     with tempfile.TemporaryDirectory(prefix="captionarr-") as folder:
-        samples = _decode(video, seen, position, folder)
+        samples = _decode(video, seen, position, folder, channel)
     pieces = _pieces(samples, spans, seen.audio[position].start - seen.picture.start)
     run = None if fresh else _started(store, source, position, asked, pieces)
     if run is None:

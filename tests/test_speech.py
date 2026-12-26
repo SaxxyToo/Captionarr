@@ -257,6 +257,35 @@ class Speech(unittest.TestCase):
         transcript = self.hear(Tones(), video, seen, self.store.record(video, seen).source)
         self.assertEqual(self.result(transcript)[0], [])
 
+    def test_today_s_request_identity_is_fixed(self):
+        stereo = recognition.request_of(self.store, self.hear(Tones()))
+        self.assertEqual(stereo.preprocessing, {"rate": 16000, "channel": "all", "gaps": "silence"})
+        pan = "pan=5.1|FL=c0|FC=c0|FR=0*c0|LFE=0*c0|BL=0*c0|BR=0*c0"
+        video, seen = self.make("surround-id.mkv", "a.wav", "-af", pan)
+        source = self.store.record(video, seen).source
+        surround = recognition.request_of(self.store, self.hear(Tones(), video, seen, source))
+        self.assertEqual(surround.preprocessing, {"rate": 16000, "channel": "centre", "gaps": "silence"})
+
+    def test_a_downmix_treatment_mixes_every_channel(self):
+        pan = "pan=5.1|FL=c0|FC=0*c0|FR=c0|LFE=0*c0|BL=0*c0|BR=0*c0"
+        video, seen = self.make("sides-only.mkv", "a.wav", "-af", pan)
+        source = self.store.record(video, seen).source
+        today = self.hear(Tones(), video, seen, source)
+        self.assertEqual(self.result(today)[0], [])
+        down = self.hear(Tones(), video, seen, source, treatment=speech.Treatment(channel="all"))
+        self.assertEqual(len(self.result(down)[0]), len(TONES))
+        self.assertEqual(recognition.request_of(self.store, today).preprocessing["channel"], "centre")
+        self.assertEqual(recognition.request_of(self.store, down).preprocessing["channel"], "all")
+        self.assertEqual(speech.known(self.store, source, 0, seen, Tones(), treatment=speech.Treatment(channel="all")), down)
+        self.assertEqual(speech.known(self.store, source, 0, seen, Tones()), today)
+
+    def test_an_unknown_or_impossible_treatment_is_refused(self):
+        before = self.count("run")
+        for treatment in (speech.Treatment(channel="mono"), speech.Treatment(channel="centre")):
+            with self.subTest(treatment), self.assertRaisesRegex(StoreError, "treatment|centre"):
+                self.hear(Tones(), treatment=treatment)
+        self.assertEqual(self.count("run"), before)
+
     def test_windows_only(self):
         ears = Tones()
         words, chunks = self.result(self.hear(ears, spans=[(1.2, 2.5), (18.0, 20.0), (23.5, 99.0)]))
@@ -281,7 +310,7 @@ class Speech(unittest.TestCase):
                 self.hear(Tones(), fresh=True)
 
     def test_a_recogniser_cannot_hide_a_setting(self):
-        sound = [{"preprocessing": {name: 1}} for name in ("rate", "channel", "gaps")]
+        sound = [{"preprocessing": {name: 1}} for name in ("rate", "channel", "gaps", "loudness")]
         for changes in ({"settings": {"pieces": "A"}}, *sound):
             ears = Tones(**changes)
             with self.subTest(changes), self.assertRaisesRegex(StoreError, "may not name"):
@@ -332,7 +361,7 @@ class Speech(unittest.TestCase):
     def test_a_sound_of_the_wrong_length_is_refused(self):
         track = dataclasses.replace(self.seen.audio[0], end=LENGTH + 1)
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(Unusable):
-            speech._decode(self.video, dataclasses.replace(self.seen, audio=(track,)), 0, folder)
+            speech._decode(self.video, dataclasses.replace(self.seen, audio=(track,)), 0, folder, "all")
 
     def test_answers_that_cannot_be_right_are_refused(self):
         for word in (
@@ -500,9 +529,9 @@ class Speech(unittest.TestCase):
 
     def test_speech_from_before_the_signals_goes_on_after_the_update(self):
         migrate(self.store.db, self.state, MIGRATIONS.index(SIGNALS))  # as the version before left it
-        run = recognition.begin(self.store, self.source, 0, speech._asked(Tones(), self.seen, 0, None))
+        run = recognition.begin(self.store, self.source, 0, speech._asked(Tones(), self.seen, 0, None, None))
         with tempfile.TemporaryDirectory() as folder:
-            first, *_ = speech._pieces(speech._decode(self.video, self.seen, 0, folder), None, 0.0)
+            first, *_ = speech._pieces(speech._decode(self.video, self.seen, 0, folder, "all"), None, 0.0)
         words, *_ = speech._words(first, Tones().hear(first.samples))
         self.store._add(
             "INSERT INTO piece (run, n, first, last, sound, words, created) VALUES (?, 0, ?, ?, ?, ?, 1.0)",
