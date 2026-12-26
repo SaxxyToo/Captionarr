@@ -1,4 +1,4 @@
-"""The read-only addresses of the web interface: ``python3 -m captionarr.web``. Needs requirements-web.txt.
+"""The web interface and its read-only addresses: ``python3 -m captionarr.web``. Needs requirements-web.txt.
 
 There is no login yet (C42), so this program serves a store that it makes up itself and nothing else, and it listens on
 this computer only. Neither can be changed by an option. See decisions 0010 and 0013.
@@ -9,25 +9,32 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import pathlib
 import re
 import signal
 import sys
 import tempfile
 from collections.abc import AsyncIterable
+from dataclasses import dataclass
 from typing import Annotated
 
 import uvicorn
 from fastapi import FastAPI, Header, Query
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from fastapi.staticfiles import StaticFiles
 
-from . import demo, views
+from . import demo, themes, views
 
 HOST = "127.0.0.1"
 PORT = 8686
+PAGES = pathlib.Path(__file__).parents[1] / "web" / "dist"  # made by "npm run build" in web/
+PLACES = ("/", "/library", "/review", "/appearance")  # the pages. All of them are one file
 EVERY = 1.0  # seconds between two looks at the store while a page listens
 SAFE = (
     (b"cache-control", b"no-store"),
-    (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+    (b"content-security-policy", b"default-src 'none'; script-src 'self'; style-src 'self'; "
+     b"img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
     (b"cross-origin-resource-policy", b"same-origin"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-content-type-options", b"nosniff"),
@@ -36,6 +43,18 @@ QUIET = {"tracing": False, "metrics": False, "logs": False, "operation_spans": F
 
 Limit = Annotated[int, Query(ge=1, le=views.MOST)]
 Number = Annotated[int, Query(ge=0, le=2**63 - 1)]
+
+
+@dataclass(frozen=True)
+class Look:
+    """A theme to choose, and whom to thank for it. Its colours are in /themes.css."""
+
+    id: str
+    name: str
+    mode: str
+    creator: str
+    project: str
+    licence: str
 
 
 class Guard:
@@ -68,7 +87,7 @@ class Guard:
         return await self.app(scope, receive, answer)
 
 
-def make(folder) -> FastAPI:
+def make(folder, pages=PAGES) -> FastAPI:
     """The application on one store folder. Only this module and its tests choose the folder."""
     # FastAPI's own pages load scripts from elsewhere, and its telemetry can be turned on from outside. Neither here.
     app = FastAPI(title="Captionarr", version="1", docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json",
@@ -110,6 +129,24 @@ def make(folder) -> FastAPI:
             if not found:
                 await asyncio.sleep(EVERY)
 
+    @app.get("/api/v1/themes")
+    def looks() -> list[Look]:
+        return [Look(t.id, t.name, t.mode, t.creator, t.project, t.licence) for t in themes.built_in()]
+
+    @app.get("/themes.css", include_in_schema=False)
+    def style():
+        return Response(themes.css(), media_type="text/css")
+
+    if not (pages / "index.html").is_file():
+        @app.get("/", include_in_schema=False)
+        def unbuilt():
+            return PlainTextResponse("The pages are not built yet. Run: cd web && npm ci && npm run build\n", 503)
+
+        return app
+    for place in PLACES:
+        app.add_api_route(place, lambda: FileResponse(pages / "index.html"), include_in_schema=False)
+    app.add_api_route("/theme.js", lambda: FileResponse(pages / "theme.js"), include_in_schema=False)
+    app.mount("/assets", StaticFiles(directory=pages / "assets"))
     return app
 
 
@@ -130,7 +167,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # Uvicorn stops and then sends the signal on, to this
     with contextlib.suppress(KeyboardInterrupt), tempfile.TemporaryDirectory(prefix="captionarr-made-up-") as folder:
         demo.fill(folder)
-        print(f"Made-up data at http://{HOST}:{port}/api/v1/library (stop with Ctrl+C)", flush=True)
+        print(f"Made-up data at http://{HOST}:{port}/ (stop with Ctrl+C)", flush=True)
         server(make(folder), port).run()
 
 

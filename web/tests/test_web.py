@@ -4,6 +4,7 @@
 """
 
 import contextlib
+import dataclasses
 import http.client
 import inspect
 import io
@@ -19,7 +20,7 @@ import threading
 import time
 import unittest
 
-from captionarr import demo, jobs, views, web
+from captionarr import demo, jobs, themes, views, web
 from captionarr.store import Store
 
 PAGES = ("/api/v1/jobs", "/api/v1/library", "/api/v1/review", "/api/v1/openapi.json")
@@ -32,7 +33,7 @@ class Served(unittest.TestCase):
         demo.fill(folder.name)
         self.store = Store(folder.name)
         self.addCleanup(self.store.close)
-        self.server = web.server(web.make(folder.name), 0)
+        self.server = web.server(self.make(folder.name), 0)
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()
         self.addCleanup(self.thread.join, 10)
@@ -42,6 +43,9 @@ class Served(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "the server did not start")
             time.sleep(0.01)
         self.bound = self.server.servers[0].sockets[0].getsockname()
+
+    def make(self, folder):
+        return web.make(folder)
 
     def get(self, path, method="GET", **headers):
         connection = http.client.HTTPConnection(*self.bound, timeout=10)
@@ -155,6 +159,66 @@ class Safety(Served):
                 self.assertEqual(answer.headers.get_all(name.decode()), [value.decode()], answer.status)
             self.assertNotIn("server", answer.headers)
             self.assertNotIn("access-control-allow-origin", answer.headers)
+
+
+class Pages(Served):
+    HOME = '<!doctype html><link rel="stylesheet" href="/themes.css"><script src="/theme.js"></script>'
+
+    def make(self, folder):
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        built = pathlib.Path(place.name) / "dist"
+        (built / "assets").mkdir(parents=True)
+        (built / "index.html").write_text(self.HOME, encoding="utf-8")
+        (built / "theme.js").write_text("1", encoding="utf-8")
+        (built / "assets" / "a.js").write_text("2", encoding="utf-8")
+        (built.parent / "private.txt").write_text("private", encoding="utf-8")
+        return web.make(folder, built)
+
+    def test_every_page_is_the_same_file_and_may_load_its_own_only(self):
+        for place in web.PLACES:
+            with self.get(place) as answer:
+                self.assertEqual((answer.status, answer.read().decode()), (200, self.HOME))
+                self.assertEqual(answer.headers.get_content_type(), "text/html")
+                rules = dict(r.split(" ", 1) for r in answer.headers["content-security-policy"].split("; "))
+                self.assertEqual({r for r in rules.values()}, {"'none'", "'self'"})
+                self.assertEqual((rules["default-src"], rules["script-src"]), ("'none'", "'self'"))
+
+    def test_the_parts_of_a_page_have_a_type_and_nothing_beside_them_is_served(self):
+        for path, kind in (("/theme.js", "javascript"), ("/assets/a.js", "javascript"), ("/themes.css", "text/css")):
+            with self.get(path) as answer:
+                self.assertEqual(answer.status, 200, path)
+                self.assertIn(kind, answer.headers["content-type"])
+        for path in ("/assets/../../private.txt", "/assets/%2e%2e/%2e%2e/private.txt", "/assets/", "/index.html", "/x"):
+            self.assertEqual(self.get(path).status, 404, path)
+        self.assertEqual(self.get("/", Host="captions.example").status, 403)
+
+    def test_every_theme_names_its_creator_and_has_a_style(self):
+        found = self.json("/api/v1/themes")
+        self.assertEqual([t["id"] for t in found], [t.id for t in themes.built_in()])
+        self.assertTrue(all(t["creator"] and t["project"] and t["licence"] for t in found))
+        style = self.get("/themes.css").read().decode()
+        self.assertTrue(all(f'[data-theme="{t["id"]}"]' in style for t in found))
+
+    def test_the_pages_know_every_field_and_no_other(self):
+        source = (pathlib.Path(__file__).parents[1] / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
+        written = {
+            name: re.findall(r"^\t(\w+):", body, re.M)
+            for name, body in re.findall(r"export interface (\w+) \{\n(.*?)\n\}", source, re.S)
+        }
+        kinds = (views.Job, views.Jobs, views.Item, views.Library, views.Place, views.Review, views.Change, web.Look)
+        self.assertEqual(written, {k.__name__: [f.name for f in dataclasses.fields(k)] for k in kinds})
+
+
+class Unbuilt(Served):
+    def make(self, folder):
+        return web.make(folder, pathlib.Path(folder) / "nowhere")
+
+    def test_pages_that_are_not_built_say_how(self):
+        with self.get("/") as answer:
+            self.assertEqual(answer.status, 503)
+            self.assertIn("npm run build", answer.read().decode())
+        self.assertEqual(self.get("/api/v1/library").status, 200)
 
 
 class Changes(Served):

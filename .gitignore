@@ -3,3 +3,5 @@ __pycache__/
 /.venv/
 /models/
 /state/
+/web/dist/
+/web/node_modules/

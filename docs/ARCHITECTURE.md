@@ -309,12 +309,15 @@ The option `--names` hears the episode once more with a list of names and passes
 
 ## The web interface (C40)
 
-[Decision 0013](decisions/0013-web-interface.md) chose FastAPI and Svelte. So far there are addresses and no pages. [`captionarr/views.py`](../captionarr/views.py) says what may be known about the store, needs no package and cannot write. [`captionarr/web.py`](../captionarr/web.py) serves that. There is no login yet, so it serves only the library that [`captionarr/demo.py`](../captionarr/demo.py) makes up, on this computer only:
+[Decision 0013](decisions/0013-web-interface.md) chose FastAPI and Svelte. There are four pages to look at and nothing to change yet: dashboard, library, review and appearance. [`captionarr/views.py`](../captionarr/views.py) says what may be known about the store, needs no package and cannot write. [`captionarr/web.py`](../captionarr/web.py) serves that. There is no login yet, so it serves only the library that [`captionarr/demo.py`](../captionarr/demo.py) makes up, on this computer only:
 
 ```sh
 pip install -r requirements-web.txt
+(cd web && npm ci && npm run build)
 python3 -m captionarr.web
 ```
+
+Node.js 22.12 or newer is needed for the second line only. Without it the addresses work and `/` says what is missing.
 
 | Address | What it answers |
 | --- | --- |
@@ -322,12 +325,15 @@ python3 -m captionarr.web
 | `/api/v1/library` | Every episode: `working`, `attention`, `waiting` or `idle`, whether a subtitle was verified, and how many places are open. `after` continues |
 | `/api/v1/review` | Failed work that was not asked for again, and the places that [the check](#before-offering-ass-to-the-publisher-c24) marks |
 | `/api/v1/events` | Every change of a job once, as server-sent events |
+| `/api/v1/themes` | The themes, their creators and licences |
 | `/api/v1/openapi.json` | The description of all of these |
 
 - **From a list to the changes.** Every list names its `last_event`. A page asks for `events?after=` that number and misses nothing in between. After a lost connection the browser sends the last number it saw. A change carries the job as it is now, so a page that replaces the job by its number never shows one twice.
 - **`reset`** is sent when that number is newer than the store, as after a restored backup, or more than 1,000 behind. The page then reads the lists again.
 - **What never goes out:** a path, a worker's name, the words of an episode apart from a place to review, or the text of an error. A reason that is not one plain word becomes `other`.
-- **Titles and words come from files.** They go out unchanged as JSON, and a page has to show them as text.
+- **Titles and words come from files.** They go out unchanged as JSON, and the pages show them as text.
+- **The pages** are in [`web/`](../web/src/App.svelte). They keep every job by its number, take changes from the events, and say when the connection is lost. They load nothing from another site, and the headers forbid it.
+- **Themes.** [`captionarr/themes.py`](../captionarr/themes.py) reads the `colors.toml` of [Omarchy](https://omarchy.org) and takes colours only. Text, states and edges are moved towards white or black where their contrast is below AA, so no theme can make a page unreadable. [`captionarr/palettes`](../captionarr/palettes/index.toml) holds the ones that come along, with the colours, the name and the licence of each creator. The choice, one for dark and one for light, stays in the browser. Adding a file of one's own through a page has to wait for the login.
 
 ## Commit, interruption and restore
 
