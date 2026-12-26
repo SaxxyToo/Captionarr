@@ -149,6 +149,7 @@ class Backup(unittest.TestCase):
         target = self.root / "restored"
         result = backup.apply(self.archive, target)
         self.assertEqual(result["schema"], len(MIGRATIONS))
+        self.assertIn("set up again", result["administrator"])
         restored = sqlite3.connect(target / "state.db")
         self.assertEqual(list(restored.execute("SELECT id, work FROM item")), archived_items)
         restored.close()

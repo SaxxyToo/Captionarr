@@ -4,3 +4,8 @@
 !tools
 !tests
 !requirements-speech.txt
+!requirements-web.txt
+!web
+web/dist
+web/node_modules
+web/test-results

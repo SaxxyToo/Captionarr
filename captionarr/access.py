@@ -102,10 +102,14 @@ class Access:
         """Makes sure of a plain file that only its owner can read."""
         with contextlib.suppress(FileExistsError):
             os.close(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
-        if not stat.S_ISREG(os.lstat(self.path).st_mode):
+        found = os.lstat(self.path)
+        if not stat.S_ISREG(found.st_mode):
             raise AccessError(f"{NAME} is not a plain file")
-        if stat.S_IMODE(os.lstat(self.path).st_mode) & 0o077:
-            os.chmod(self.path, 0o600)
+        if os.geteuid() not in (0, found.st_uid):  # whoever owns it could read it again after any change here
+            raise AccessError(f"{NAME} belongs to another user")
+        if stat.S_IMODE(found.st_mode) & 0o077:
+            with contextlib.suppress(OSError):
+                os.chmod(self.path, 0o600)
             if stat.S_IMODE(os.lstat(self.path).st_mode) & 0o077:
                 raise AccessError(f"{NAME} can be read by others, and this disk does not let that be changed")
 

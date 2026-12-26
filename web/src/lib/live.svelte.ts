@@ -44,6 +44,7 @@ class Live {
 		this.places = [];
 		this.moreToReview = this.loaded = false;
 		this.link = 'starting';
+		this.#seen = 0;
 	}
 
 	#later(then: () => void) {

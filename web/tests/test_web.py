@@ -3,6 +3,7 @@
     python3 -B -m unittest discover -s web/tests
 """
 
+import argparse
 import contextlib
 import dataclasses
 import http.client
@@ -13,6 +14,7 @@ import os
 import pathlib
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -168,7 +170,7 @@ class Closed(Served):
 
     def test_the_way_in_from_the_first_setup_to_the_end(self):
         door = self.json(web.DOOR)
-        self.assertEqual(door, {"state": "setup", "key": None})
+        self.assertEqual(door, {"state": "setup", "made_up": True, "key": None})
         code = self.access.invite()
         with self.change(web.SETUP, given={"code": "wrong", "password": GOOD}) as answer:
             self.assertEqual((answer.status, json.load(answer)["reason"]), (403, "code"))
@@ -178,9 +180,9 @@ class Closed(Served):
         first = re.match(rf"{web.COOKIE}=([\w-]{{43}}); ", cookie)[1]
         self.assertEqual({p.lower() for p in cookie.split("; ")[1:]},
                          {"httponly", "max-age=2592000", "path=/", "samesite=strict"})  # fmt: skip
-        self.assertEqual(found, {"state": "in", "key": access.change_key(first)})
+        self.assertEqual(found, {"state": "in", "made_up": True, "key": access.change_key(first)})
         self.assertEqual(self.change(web.SETUP, given={"code": code, "password": GOOD}).status, 409)
-        self.assertEqual(self.json(web.DOOR), {"state": "sign_in", "key": None})
+        self.assertEqual(self.json(web.DOOR), {"state": "sign_in", "made_up": True, "key": None})
         self.token = first
         self.assertEqual(self.json(web.DOOR), found)
         self.assertEqual(self.get("/api/v1/library").status, 200)
@@ -189,7 +191,7 @@ class Closed(Served):
         self.assertEqual(self.get("/api/v1/library").status, 401)
         self.token = second
         with self.change(web.SESSION, "DELETE") as answer:
-            self.assertEqual(json.load(answer), {"state": "sign_in", "key": None})
+            self.assertEqual(json.load(answer), {"state": "sign_in", "made_up": True, "key": None})
             self.assertRegex(answer.headers["set-cookie"], f'{web.COOKIE}="";.*Max-Age=0')
         self.assertEqual(self.get("/api/v1/library").status, 401)
 
@@ -218,7 +220,16 @@ class Closed(Served):
                 self.assertNotIn(typed[:5], said)
                 self.assertEqual(set(json.loads(said[: said.index("}") + 1])), {"reason", "wait"})
         self.assertNotIn("private", repr(web.Entry("private")) + repr(web.Beginning("private", "private")))
-        self.assertNotIn("private", repr(web.Door("in", "private")))
+        self.assertNotIn("private", repr(web.Door("in", True, "private")))
+
+    def test_no_way_leads_out_of_the_files(self):
+        for path in ("/assets/../api/v1/library", "/assets//../api/v1/library", "/assets/%2e%2e/api/v1/library"):
+            self.assertEqual(self.get(path).status, 401, path)
+
+    def test_bytes_that_are_no_text_are_answered_like_everything_else(self):
+        usual = {"Origin": f"http://127.0.0.1:{self.bound[1]}", "Content_Type": "application/json"}
+        with self.get(web.SESSION, "POST", b'{"password": "\xff\xfesecret"}', **usual) as answer:
+            self.assertEqual((answer.status, json.load(answer)), (400, {"reason": "request", "wait": 0}))
 
     def test_a_large_or_endless_request_is_not_read(self):
         self.assertEqual(self.change(web.SESSION, given={"password": "x" * web.LARGEST}).status, 413)
@@ -252,6 +263,29 @@ class SignedIn(Served):
             for path in ("/api/v1/library", "/api/v1/events"):
                 self.assertEqual(self.get(path).status, 401)
 
+    def test_a_reset_on_the_computer_ends_an_open_page(self):
+        with self.listening(self.json("/api/v1/jobs")["last_event"]) as following:
+            time.sleep(web.EVERY)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(access.main([str(self.store.folder), "reset"]), 0)
+            self.assertEqual(following()[0], "signed_out")
+        self.assertEqual(self.get("/api/v1/library").status, 401)
+        self.assertEqual(self.json(web.DOOR)["state"], "setup")
+
+    def test_what_is_refused_is_no_use(self):
+        week, began = 7 * access.DAY, time.time()
+        for call, status in (
+            (lambda: self.change(web.SESSION, "DELETE", X_Captionarr_Key="wrong"), 403),
+            (lambda: self.change(web.SESSION, given={"password": "wrong"}), 403),
+            (lambda: self.change("/api/v1/library"), 405),  # refused later, but it had the key
+        ):
+            self.token = self.access.sign_in(GOOD)
+            self.access.clock = lambda: began + week - 60
+            self.assertEqual(call().status, status)
+            self.access.clock = lambda: began + week + 60
+            self.assertEqual(self.get("/api/v1/library").status, 200 if status == 405 else 401)
+            self.access.clock = time.time
+
     def test_only_opening_a_page_and_changes_are_a_use(self):
         week = 7 * access.DAY
         began = time.time()
@@ -274,11 +308,16 @@ class Safety(Served):
         self.assertEqual(self.bound[0], "127.0.0.1")
         self.assertEqual(len(self.server.servers[0].sockets), 1)
 
-    def test_no_option_chooses_a_store_or_an_address(self):
-        self.assertEqual(re.findall(r'add_argument\("([^"]+)"', inspect.getsource(web.main)), ["--port"])
-        for option in ("--host", "--state", "folder"):
-            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                web.main([option, "x"])
+    def test_no_option_opens_it_to_the_network_without_https(self):
+        self.assertEqual(re.findall(r'add_argument\("([^"]+)"', inspect.getsource(web.main)),
+                         ["--port", "--state", "--address", "--in-container"])  # fmt: skip
+        for given in ("http://captions.example", "captions.example", "https://captions.example/x", "https://",
+                      "https://me:secret@captions.example", "https://captions.example?x", "https://a b"):  # fmt: skip
+            with self.assertRaises(argparse.ArgumentTypeError, msg=given):
+                web._address(given)
+        for given, found in (("https://Captions.Example/", "captions.example"), ("https://c.example:443", "c.example"),
+                             ("https://c.example:8443", "c.example:8443")):  # fmt: skip
+            self.assertEqual(web._address(given), found)
 
     def test_a_request_for_another_address_is_refused(self):
         port = self.bound[1]
@@ -345,7 +384,7 @@ class Pages(Served):
             with self.get(path) as answer:
                 self.assertEqual(answer.status, 200, path)
                 self.assertIn(kind, answer.headers["content-type"])
-        for path in ("/assets/../../private.txt", "/assets/%2e%2e/%2e%2e/private.txt", "/assets/", "/index.html", "/x"):
+        for path in ("/assets/", "/index.html", "/x"):
             self.assertEqual(self.get(path).status, 404, path)
         self.assertEqual(self.get("/", Host="captions.example").status, 403)
 
@@ -365,6 +404,48 @@ class Pages(Served):
         kinds = (views.Job, views.Jobs, views.Item, views.Library, views.Place, views.Review, views.Change,
                  web.Look, web.Door)  # fmt: skip
         self.assertEqual(written, {k.__name__: [f.name for f in dataclasses.fields(k)] for k in kinds})
+
+
+class Behind(Served):
+    """With a proxy that has https. It passes on the name that was asked for."""
+
+    NAME = "captions.example"
+
+    def make(self, folder):
+        return web.make(folder, address=self.NAME, made_up=False)
+
+    def test_the_cookie_is_a_safe_one_there_and_only_there(self):
+        there = {"Host": self.NAME, "Origin": f"https://{self.NAME}"}
+        self.token = None
+        with self.change(web.SESSION, given={"password": GOOD}, **there) as answer:
+            self.assertEqual(json.load(answer)["made_up"], False)
+            cookie = answer.headers["set-cookie"]
+        name, _, rest = cookie.partition("=")
+        self.assertEqual(name, "__Host-captionarr")
+        parts = {p.lower() for p in rest.split("; ")[1:]}
+        self.assertEqual(parts, {"httponly", "max-age=2592000", "path=/", "samesite=strict", "secure"})
+        pair = cookie.split(";")[0]
+        key = access.change_key(rest.split(";")[0])
+        self.assertEqual(self.get("/api/v1/library", Host=self.NAME, Cookie=pair).status, 200)
+        self.assertEqual(self.get("/api/v1/library", Cookie=pair).status, 401)  # another name, another cookie
+        plain = pair.removeprefix("__Host-")
+        self.assertEqual(self.get("/api/v1/library", Host=self.NAME, Cookie=plain).status, 401)
+        self.assertEqual(self.get("/api/v1/library", Cookie=plain).status, 200)
+        with self.change(web.SESSION, "DELETE", Cookie=pair, X_Captionarr_Key=key, **there) as answer:
+            self.assertRegex(answer.headers["set-cookie"], '^__Host-captionarr="";.*Max-Age=0;.*Secure')
+        self.assertEqual(self.get("/api/v1/library", Host=self.NAME, Cookie=pair).status, 401)
+
+    def test_only_this_name_with_https_is_served(self):
+        for headers in (
+            {"Host": self.NAME, "Origin": f"http://{self.NAME}"},
+            {"Host": self.NAME, "Origin": f"http://127.0.0.1:{self.bound[1]}"},
+            {"Host": f"{self.NAME}:{self.bound[1]}"},
+            {"Host": f"x.{self.NAME}"},
+            {"Origin": f"https://{self.NAME}"},
+            {"Host": "other.example", "X_Forwarded_Host": self.NAME, "X_Forwarded_Proto": "https"},
+        ):
+            self.assertEqual(self.get(web.DOOR, **headers).status, 403, headers)
+        self.assertEqual(self.get(web.DOOR, Host=self.NAME.upper(), Origin=f"https://{self.NAME}").status, 200)
 
 
 class Unbuilt(Served):
@@ -446,6 +527,67 @@ class Changes(Served):
             with self.assertNoLogs("uvicorn.error", "ERROR"):
                 self.thread.join(4)
             self.assertFalse(self.thread.is_alive())
+
+
+class Real(unittest.TestCase):
+    """Which folder may be shown. The libraries here are made up too."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+
+    def refused(self, *given):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), mock.patch.object(web, "server") as server:
+            self.assertEqual(web.main(["--state", str(self.folder), *given]), 1)
+        server.assert_not_called()
+        return said.getvalue()
+
+    def test_a_folder_without_a_library_is_left_alone(self):
+        self.assertIn("no Captionarr library", self.refused())
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_a_library_of_another_version_is_left_alone(self):
+        Store(self.folder).close()
+        for number, word in ((1, "An older"), (999, "A newer")):
+            with contextlib.closing(sqlite3.connect(self.folder / "state.db")) as db:
+                db.execute(f"PRAGMA user_version = {number}")
+            before = (self.folder / "state.db").read_bytes()
+            self.assertIn(word, self.refused())
+            self.assertEqual((self.folder / "state.db").read_bytes(), before)
+        self.assertFalse((self.folder / access.NAME).exists())
+
+    def test_what_is_no_database_is_said_so(self):
+        (self.folder / "state.db").write_bytes(b"something else" * 100)
+        self.assertIn("cannot be read", self.refused())
+
+    def start(self, *given):
+        """What the program would say and serve."""
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), mock.patch.object(web, "server") as server, \
+                mock.patch.object(web, "make", wraps=web.make) as make:  # fmt: skip
+            self.assertEqual(web.main(["--state", str(self.folder), *given]), 0)
+        address = "captions.example" if given[:1] == ("--address",) else None
+        make.assert_called_once_with(self.folder, address=address, made_up=False)
+        return said.getvalue(), server.call_args.args
+
+    def test_the_library_is_shown_and_never_changed(self):
+        def files():
+            return {p.name for p in self.folder.iterdir()} - {"state.db-shm", "state.db-wal"}
+
+        demo.fill(self.folder)
+        before, rows = files(), views.ask(self.folder, lambda db: list(db.iterdump()))
+        said, (app, port, host) = self.start()
+        self.assertEqual((port, host), (web.PORT, "127.0.0.1"))
+        self.assertIn("Your library at http://127.0.0.1:8686/", said)
+        self.assertNotIn(str(self.folder), said)
+        self.assertTrue(app.state.access.set_up(said.split()[-1], GOOD))
+        self.assertNotIn("Setup code", self.start()[0])
+        self.assertEqual(self.start("--in-container")[1][2], "0.0.0.0")
+        self.assertEqual(self.start("--address", "https://captions.example")[1][2], "127.0.0.1")
+        self.assertEqual(files() - before, {access.NAME})
+        self.assertEqual(views.ask(self.folder, lambda db: list(db.iterdump())), rows)
 
 
 class Program(unittest.TestCase):

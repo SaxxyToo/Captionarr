@@ -1,7 +1,8 @@
 """The web interface, its login and its addresses: ``python3 -m captionarr.web``. Needs requirements-web.txt.
 
-Until the login has been reviewed (C42), this program serves a store that it makes up itself and nothing else, and it
-listens on this computer only. Neither can be changed by an option. See decisions 0010, 0013 and 0014.
+Without an option it serves a library that it makes up itself. ``--state FOLDER`` shows a real one, which it only reads.
+It can be opened at http://127.0.0.1 and nowhere else, or also at the ``https://`` address of a proxy that ``--address``
+names. See decisions 0010, 0013 and 0014.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import contextlib
 import pathlib
 import re
 import signal
+import sqlite3
 import sys
 import tempfile
 from collections.abc import AsyncIterable
@@ -24,9 +26,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
 
 from . import demo, themes, views
-from .access import LONGEST, Access, Refused, change_key, may_change
+from .access import LONGEST, Access, AccessError, Refused, change_key, may_change
+from .migrations import MIGRATIONS
 
 HOST = "127.0.0.1"
 PORT = 8686
@@ -42,6 +46,7 @@ OPEN = {("GET", path) for path in (*PLACES, *(f"/{name}" for name in FILES), "/t
 }
 OPEN_FILES = "/assets/"
 COOKIE = "captionarr"
+SAFE_COOKIE = "__Host-captionarr"  # with https. A browser then takes it from this name only and never sends it openly
 KEY = b"x-captionarr-key"  # comes along with every change
 LARGEST = 16384  # bytes of a request
 STATUS = {"code": 403, "password": 403, "short": 422, "long": 422, "wait": 429, "session": 401, "setup": 409,
@@ -78,6 +83,7 @@ class Door:
     """Where a person stands: ``setup``, ``sign_in`` or ``in``. ``key`` has to come along with every change."""
 
     state: str
+    made_up: bool  # the library is no real one
     key: str | None = field(default=None, repr=False)
 
 
@@ -98,18 +104,22 @@ class Guard:
     A web page elsewhere can make a browser call this computer. Then ``Host`` or ``Origin`` names somebody else. An
     address that is new here needs a session, because only those in ``OPEN`` do not."""
 
-    def __init__(self, app, access: Access):
+    def __init__(self, app, access: Access, address: str | None = None):
         self.app, self.access = app, access
+        self.address = address.encode() if address else None
 
     def _refusal(self, scope) -> tuple[int, str] | None:
         """Why not, if not. Leaves the secret of a session that is good in the state of the request."""
-        headers = scope["headers"]
-        here = {f"{name}:{scope['server'][1]}".encode() for name in (HOST, "localhost")}
+        headers, state = scope["headers"], scope.setdefault("state", {})
+        here = {f"{name}:{scope['server'][1]}".encode(): b"http://" for name in (HOST, "localhost")}
+        if self.address:
+            here[self.address] = b"https://"
         named = [value.lower() for name, value in headers if name == b"host"]
         origins = [value.lower() for name, value in headers if name == b"origin"]
-        if len(named) != 1 or named[0] not in here or any(o != b"http://" + named[0] for o in origins):
+        if len(named) != 1 or named[0] not in here or any(o != here[named[0]] + named[0] for o in origins):
             return 403, "address"
         method, path = scope["method"], scope["path"]
+        state["cookie"] = SAFE_COOKIE if named[0] == self.address else COOKIE
         if method not in ("GET", "HEAD"):
             if len(origins) != 1:  # a browser always names it with a change
                 return 403, "address"
@@ -118,18 +128,25 @@ class Guard:
                 return 411, "size"
             if int(size) > LARGEST:
                 return 413, "size"
-        token = _cookie(headers)
-        # Lists are read again whenever something changes. That is no use of the session, opening a page is.
-        if token and self.access.check(token, use=path == DOOR or method not in ("GET", "HEAD")):
-            scope.setdefault("state", {})["token"] = token
-        elif ("GET" if method == "HEAD" else method, path) in OPEN or (method == "GET" and path.startswith(OPEN_FILES)):
-            return None
-        else:
+        token = _cookie(headers, state["cookie"])
+        known = bool(token) and self.access.check(token, use=False) is not None
+        if known:
+            state["token"] = token
+        file = method == "GET" and path.startswith(OPEN_FILES) and ".." not in path
+        if file or ("GET" if method == "HEAD" else method, path) in OPEN:
+            change = False
+        elif not known:
             return 401, "session"
-        if method not in ("GET", "HEAD") and (method, path) not in OPEN:
+        else:
+            change = method not in ("GET", "HEAD")
+        if change:
             keys = [value.decode("latin-1") for name, value in headers if name == KEY]
             if len(keys) != 1 or not may_change(token, keys[0]):
                 return 403, "key"
+        # Lists are read again whenever something changes. That is no use of the session. Opening a page is, and so is a
+        # change that is allowed.
+        if known and (change or (method, path) == ("GET", DOOR)):
+            self.access.check(token)
         return None
 
     async def __call__(self, scope, receive, send):
@@ -155,23 +172,23 @@ def _no(status: int, reason: str, wait: int = 0) -> JSONResponse:
     return JSONResponse({"reason": reason, "wait": wait}, status, headers=more)
 
 
-def _cookie(headers) -> str | None:
+def _cookie(headers, wanted: str) -> str | None:
     for name, value in headers:
         if name == b"cookie":
             for part in value.decode("latin-1").split(";"):
                 key, _, token = part.strip().partition("=")
-                if key == COOKIE:
+                if key == wanted:
                     return token
     return None
 
 
-def make(folder, pages=PAGES) -> FastAPI:
-    """The application on one store folder. Only this module and its tests choose the folder."""
+def make(folder, pages=PAGES, *, address: str | None = None, made_up: bool = True) -> FastAPI:
+    """The application on one store folder. ``address`` is the name of a proxy with https, as in ``Host``."""
     # FastAPI's own pages load scripts from elsewhere, and its telemetry can be turned on from outside. Neither here.
     app = FastAPI(title="Captionarr", version="1", docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json",
                   telemetry=QUIET)  # fmt: skip
     access = app.state.access = Access(folder)
-    app.add_middleware(Guard, access=access)
+    app.add_middleware(Guard, access=access, address=address)
     app.state.ending = lambda: False
 
     @app.exception_handler(Refused)
@@ -183,18 +200,30 @@ def make(folder, pages=PAGES) -> FastAPI:
         """FastAPI would send back what was typed, and that may be a password."""
         return _no(422, "request")
 
+    @app.exception_handler(HTTPException)
+    def not_served(_, no: HTTPException):
+        return JSONResponse({"reason": "request", "wait": 0}, no.status_code, headers=no.headers)
+
+    def cookie(request: Request, response: Response, token: str | None):
+        name = request.state.cookie
+        # Not "secure" at http://127.0.0.1, because Safari would not send it there.
+        how = {"path": "/", "httponly": True, "samesite": "strict", "secure": name == SAFE_COOKIE}
+        if token:
+            response.set_cookie(name, token, max_age=LONGEST, **how)
+        else:
+            response.delete_cookie(name, **how)
+
     def let_in(request: Request, response: Response, token: str) -> Door:
         if old := getattr(request.state, "token", None):
             access.sign_out(old)
-        # Not "secure" yet: there is only http://127.0.0.1, and Safari would not send it there.
-        response.set_cookie(COOKIE, token, max_age=LONGEST, path="/", httponly=True, samesite="strict")
-        return Door("in", change_key(token))
+        cookie(request, response, token)
+        return Door("in", made_up, change_key(token))
 
     @app.get(DOOR)
     def door(request: Request) -> Door:
         if token := getattr(request.state, "token", None):
-            return Door("in", change_key(token))
-        return Door("sign_in" if access.ready() else "setup")
+            return Door("in", made_up, change_key(token))
+        return Door("sign_in" if access.ready() else "setup", made_up)
 
     @app.post(SETUP)
     def set_up(given: Beginning, request: Request, response: Response) -> Door:
@@ -207,14 +236,14 @@ def make(folder, pages=PAGES) -> FastAPI:
     @app.delete(SESSION)
     def sign_out(request: Request, response: Response) -> Door:
         access.sign_out(request.state.token)
-        response.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
-        return Door("sign_in")
+        cookie(request, response, None)
+        return Door("sign_in", made_up)
 
     @app.delete(SESSIONS)
-    def sign_out_everywhere(response: Response) -> Door:
+    def sign_out_everywhere(request: Request, response: Response) -> Door:
         access.sign_out_everywhere()
-        response.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
-        return Door("sign_in")
+        cookie(request, response, None)
+        return Door("sign_in", made_up)
 
     @app.get("/api/v1/jobs")
     def jobs(before: Number | None = None, limit: Limit = views.MOST) -> views.Jobs:
@@ -276,28 +305,67 @@ def make(folder, pages=PAGES) -> FastAPI:
     return app
 
 
-def server(app, port: int) -> uvicorn.Server:
-    # A header can claim another sender, and there is no proxy in front of this. An open page is told that this ends.
+def server(app, port: int, host: str = HOST) -> uvicorn.Server:
+    # A header can claim another sender, so none is believed, also with a proxy. An open page is told that this ends.
     made = uvicorn.Server(uvicorn.Config(
-        app, host=HOST, port=port, proxy_headers=False, server_header=False, access_log=False, ws="none",
+        app, host=host, port=port, proxy_headers=False, server_header=False, access_log=False, ws="none",
         log_level="warning", timeout_graceful_shutdown=5,
     ))  # fmt: skip
     app.state.ending = lambda: made.should_exit
     return made
 
 
-def main(argv=None):
+def _address(text: str) -> str:
+    """``captions.example`` from ``https://captions.example``."""
+    found = re.fullmatch(r"https://([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?)/?", text.lower())
+    if not found:
+        raise argparse.ArgumentTypeError("has to look like https://captions.example, without a path")
+    return found[1].removesuffix(":443")
+
+
+def _unfit(folder: pathlib.Path) -> str | None:
+    """Why this folder cannot be shown. It is neither made nor changed here: that is the work of Captionarr itself."""
+    if not (folder / "state.db").is_file():
+        return "There is no Captionarr library in this folder yet."
+    try:
+        found = views.ask(folder, lambda db: db.execute("PRAGMA user_version").fetchone()[0])
+    except sqlite3.Error:
+        return "The library in this folder cannot be read."
+    if found != len(MIGRATIONS):
+        which = "an older" if found < len(MIGRATIONS) else "a newer"
+        return f"{which.capitalize()} Captionarr wrote the library in this folder. Use the same version for both."
+    return None
+
+
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=PORT, choices=range(1024, 65536), metavar="PORT")
-    port = parser.parse_args(argv).port
+    parser.add_argument("--state", type=pathlib.Path, metavar="FOLDER", help="show the library in this folder")
+    parser.add_argument("--address", type=_address, metavar="URL", help="the https address of a proxy before this")
+    parser.add_argument("--in-container", action="store_true", help="listen on every address of the container")
+    given = parser.parse_args(argv)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # Uvicorn stops and then sends the signal on, to this
-    with contextlib.suppress(KeyboardInterrupt), tempfile.TemporaryDirectory(prefix="captionarr-made-up-") as folder:
-        demo.fill(folder)
-        app = make(folder)
-        print(f"Made-up data at http://{HOST}:{port}/ (stop with Ctrl+C)", flush=True)
-        print(f"Setup code, for one hour: {app.state.access.invite()}", flush=True)
-        server(app, port).run()
+    with contextlib.suppress(KeyboardInterrupt), contextlib.ExitStack() as leaving:
+        folder = given.state
+        if folder is None:
+            folder = leaving.enter_context(tempfile.TemporaryDirectory(prefix="captionarr-made-up-"))
+            demo.fill(folder)
+        elif why := _unfit(folder):
+            print(why, file=sys.stderr)
+            return 1
+        try:
+            app = make(folder, address=given.address, made_up=given.state is None)
+            code = app.state.access.invite()
+        except (AccessError, OSError, sqlite3.Error) as error:
+            print(f"The login cannot be used: {error}", file=sys.stderr)
+            return 1
+        what = "Your library" if given.state else "Made-up data"
+        print(f"{what} at http://{HOST}:{given.port}/ (stop with Ctrl+C)", flush=True)
+        if code:
+            print(f"Setup code, for one hour: {code}", flush=True)
+        server(app, given.port, "0.0.0.0" if given.in_container else HOST).run()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -66,12 +66,46 @@ class ComposeTest(unittest.TestCase):
         self.assertIn("/models/${CAPTIONARR_MODEL:-large-v3-turbo}", self.text)
 
 
+class WebTest(unittest.TestCase):
+    def setUp(self):
+        self.image = (ROOT / "Dockerfile").read_text(encoding="utf-8").split(" AS pages\n")[1].split("\nFROM speech AS cpu")[0]
+        compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+        self.captionarr, self.web = compose.split("\n  web:\n")
+
+    def test_the_image_has_only_the_code_and_the_pages(self):
+        self.assertEqual(re.findall(r"^COPY (.+)$", self.image.split(" AS web\n")[1], flags=re.M), [
+            "requirements-web.txt ./", "captionarr ./captionarr", "--from=pages /web/dist ./web/dist",
+        ])  # fmt: skip
+        self.assertNotIn("ffmpeg", self.image)
+        self.assertNotIn("speech", self.image)
+
+    def test_every_base_is_pinned(self):
+        for base in re.findall(r"^FROM (\S+)", (ROOT / "Dockerfile").read_text(encoding="utf-8"), flags=re.M):
+            self.assertRegex(base, r"^(base|speech|\S+@sha256:[0-9a-f]{64})$")
+
+    def test_it_is_published_on_this_computer_only(self):
+        port = "${CAPTIONARR_WEB_PORT:-8686}"
+        ports = self.web.split("    ports:\n")[1].split("    volumes:")[0].strip()
+        self.assertEqual(ports, f'- "127.0.0.1:{port}:{port}"')
+        self.assertIn(f"--port={port}", self.web)
+        self.assertNotIn("network_mode", self.web)
+
+    def test_it_gets_neither_media_nor_models_nor_more_rights(self):
+        volumes = self.web.split("    volumes:\n")[1].split("    read_only: true\n")[0].split()
+        self.assertEqual(volumes, ["-", "${CAPTIONARR_CONFIG:-./config}:/config"])
+        for line in ('cap_drop: ["ALL"]', "no-new-privileges:true", "read_only: true", 'profiles: ["web"]'):
+            self.assertIn(line, self.web)
+        self.assertNotIn("ports:", self.captionarr)
+
+
 class DockerignoreTest(unittest.TestCase):
     def test_only_the_wanted_paths_enter_the_build_context(self):
         lines = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
         self.assertIn("*", lines)
-        for wanted in ("!captionarr", "!tools", "!tests", "!requirements-speech.txt"):
+        for wanted in ("!captionarr", "!tools", "!tests", "!requirements-speech.txt", "!requirements-web.txt", "!web"):
             self.assertIn(wanted, lines)
+        for made in ("web/dist", "web/node_modules", "web/test-results"):  # the last line that fits counts
+            self.assertGreater(lines.index(made), lines.index("!web"))
 
 
 class InstallPageTest(unittest.TestCase):

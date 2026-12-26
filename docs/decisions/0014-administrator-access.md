@@ -46,7 +46,12 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
 - **A session** is 32 random bytes. Each has a key of its own that has to come along with a change. Sensitive changes
   ask for the password again after 10 minutes. A page that only listens does not keep its session open.
 - **`access.db`** stands beside `state.db` and holds hashes only. Its owner alone can read it. If a disk does not allow
-  that, Captionarr refuses to use the file. A backup leaves it out, so a restored library needs a new setup.
+  that, or if the file belongs to another user, Captionarr refuses to use it. A backup leaves it out, so a restored
+  library needs a new setup, and the restore says so.
+- **Behind a proxy** its `https://` address is named at the start. Only this name and `127.0.0.1` are answered. The
+  cookie there can only be sent with HTTPS, and has a name that no other computer name can set.
+- **In a container** the interface listens on the container's address, and `compose.yaml` publishes the port on
+  `127.0.0.1`. The container has the library but neither media nor models.
 - **A forgotten password:** `python3 -m captionarr.access FOLDER reset` removes the administrator, ends every session
   and prints a new code. Whoever can run it can read the library anyway.
 
@@ -57,15 +62,15 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
 - A simple password of 12 characters is accepted. There is no list of common passwords.
 - Whoever holds the cookie of a session is the administrator until it ends. A browser sends it to every program on the
   same computer name, whatever the port, so another web program there could read it.
-- The cookie is not limited to HTTPS yet, because the pages can only be opened at `http://127.0.0.1`. This has to change
-  together with the setting for a proxy.
+- At `http://127.0.0.1` the cookie is not limited to HTTPS, because Safari would not send it.
+- Whoever changes `compose.yaml` to publish the port in the network sends the password there readable. Captionarr cannot
+  see this from inside the container. It answers only to its own names, but that stops browsers, not programs.
 - If the clock is set back by more than a minute, sessions and codes that then lie ahead of it end, and
   the wait after wrong passwords ends too.
 
 ## Risk and going back
 
-A mistake here shows a private library to somebody else. So the pages keep showing made-up data until the whole login is
-built and reviewed by another kind of agent, and the owner agrees. The [rules of 0013](0013-web-interface.md) hold until
-then. Going back is removing `access.py`, its use in `web.py` and `access.db`; `state.db` does not change.
+A mistake here shows a private library to somebody else. So a real one is opened only by an option, after another kind of
+agent has reviewed the login and the owner has agreed. Going back is removing `access.py`, its use in `web.py` and `access.db`; `state.db` does not change.
 
 Look at this again if there is ever more than one user, or if the pages are to be reachable from the internet.

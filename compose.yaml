@@ -5,14 +5,17 @@
 #   python3 -B tools/provision_model.py large-v3-turbo --into models   # the one network step, on the host
 #   docker compose up -d
 #
-# The container has no network at runtime. There is no long-running application service yet (C40 owns
-# the API and UI), so the command keeps the container alive for the healthcheck and for `docker compose
-# exec`; run the tools through it, for example:
+# This container has no network at runtime. Nothing works through a library by itself yet, so the command
+# keeps the container alive for the healthcheck and for `docker compose exec`; run the tools through it:
 #
 #   docker compose exec captionarr python3 -B tools/check_install.py \
 #       --model /models/large-v3-turbo --state /config/state
 #   docker compose exec captionarr python3 -B tools/demonstrate_episode.py \
 #       /config/episodes/no-translation/episode.mkv /config/run --model /models/large-v3-turbo
+#
+# The web interface is a second container, which starts only when it is asked for (docs/install.md):
+#
+#   docker compose --profile web up -d web
 
 services:
   captionarr:
@@ -47,3 +50,38 @@ services:
     # image: captionarr:gpu
     # gpus: all
     # (or the Unraid Nvidia-Driver plugin with --runtime=nvidia; keep network_mode: none)
+
+  # It never gets the media or the models. It only reads the library, but it writes its login beside it.
+  web:
+    profiles: ["web"]
+    build:
+      context: .
+      target: web
+    image: captionarr:web
+    init: true
+    command:
+      - python3
+      - -m
+      - captionarr.web
+      - --in-container
+      - --port=${CAPTIONARR_WEB_PORT:-8686}
+      - --state=${CAPTIONARR_STATE:-/config/state}
+      # - --address=https://captions.example   # behind a proxy with HTTPS, its address
+    restart: unless-stopped
+    # Keep 127.0.0.1. Without it every device in the network could reach this port. Both numbers are the same,
+    # because the interface answers only to the port that it listens on.
+    ports:
+      - "127.0.0.1:${CAPTIONARR_WEB_PORT:-8686}:${CAPTIONARR_WEB_PORT:-8686}"
+    volumes:
+      - ${CAPTIONARR_CONFIG:-./config}:/config
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    cap_add: ["DAC_OVERRIDE", "CHOWN"]   # the library may belong to another user of the host
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:${CAPTIONARR_WEB_PORT:-8686}/api/v1/access', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
