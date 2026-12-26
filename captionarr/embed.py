@@ -16,7 +16,6 @@ import json
 import os
 import pathlib
 import shutil
-import subprocess
 import tempfile
 
 from . import jobs, observe, publish
@@ -31,22 +30,24 @@ class EmbedError(Exception):
 MATROSKA_COPY_SUBTITLES = {"ass", "ssa", "subrip", "webvtt", "dvd_subtitle", "hdmv_pgs_subtitle"}
 
 
-def _run(args):
-    return subprocess.run(args, capture_output=True, text=True, check=False)
+# Decoding every picture depends on the length and the processor, not on the size of the file. A weak computer may need
+# this many times the length of the video. The length is what the file says, so it counts up to a day.
+DECODING, DAY = 10, 86400.0
 
 
 def _probe(path):
-    done = _run([
+    done = observe.run([
         "ffprobe", "-v", "error", "-show_entries",
-        "stream=index,codec_type,codec_name:stream_tags=language,title:stream_disposition=default",
+        "format=duration:stream=index,codec_type,codec_name:stream_tags=language,title:stream_disposition=default",
         "-of", "json", str(path),
-    ])
+    ], path)
     if done.returncode:
         raise EmbedError(f"ffprobe could not read the video (exit {done.returncode})")
     try:
-        return json.loads(done.stdout).get("streams", [])
+        found = json.loads(done.stdout)
     except ValueError as error:
         raise EmbedError("ffprobe returned unreadable output") from error
+    return found.get("streams", []), observe._number(found.get("format", {}).get("duration"))
 
 
 def _dialogue(bytes_ass: bytes) -> list[str]:
@@ -81,7 +82,8 @@ def build(source, ass_data, *, language="eng", title="Captionarr", workspace=Non
     """Return (output path, probe streams) for a separate video with the subtitle embedded.
 
     The caller owns the returned temporary directory; use :func:`embed` for the
-    full build-verify-publish path which cleans it up. ``workspace`` (or
+    full build-verify-publish path which cleans it up. A step that takes too long
+    raises ``observe.Unusable`` and leaves nothing behind. ``workspace`` (or
     ``CAPTIONARR_EMBED_WORKSPACE``) chooses the temporary folder; the system
     temporary folder is the fallback.
     """
@@ -95,7 +97,7 @@ def build(source, ass_data, *, language="eng", title="Captionarr", workspace=Non
     root = _workspace(workspace)
     if shutil.disk_usage(root).free < needed_space(source.stat().st_size, len(ass_data)):
         raise EmbedError("not enough free space in the embed workspace")
-    source_streams = _probe(source)
+    source_streams, _ = _probe(source)
     video, audio = _check_source(source_streams)
     existing_subtitles = [s for s in source_streams if s.get("codec_type") == "subtitle"]
     new_index = len(existing_subtitles)
@@ -112,18 +114,18 @@ def build(source, ass_data, *, language="eng", title="Captionarr", workspace=Non
         subtitle_file = folder / "subtitle.ass"
         subtitle_file.write_bytes(ass_data)
         output = folder / "embedded.mkv"
-        done = _run([
+        done = observe.run([
             "ffmpeg", "-v", "error", "-nostdin", "-y",
             "-i", str(source), "-i", str(subtitle_file),
             "-map", "0", "-map", "-0:d", "-map", "1:0", "-c", "copy", "-fflags", "+bitexact",
             "-metadata:s:s:%d" % new_index, f"language={language}",
             "-metadata:s:s:%d" % new_index, f"title={title}",
             "-f", "matroska", str(output),
-        ])
+        ], source)
         if done.returncode or not output.is_file() or output.stat().st_size == 0:
             raise EmbedError(f"ffmpeg could not embed the subtitle (exit {done.returncode})")
 
-        streams = _probe(output)
+        streams, length = _probe(output)
         out_video = [s for s in streams if s.get("codec_type") == "video"]
         out_audio = [s for s in streams if s.get("codec_type") == "audio"]
         out_subtitles = [s for s in streams if s.get("codec_type") == "subtitle"]
@@ -140,14 +142,14 @@ def build(source, ass_data, *, language="eng", title="Captionarr", workspace=Non
             raise EmbedError("the added subtitle track does not carry the expected language and title")
         if (added.get("disposition") or {}).get("default", 0) != 0:
             raise EmbedError("the added subtitle track must not be the default track")
-        extracted = _run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(output),
-                          "-map", f"0:s:{new_index}", "-f", "ass", "-"])
+        extracted = observe.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(output),
+                                 "-map", f"0:s:{new_index}", "-f", "ass", "-"], output)
         if extracted.returncode:
             raise EmbedError("the added subtitle track could not be read back")
-        if _dialogue(extracted.stdout.encode("utf-8")) != dialogue:
+        if _dialogue(extracted.stdout) != dialogue:
             raise EmbedError("the embedded subtitle events do not match the validated subtitle")
-        playback = _run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(output),
-                         "-map", f"0:v:{0}", "-f", "null", "-"])
+        playback = observe.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(output),
+                                "-map", f"0:v:{0}", "-f", "null", "-"], output, DECODING * min(DAY, length))
         if playback.returncode:
             raise EmbedError("the embedded video did not decode")
         return output, streams

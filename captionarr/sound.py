@@ -10,11 +10,10 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 from itertools import accumulate
 from operator import mul
 
-from .observe import Observation, state
+from .observe import Observation, run, state
 from .selection import Selection, select
 from .store import Store
 
@@ -41,11 +40,8 @@ def _levels(video: str, position: int, channels: int, start: float) -> list[list
     chain += "astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=print:file=-"
     args = ["ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "1", "-threads", "1"]
     args += ["-ss", str(start), "-t", str(LENGTH), "-i", video]
-    done = subprocess.run(
-        [*args, "-filter_complex", chain, "-f", "null", os.devnull],
-        capture_output=True, stdin=subprocess.DEVNULL, check=False, text=True,
-    )  # fmt: skip
-    found = [max(SILENT, float(x)) if x not in ("-inf", "nan") else SILENT for x in LEVEL.findall(done.stdout)]
+    done = run([*args, "-filter_complex", chain, "-f", "null", os.devnull], video)
+    found = [max(SILENT, float(x)) if x not in ("-inf", "nan") else SILENT for x in LEVEL.findall(done.stdout.decode())]
     if done.returncode or len(found) % n:
         return None
     return [found[k::n] for k in range(n)]
@@ -80,7 +76,9 @@ def agreement(a: list[list[float]], b: list[list[float]]) -> float | None:
 
 
 def levels(video, seen: Observation, position: int) -> list[list[float]] | None:
-    """What :func:`agreement` needs of one stream of an observed video, or ``None`` if it cannot be had."""
+    """What :func:`agreement` needs of one stream of an observed video, or ``None`` if it cannot be had.
+
+    A file that takes too long is :class:`Unusable`, and no question about the dub."""
     video = os.path.abspath(video)
     length = seen.picture.end - seen.picture.start
     start = max(0.0, min(START, (length - LENGTH) / 2))

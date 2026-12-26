@@ -349,6 +349,60 @@ class Exports(Fresh):
         after_dirs = {p.name for p in pathlib.Path(tempfile.gettempdir()).glob("captionarr-embed-*")}
         self.assertEqual(after_dirs, before_dirs)
 
+    def test_every_step_that_takes_too_long_stops_and_leaves_nothing(self):
+        """Each step of the build in turn."""
+        workspace, run, asked = self.root / "work", observe.run, []
+        workspace.mkdir()
+
+        def stuck(args, video, more=0.0):
+            asked.append((args[0], os.path.basename(video), more))
+            with mock.patch("captionarr.observe.patience", return_value=0.0001 if len(asked) == step else 60.0):
+                return run(args, video, 0.0)
+
+        for step in range(1, 6):
+            asked.clear()
+            with self.subTest(step), mock.patch("captionarr.observe.run", stuck):
+                with self.assertRaises(observe.Unusable) as caught:
+                    embed.build(self.real, self.ass_data, workspace=str(workspace))
+                self.assertEqual((caught.exception.reason, len(asked)), ("too_slow", step))
+                self.assertNotIn(str(self.root), repr((caught.exception, caught.exception.__context__)))
+                self.assertEqual(list(workspace.iterdir()), [])
+        self.assertEqual([(tool, video) for tool, video, _ in asked],
+                         [("ffprobe", "real.mkv"), ("ffmpeg", "real.mkv")] + [
+                             (tool, "embedded.mkv") for tool in ("ffprobe", "ffmpeg", "ffmpeg")])
+        self.assertEqual([more for *_, more in asked[:4]], [0.0] * 4)
+        self.assertAlmostEqual(asked[4][2], 20.0, delta=1.0)  # ten times the two seconds of this video
+
+    def test_a_copy_that_takes_too_long_leaves_the_delivered_one(self):
+        self.embed_it(*self.reserve(self.destination))
+        before, run = publish.digest_file(self.destination), observe.run
+        job, attempt = self.reserve(self.destination, revision="embed-v2-test")
+
+        def stuck(args, video, more=0.0):
+            late = os.path.basename(video) == "embedded.mkv"
+            with mock.patch("captionarr.observe.patience", return_value=0.0001 if late else 60.0):
+                return run(args, video)
+
+        with mock.patch("captionarr.observe.run", stuck), self.assertRaises(observe.Unusable) as caught:
+            self.embed_it(job, attempt)
+        self.assertEqual(caught.exception.reason, "too_slow")
+        self.assertEqual(publish.digest_file(self.destination), before)
+
+    def test_a_length_that_cannot_be_right_gives_no_endless_time(self):
+        run, more = observe.run, []
+
+        def claims(args, video, extra=0.0):
+            more.append(extra)
+            done = run(args, video)
+            if args[0] == "ffprobe":
+                done.stdout = json.dumps({**json.loads(done.stdout), "format": {"duration": "1e300"}}).encode()
+            return done
+
+        with mock.patch("captionarr.observe.run", claims):
+            output, _ = embed.build(self.real, self.ass_data)
+        shutil.rmtree(output.parent)
+        self.assertEqual(more[-1], embed.DECODING * embed.DAY)
+
     def test_an_mp4_with_a_text_subtitle_is_held_with_a_clear_reason(self):
         mp4 = self.root / "source.mp4"
         srt = self.root / "source.srt"

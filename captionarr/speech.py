@@ -15,7 +15,6 @@ import math
 import os
 import pathlib
 import re
-import subprocess
 import tempfile
 import time
 from array import array
@@ -25,7 +24,7 @@ from operator import mul
 from typing import Protocol
 
 from . import recognition
-from .observe import Observation, Unusable, state
+from .observe import Observation, Unusable, run, state
 from .recognition import Chunk, Request, Word
 from .store import Store, StoreError, _writing
 
@@ -118,9 +117,7 @@ def _decode(video, seen: Observation, position: int, folder: str, channel: str, 
     args += ["-map", f"0:a:{position}", "-af", chain]
     try:
         before = state(video)
-        done = subprocess.run(
-            [*args, "-ac", "1", "-f", "s16le", path], capture_output=True, stdin=subprocess.DEVNULL, check=False
-        )
+        done = run([*args, "-ac", "1", "-f", "s16le", path], video)
         if before != seen.state or state(video) != before:
             raise Unusable("changed", "the file is not the one that was observed")
         if done.returncode:
@@ -142,12 +139,10 @@ PEAKED = re.compile(r"True peak:\s*\n\s*Peak:\s*(-?[\d.]+) dBFS")
 
 def _loudened(samples: bytes, path: str, target: float) -> bytes:
     """One constant gain for the whole track to ``target`` LUFS, capped below full scale; no limiter."""
-    done = subprocess.run(
-        ["ffmpeg", "-v", "info", "-nostats", "-nostdin", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", path,
-         "-af", "ebur128=peak=true", "-f", "null", "-"],
-        capture_output=True, stdin=subprocess.DEVNULL, check=False, text=True,
-    )  # fmt: skip
-    level, peak = MEASURED.search(done.stderr), PEAKED.search(done.stderr)
+    args = ["ffmpeg", "-v", "info", "-nostats", "-nostdin", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", path]
+    done = run([*args, "-af", "ebur128=peak=true", "-f", "null", "-"], path)
+    said = done.stderr.decode("utf-8", "replace")
+    level, peak = MEASURED.search(said), PEAKED.search(said)
     if done.returncode or not level or not peak:
         raise Unusable("unreadable", "the loudness of the sound cannot be measured")
     gain = min(target - float(level[1]), PEAK_CEILING - float(peak[1]))
