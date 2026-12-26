@@ -55,12 +55,14 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
   `127.0.0.1`. The container has the whole `/config` folder, with whatever else lies there, but not `/media` and
   `/models`. No address serves a file from it.
 - **The record**, `record.db`, has a line for each setup, sign-in, wrong password, sign-out, reset and change to sharing.
-  It is written before the thing is done, and the result follows. If it cannot be written, the thing is not done. It
+  It is written before the thing is done, and the result follows. If it cannot be written, the thing is not done, and the
+  page says that a file cannot be used, also instead of "wrong code". The log names the file. It
   holds no password, code, session or title. A backup takes it along, as [0010](0010-web-ui-threat-model.md) asks.
 - **Sharing** ([`captionarr/sharing.py`](../../captionarr/sharing.py)) has one permission for each recipient and purpose,
   and all are off. Allowing one needs the password, stopping one does not. A permission holds for the address and the
-  words that the person read; if either changes, it is asked again. It is looked up before every connection. The
-  permissions are in `access.db`, so a restored library and a new administrator begin with none. Captionarr has no
+  words that the person read; if either changes, it is asked again. It is looked up before every connection. A
+  line about something that was sent names no session: it is sent in the background, and the line "allow" names who
+  allowed it. The permissions are in `access.db`, so a restored library and a new administrator begin with none. Captionarr has no
   service to share with yet.
 - **A forgotten password:** `python3 -m captionarr.access FOLDER reset` removes the administrator, ends every session
   and prints a new code. Whoever can run it can read the library anyway.

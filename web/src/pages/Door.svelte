@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { door, type No } from '../lib/door.svelte';
+	import { FILES } from '../lib/words';
 
 	const { first }: { first: boolean } = $props();
 	const LEAST = 12;
@@ -19,6 +20,7 @@
 		short: `This password is too short. It needs at least ${LEAST} characters.`,
 		long: 'This password is too long. It may have 1,024 characters.',
 		password: 'This is not the password.',
+		files: FILES,
 		silent: 'Captionarr does not answer. Try again in a moment.'
 	};
 	const said = $derived(

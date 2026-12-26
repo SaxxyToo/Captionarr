@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { door, type No } from '../lib/door.svelte';
+	import { FILES } from '../lib/words';
 	import Sharing from './Sharing.svelte';
 	import Trail from './Trail.svelte';
 
@@ -27,7 +28,7 @@
 		<button class="quiet" disabled={busy} onclick={() => leave(door.signOutEverywhere)}>Sign out everywhere</button>
 	</li>
 </ul>
-<p class="said" role="alert">{no ? 'That did not work, and you are still signed in. Try again.' : ''}</p>
+<p class="said" role="alert">{no ? `${no.reason === 'files' ? FILES : 'That did not work.'} You are still signed in.` : ''}</p>
 
 <Sharing onchange={() => changed++} />
 <Trail {changed} />
