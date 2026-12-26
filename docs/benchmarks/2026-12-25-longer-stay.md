@@ -20,7 +20,7 @@ Counts are added over episodes before a share is taken. Both versions have the s
 
 | | 0.3 s | 0.5 s | Difference (95% interval) |
 | --- | ---: | ---: | ---: |
-| **Ends within 0.25 s** (of 27,273) | **65.67%** | **60.68%** | **−4.99 (−8.64 to −0.00)** |
+| **Ends within 0.25 s** (of 27,273) | **65.67%** | **60.68%** | **−4.99 (−8.64 to 0.00, rounded from just below 0)** |
 | The same, both with the offset found for 0.3 s | 65.67% | 60.65% | −5.02 (−8.66 to −0.09) |
 | Starts within 0.25 s (of 26,777) | 72.72% | 72.66% | −0.06 (−0.45 to 0.45) |
 | Cards over 20 characters a second (of 34,487) | 6.95% | 7.35% | +0.40 (0.27 to 0.53) |
@@ -30,7 +30,7 @@ Counts are added over episodes before a share is taken. Both versions have the s
 | Ends over 0.25 s too early | 20.2% | 14.3% | |
 | Ends over 0.25 s too late | 14.1% | 25.0% | |
 
-No episode crossed the limit at which the scorer removes an offset. It removes one in 9 episodes, the same number in both versions.
+The scorer takes out an offset over 0.5 s. That applies to 9 episodes, the same 9 in both versions: all 8 of show 3 and one of show 7. In 6 of them the offset found for 0.5 s differs from the one for 0.3 s by 5 to 20 ms, because some cards start later. That is why the two readings differ, by 7 ends (16,549 and 16,542). In the other 84 no offset is taken out in either version.
 
 | Condition | Result |
 | --- | --- |
@@ -40,7 +40,14 @@ No episode crossed the limit at which the scorer removes an offset. It removes o
 | 4. Cards over 20 characters a second do not rise | **No:** +0.40 points, 138 cards |
 | 5. Breaks fall by at most 0.2 points | Yes: no change |
 
-The longer stay changes 21,013 cards. 10,698 of them get the full 0.2 s more, and 6,517 start later because the card before them stays longer.
+The longer stay changes 21,013 of the 34,487 cards. A card can start later because the one before it stays longer:
+
+| | Same start | Later start | Together |
+| --- | ---: | ---: | ---: |
+| End 0.2 s later | 8,783 | 1,915 | 10,698 |
+| End later by less, for example for lack of room | 5,713 | 1,697 | 7,410 |
+| Same end | 0 | 2,905 | 2,905 |
+| **Together** | **14,496** | **6,517** | **21,013** |
 
 By show, ends within 0.25 s:
 
