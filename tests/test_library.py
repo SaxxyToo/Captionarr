@@ -506,6 +506,11 @@ class Shows(Case):
         self.assertEqual(found["Sable {tvdb-1} {tmdb-2}/a - S01E02.mkv"], ("asks", "which_show"))
         self.assertEqual(found["Lost {tvdb-5}/a - S01E01.mkv"], ("asks", "which_show"))
 
+    def test_two_numbers_of_one_service(self):
+        self.put("Sable {tvdb-1} {tvdb-2}/a - S01E01.mkv", video(0))
+        self.assertEqual(list(self.run_all().values()), [("asks", "which_show")])
+        self.assertEqual(self.count("show"), 0)
+
     def test_a_contradiction_gives_a_show_no_new_number(self):
         self.put("Sable {imdb-tt1} {tvdb-1}/a - S01E01.mkv", video(0))
         self.sweep()

@@ -233,6 +233,8 @@ def _filled(top: str) -> bool:
 def _show(store: Store, found: _Found, now: float) -> int | None:
     """The show with one of these numbers, or else with this name and year. ``None`` if that would be two shows."""
     db, name, ids = store.db, found.name, dict(found.told.ids) | dict(found.name.ids)
+    if len(dict(name.ids)) != len(name.ids):  # two numbers of one service
+        return None
     if any(dict(found.told.ids).get(p, v) != v for p, v in found.name.ids):  # the folder says one, the file another
         return None
     known = {

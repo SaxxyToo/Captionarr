@@ -91,6 +91,7 @@ class Names(unittest.TestCase):
             f"{SHOW}/Season 1/{SHOW} - S01E01 - The Interview.mkv": False,
             f"{SHOW}/Season 1/x.S01E01.The.Interview.mkv": False,
             f"{SHOW}/Season 1/x.s01e01.sample.mkv": True,
+            f"{SHOW}/Season 1/x.S01E02.Trailer.mkv": True,
             f"{SHOW}/Season 1/x - S01E02 - sample.mkv": True,
             f"{SHOW}/Season 1/x - S01E02 - Trailer.mkv": True,
             f"{SHOW}/Season 1/sample-x.s01e02.mkv": True,
