@@ -139,7 +139,7 @@ def make(folder, pages=PAGES) -> FastAPI:
     def style():
         return Response(themes.css(), media_type="text/css")
 
-    if not all((pages / name).exists() for name in ("index.html", "assets", *FILES)):
+    if not ((pages / "assets").is_dir() and all((pages / name).is_file() for name in ("index.html", *FILES))):
         @app.get("/", include_in_schema=False)
         def unbuilt():
             return PlainTextResponse("The pages are not built yet. Run: cd web && npm ci && npm run build\n", 503)

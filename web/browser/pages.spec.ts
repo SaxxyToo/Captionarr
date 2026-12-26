@@ -5,9 +5,10 @@ import { expect, test } from './library';
 
 const PAGES = ['/', '/library', '/review', '/appearance'];
 const rows = (page: Page, section: string) => page.locator(`section[aria-labelledby=${section}] li`);
+const connected = (page: Page) => expect(page.getByRole('status')).toHaveText('Up to date');
 const open = async (page: Page, path: string) => {
 	await page.goto(path);
-	await expect(page.getByRole('status')).toHaveText('Up to date');
+	await connected(page);
 };
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
 const GRUVBOX = 'rgb(40, 40, 40)';
@@ -69,12 +70,12 @@ test('an empty library says that it is empty', async ({ page }) => {
 	const { last_event } = await (await page.request.get('/api/v1/jobs')).json(); // so that no change follows
 	const empty = { last_event, more: false, items: [], jobs: [], held: [], places: [] };
 	await page.route(/\/api\/v1\/(jobs|library|review)/, (route) => route.fulfill({ json: empty }));
-	await page.goto('/');
+	await open(page, '/');
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing needs you');
 	await expect(page.getByText('Nothing is finished yet.')).toBeVisible();
-	await page.goto('/library');
+	await open(page, '/library');
 	await expect(page.getByText('There are no episodes yet.')).toBeVisible();
-	await page.goto('/review');
+	await open(page, '/review');
 	await expect(page.getByText('Nothing is open.')).toBeVisible();
 });
 
@@ -175,6 +176,7 @@ test.describe('themes', () => {
 			await page.evaluate((text) => localStorage.setItem('look', text), broken);
 			await page.reload();
 			expect(await background(page), broken).toBe(LATTE);
+			await connected(page); // the page works, and is not left while it still connects
 		}
 	});
 

@@ -43,7 +43,7 @@ export const test = base.extend<{ library: Library; quiet: void }>({
 			const wrong: string[] = [];
 			page.on('pageerror', (error) => wrong.push(String(error)));
 			page.on('request', (request) => {
-				if (!request.url().startsWith(library.url)) wrong.push(request.url());
+				if (new URL(request.url()).origin !== library.url) wrong.push(request.url());
 			});
 			page.on('console', (message) => {
 				if (/content.security.policy/i.test(message.text())) wrong.push(message.text());
