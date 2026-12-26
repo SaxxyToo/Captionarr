@@ -1,0 +1,114 @@
+# The themes that come with Captionarr, in the order of the page. The colours are those of the named project,
+# in the format of Omarchy. The licence of each project is in the file beside this one.
+
+[[theme]]
+id = "tokyo-night"
+name = "Tokyo Night"
+creator = "Enkia"
+project = "https://github.com/tokyo-night/tokyo-night-vscode-theme"
+licence = "MIT"
+text = "tokyo-night.license"
+
+[[theme]]
+id = "catppuccin-mocha"
+name = "Catppuccin Mocha"
+creator = "Catppuccin"
+project = "https://github.com/catppuccin/palette"
+licence = "MIT"
+text = "catppuccin.license"
+
+[[theme]]
+id = "gruvbox"
+name = "Gruvbox"
+creator = "morhetz"
+project = "https://github.com/morhetz/gruvbox"
+licence = "MIT/X11"
+text = "gruvbox.license"
+
+[[theme]]
+id = "gruvbox-material"
+name = "Gruvbox Material"
+creator = "sainnhe"
+project = "https://github.com/sainnhe/gruvbox-material"
+licence = "MIT"
+text = "gruvbox-material.license"
+
+[[theme]]
+id = "nord"
+name = "Nord"
+creator = "Nord"
+project = "https://github.com/nordtheme/nord"
+licence = "Apache 2.0"
+text = "nord.license"
+
+[[theme]]
+id = "everforest"
+name = "Everforest"
+creator = "sainnhe"
+project = "https://github.com/sainnhe/everforest"
+licence = "MIT"
+text = "everforest.license"
+
+[[theme]]
+id = "kanagawa"
+name = "Kanagawa"
+creator = "Tommaso Laurenzi"
+project = "https://github.com/rebelot/kanagawa.nvim"
+licence = "MIT"
+text = "kanagawa.license"
+
+[[theme]]
+id = "rose-pine"
+name = "Rosé Pine"
+creator = "Rosé Pine"
+project = "https://github.com/rose-pine/palette"
+licence = "MIT"
+text = "rose-pine.license"
+
+[[theme]]
+id = "miasma"
+name = "Miasma"
+creator = "xero"
+project = "https://github.com/xero/miasma.nvim"
+licence = "CC0 1.0"
+text = "miasma.license"
+
+[[theme]]
+id = "matte-black"
+name = "Matte Black"
+creator = "Taha Nejad"
+project = "https://github.com/tahayvr/matteblack.nvim"
+licence = "MIT"
+text = "matte-black.license"
+
+[[theme]]
+id = "osaka-jade"
+name = "Osaka Jade"
+creator = "Justin Lowry"
+project = "https://github.com/Justikun/omarchy-osaka-jade-theme"
+licence = "MIT"
+text = "osaka-jade.license"
+
+[[theme]]
+id = "catppuccin-latte"
+name = "Catppuccin Latte"
+creator = "Catppuccin"
+project = "https://github.com/catppuccin/palette"
+licence = "MIT"
+text = "catppuccin.license"
+
+[[theme]]
+id = "rose-pine-dawn"
+name = "Rosé Pine Dawn"
+creator = "Rosé Pine"
+project = "https://github.com/rose-pine/palette"
+licence = "MIT"
+text = "rose-pine.license"
+
+[[theme]]
+id = "flexoki-light"
+name = "Flexoki Light"
+creator = "Steph Ango"
+project = "https://github.com/kepano/flexoki"
+licence = "MIT"
+text = "flexoki.license"
