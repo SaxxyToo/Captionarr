@@ -49,6 +49,7 @@ class File:
 class Swept:
     videos: int
     away: tuple[int, ...]  # library folders that are not there now. Nothing about them was changed
+    closed: int = 0  # folders within the others that cannot be read
 
 
 @dataclass(frozen=True)
@@ -99,7 +100,7 @@ def _files_below(top: str) -> tuple[dict[str, list[os.DirEntry]], list[str]]:
     return found, failed
 
 
-def _told(top: str, path: str, known: dict) -> naming.Told:
+def _told(top: str, path: str, known: dict, read) -> naming.Told:
     """What the nearest ``.nfo`` file of the show or film says, up to the library folder."""
     stem = os.path.splitext(path)[0] + ".nfo"
     folder, places = os.path.dirname(path), [stem]
@@ -109,7 +110,7 @@ def _told(top: str, path: str, known: dict) -> naming.Told:
     said = []
     for place in places:
         if place not in known:
-            known[place] = naming.told(place)
+            known[place] = read(place)
         said.append(known[place])
     # The file of an episode has numbers of its own, which are not those of the show.
     shows = said[1:]
@@ -118,7 +119,7 @@ def _told(top: str, path: str, known: dict) -> naming.Told:
     return naming.Told(kind, next((s.ids for s in shows if s.ids), ()))
 
 
-def _gather(root, entries, known: dict, ours: set[bytes]) -> list[_Found]:
+def _gather(root, entries, known: dict, ours: set[bytes], told=naming.told) -> list[_Found]:
     top, found = os.fsdecode(root["path"]), []
     texts = captions.TEXT_FILES + captions.PICTURE_FILES
     for entry in entries:
@@ -143,7 +144,7 @@ def _gather(root, entries, known: dict, ours: set[bytes]) -> list[_Found]:
         found.append(
             _Found(
                 *(os.fsencode(entry.path), root["id"], seen.st_size, seen.st_mtime_ns, digest),
-                *(naming.is_extra(parts), naming.read(parts), _told(top, entry.path, known)),
+                *(naming.is_extra(parts), naming.read(parts), _told(top, entry.path, known, told)),
             )
         )
     return found
@@ -154,9 +155,11 @@ def _ours(store: Store) -> set[bytes]:
     return {os.fsencode(row["destination"]) for row in store.db.execute("SELECT DISTINCT destination FROM delivery")}
 
 
-def sweep(store: Store, now: float | None = None) -> Swept:
-    """Notes every video of every library folder, and which ones are gone. All that is slow comes before writing."""
-    now, away, total = time.time() if now is None else now, [], 0
+def sweep(store: Store, now: float | None = None, told=naming.told) -> Swept:
+    """Notes every video of every library folder, and which ones are gone. All that is slow comes before writing.
+
+    ``told`` reads a ``.nfo`` file, which is all that a sweep ever opens."""
+    now, away, total, closed = time.time() if now is None else now, [], 0, 0
     for root in store.db.execute("SELECT * FROM root ORDER BY id").fetchall():
         top, known = os.fsdecode(root["path"]), {}
         folders, failed = _files_below(top)
@@ -165,7 +168,7 @@ def sweep(store: Store, now: float | None = None) -> Swept:
             away.append(root["id"])
             continue
         ours = _ours(store)
-        found = [f for entries in folders.values() for f in _gather(root, entries, known, ours)]
+        found = [f for entries in folders.values() for f in _gather(root, entries, known, ours, told)]
         lost = [
             path
             for path in noted - {f.path for f in found}
@@ -184,7 +187,8 @@ def sweep(store: Store, now: float | None = None) -> Swept:
                 sql = "UPDATE file SET item = NULL, state = NULL, reason = NULL WHERE reason = 'other_episode'"
                 store.db.execute(sql)
         total += len(found)
-    return Swept(total, tuple(away))
+        closed += len(failed)
+    return Swept(total, tuple(away), closed)
 
 
 def arrived(store: Store, path, now: float | None = None) -> bool:
@@ -229,6 +233,8 @@ def _filled(top: str) -> bool:
 def _show(store: Store, found: _Found, now: float) -> int | None:
     """The show with one of these numbers, or else with this name and year. ``None`` if that would be two shows."""
     db, name, ids = store.db, found.name, dict(found.told.ids) | dict(found.name.ids)
+    if len(dict(name.ids)) != len(name.ids):  # two numbers of one service
+        return None
     if any(dict(found.told.ids).get(p, v) != v for p, v in found.name.ids):  # the folder says one, the file another
         return None
     known = {

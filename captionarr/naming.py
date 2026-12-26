@@ -37,7 +37,7 @@ EXTRA_FOLDERS = {
 }  # fmt: skip
 EXTRA_NAME = re.compile(
     r"[-_](?:trailer|sample|featurette|behindthescenes|deleted|deletedscene|interview|scene|short|clip|extra)\d*$"
-    r"|[-. _]{2,}(?:sample|trailer)$|\.sample$|^(?:sample|trailer)$|^sample-"
+    r"|[-. _]{2,}(?:sample|trailer)$|\.(?:sample|trailer)$|^(?:sample|trailer)$|^sample-"
     r"|(?<![a-z0-9])(?:nc(?:op|ed)|creditless)[ ._-]?\d*(?![a-z])",
     re.IGNORECASE,
 )
