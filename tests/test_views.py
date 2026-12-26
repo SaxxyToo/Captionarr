@@ -88,6 +88,8 @@ class Views(unittest.TestCase):
                 got = jobs.claim(self.store, worker="w", lease=LONG)
             jobs.fail(self.store, job_id=got["id"], worker="w", attempt=got["attempt"], reason=reason)
             self.assertEqual(self.ask(views.review).held[0].reason, shown)
+        self.store.db.execute("UPDATE job SET evidence = '{' WHERE state = 'failed'")
+        self.assertEqual({j.reason for j in self.ask(views.review).held}, {"other"})
 
     def test_no_path_worker_or_stream_of_words_goes_out(self):
         said = json.dumps([dataclasses.asdict(self.ask(q)) for q in (views.jobs, views.library, views.review)])

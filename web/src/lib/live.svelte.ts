@@ -59,11 +59,11 @@ class Live {
 		this.loaded = true;
 	}
 
-	#soon(everything = false) {
+	#soon() {
 		clearTimeout(this.#timer);
 		this.#timer = setTimeout(() => {
-			this.#read(everything).catch(() => this.#soon(everything));
-		}, everything ? 0 : SOON);
+			this.#read(false).catch(() => this.#soon());
+		}, SOON);
 	}
 
 	#listen() {
@@ -78,7 +78,12 @@ class Live {
 			this.jobs.set(change.job.id, change.job);
 			this.#soon();
 		});
-		feed.addEventListener('reset', () => this.#soon(true));
+		feed.addEventListener('reset', () => {
+			// A change that came while the lists are read would be lost with the old ones. So listen again afterwards.
+			feed.close();
+			clearTimeout(this.#timer);
+			this.start();
+		});
 		feed.addEventListener('error', () => {
 			this.link = 'lost';
 			// The browser tries again by itself, unless the server answered with something else.
