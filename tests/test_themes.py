@@ -1,6 +1,8 @@
 """C40: a theme brings colours and nothing else, and every page can be read in it."""
 
+import pathlib
 import re
+import tempfile
 import tomllib
 import unittest
 
@@ -26,6 +28,16 @@ class Files(unittest.TestCase):
                            (NORD.replace("color15", "other").encode(), "missing: color15$")):  # fmt: skip
             with self.subTest(said), self.assertRaisesRegex(NotATheme, said):
                 read(data)
+
+    def test_no_more_of_a_file_is_read_than_a_theme_may_have(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "colors.toml"
+            path.write_text(NORD, encoding="utf-8")
+            self.assertEqual(themes.load(path), read(NORD.encode()))
+            with path.open("wb") as file:
+                file.truncate(10**12)  # a file with a hole. Reading all of it would take a terabyte
+            with self.assertRaisesRegex(NotATheme, "too large"):
+                themes.load(path)
 
     def test_a_message_quotes_nothing_from_the_file(self):
         with self.assertRaises(NotATheme) as caught:

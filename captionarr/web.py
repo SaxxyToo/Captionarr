@@ -29,6 +29,7 @@ from . import demo, themes, views
 HOST = "127.0.0.1"
 PORT = 8686
 PAGES = pathlib.Path(__file__).parents[1] / "web" / "dist"  # made by "npm run build" in web/
+FILES = ("theme.js", "icon.svg")  # what the page names beside its assets
 PLACES = ("/", "/library", "/review", "/appearance")  # the pages. All of them are one file
 EVERY = 1.0  # seconds between two looks at the store while a page listens
 SAFE = (
@@ -137,7 +138,7 @@ def make(folder, pages=PAGES) -> FastAPI:
     def style():
         return Response(themes.css(), media_type="text/css")
 
-    if not (pages / "index.html").is_file():
+    if not all((pages / name).exists() for name in ("index.html", "assets", *FILES)):
         @app.get("/", include_in_schema=False)
         def unbuilt():
             return PlainTextResponse("The pages are not built yet. Run: cd web && npm ci && npm run build\n", 503)
@@ -145,7 +146,8 @@ def make(folder, pages=PAGES) -> FastAPI:
         return app
     for place in PLACES:
         app.add_api_route(place, lambda: FileResponse(pages / "index.html"), include_in_schema=False)
-    app.add_api_route("/theme.js", lambda: FileResponse(pages / "theme.js"), include_in_schema=False)
+    for name in FILES:
+        app.add_api_route(f"/{name}", lambda name=name: FileResponse(pages / name), include_in_schema=False)
     app.mount("/assets", StaticFiles(directory=pages / "assets"))
     return app
 

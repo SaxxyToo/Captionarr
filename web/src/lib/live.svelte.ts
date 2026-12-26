@@ -85,6 +85,7 @@ class Live {
 			this.start();
 		});
 		feed.addEventListener('error', () => {
+			if (feed !== this.#feed) return;
 			this.link = 'lost';
 			// The browser tries again by itself, unless the server answered with something else.
 			if (feed.readyState === EventSource.CLOSED) setTimeout(() => this.#listen(), AGAIN);

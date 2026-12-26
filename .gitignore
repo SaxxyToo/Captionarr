@@ -5,3 +5,4 @@ __pycache__/
 /state/
 /web/dist/
 /web/node_modules/
+/web/test-results/

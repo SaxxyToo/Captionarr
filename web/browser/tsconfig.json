@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["node"] },
+  "contentMappers": [],
+  "include": ["*.ts", "../playwright.config.ts"]
+}
