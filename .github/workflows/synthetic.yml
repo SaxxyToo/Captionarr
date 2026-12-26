@@ -58,3 +58,8 @@ jobs:
           npm run build
       - name: Ask the addresses over a real connection
         run: '"$RUNNER_TEMP/web/bin/python" -B -m unittest discover -v -s web/tests'
+      - name: Use the pages in Chromium, Firefox and WebKit
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium firefox webkit
+          PYTHON="$RUNNER_TEMP/web/bin/python" npm test

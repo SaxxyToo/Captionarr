@@ -171,6 +171,7 @@ class Pages(Served):
         (built / "assets").mkdir(parents=True)
         (built / "index.html").write_text(self.HOME, encoding="utf-8")
         (built / "theme.js").write_text("1", encoding="utf-8")
+        (built / "icon.svg").write_text("<svg/>", encoding="utf-8")
         (built / "assets" / "a.js").write_text("2", encoding="utf-8")
         (built.parent / "private.txt").write_text("private", encoding="utf-8")
         return web.make(folder, built)
@@ -185,7 +186,8 @@ class Pages(Served):
                 self.assertEqual((rules["default-src"], rules["script-src"]), ("'none'", "'self'"))
 
     def test_the_parts_of_a_page_have_a_type_and_nothing_beside_them_is_served(self):
-        for path, kind in (("/theme.js", "javascript"), ("/assets/a.js", "javascript"), ("/themes.css", "text/css")):
+        for path, kind in (("/theme.js", "javascript"), ("/assets/a.js", "javascript"), ("/icon.svg", "image/svg+xml"),
+                           ("/themes.css", "text/css")):
             with self.get(path) as answer:
                 self.assertEqual(answer.status, 200, path)
                 self.assertIn(kind, answer.headers["content-type"])
@@ -221,7 +223,23 @@ class Unbuilt(Served):
         self.assertEqual(self.get("/api/v1/library").status, 200)
 
 
+class HalfBuilt(Unbuilt):
+    def make(self, folder):
+        built = pathlib.Path(folder) / "dist"
+        built.mkdir()
+        (built / "index.html").write_text("x", encoding="utf-8")
+        return web.make(folder, built)
+
+
 class Changes(Served):
+    def test_something_arrives_at_once_even_when_nothing_changes(self):
+        """Firefox shows a connection as open only then. The next sign of life comes after 15 seconds."""
+        last = self.json("/api/v1/jobs")["last_event"]
+        began = time.monotonic()
+        with self.get(f"/api/v1/events?after={last}") as answer:
+            self.assertTrue(answer.readline().startswith(b":"))
+        self.assertLess(time.monotonic() - began, 5)
+
     def test_after_a_lost_connection_every_change_comes_once(self):
         last = self.json("/api/v1/jobs")["last_event"]
         self.store.db.execute("UPDATE job SET state = 'cancelled' WHERE state = 'paused'")

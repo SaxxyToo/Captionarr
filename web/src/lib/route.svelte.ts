@@ -13,7 +13,7 @@ class Route {
 	follow = (event: MouseEvent) => {
 		const link = (event.target as Element).closest('a');
 		if (!link || link.origin !== location.origin || link.target) return;
-		if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
 		if (link.pathname !== location.pathname) history.pushState(null, '', link.pathname);
 		this.#show();

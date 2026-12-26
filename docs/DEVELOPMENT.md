@@ -26,7 +26,15 @@ The tests of the web interface need packages, so they are not part of that comma
 python3 -B -m unittest discover -s web/tests
 ```
 
-The hosted run has a job of its own for them. What the interface may know is tested without any package in `tests/test_views.py`.
+The pages have tests of their own, in [`web/browser`](../web/browser/pages.spec.ts). They use the built pages in a real browser, with the same made-up library, and `PYTHON` names the interpreter that has the packages:
+
+```sh
+cd web && npm ci && npm run check && npm run build
+npx playwright install chromium firefox webkit
+PYTHON=../.venv/bin/python npm test
+```
+
+`npm test -- --project=chromium` runs them in one browser. The hosted run has a job of its own for all of this. What the interface may know is tested without any package in `tests/test_views.py`.
 
 The [GitHub workflow](../.github/workflows/synthetic.yml) runs the same command for pull requests into `next` and pushes to `next`. The runner checks out the event revision with full history, passes the pull request base SHA in `CHECK_CI_BASE`, and installs FFmpeg if missing before starting the local check. For a pull request, record the tested merge SHA and the reviewed head SHA separately. Review the logs for failures and skips. Recheck after changes. A local run alone cannot satisfy hosted checks or substitute for independent review.
 

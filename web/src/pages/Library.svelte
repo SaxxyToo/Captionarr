@@ -39,7 +39,7 @@
 	<fieldset>
 		<legend>Which ones</legend>
 		{#each Object.entries(FILTERS) as [value, name] (value)}
-			<label class="choice"><input type="radio" bind:group={filter} {value} /><span>{name}</span></label>
+			<label class="choice"><input type="radio" name="which" bind:group={filter} {value} /><span>{name}</span></label>
 		{/each}
 	</fieldset>
 </form>

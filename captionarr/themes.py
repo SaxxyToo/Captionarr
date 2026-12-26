@@ -52,6 +52,12 @@ def read(data: bytes) -> dict:
     return {name: found[name].lower() for name in NEEDED}
 
 
+def load(path) -> dict:
+    """The colours in this file. Not more of it is read than a theme may have."""
+    with open(path, "rb") as file:
+        return read(file.read(LARGEST + 1))
+
+
 def _parts(color: str) -> tuple[float, ...]:
     return tuple(int(color[n : n + 2], 16) / 255 for n in (1, 3, 5))
 
@@ -125,7 +131,7 @@ def page(colors: dict) -> dict:
 def built_in() -> tuple[Theme, ...]:
     found = []
     for one in tomllib.loads((FOLDER / "index.toml").read_text(encoding="utf-8"))["theme"]:
-        colors = page(read((FOLDER / f"{one['id']}.toml").read_bytes()))
+        colors = page(load(FOLDER / f"{one['id']}.toml"))
         mode = "light" if _light(colors["back"]) > _light(colors["text"]) else "dark"
         found.append(Theme(one["id"], one["name"], mode, one["creator"], one["project"], one["licence"], colors))
     return tuple(found)
