@@ -80,9 +80,10 @@ def patience(video) -> float:
         return PATIENCE
 
 
-def run(args: list[str], video) -> subprocess.CompletedProcess:
-    """Runs FFmpeg or FFprobe on this file, and stops it if it takes too long."""
-    limit = patience(video)
+def run(args: list[str], video, more: float = 0.0) -> subprocess.CompletedProcess:
+    """Runs FFmpeg or FFprobe on this file, and stops it if it takes too long. ``more`` seconds are for work that
+    depends on more than the size of the file."""
+    limit = patience(video) + more
     try:
         return subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False, timeout=limit)
     except subprocess.TimeoutExpired:

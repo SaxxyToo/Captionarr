@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from captionarr import sound
-from captionarr.observe import observe
+from captionarr.observe import Unusable, observe
 from captionarr.selection import select
 from captionarr.store import Store
 
@@ -136,8 +136,14 @@ class Listening(unittest.TestCase):
             self.assertEqual(self.settle(), select(self.store, self.source, self.seen))
         self.assertEqual(self.verdicts(), [])
 
+    def test_a_file_that_takes_too_long_gets_no_verdict(self):
+        """It is not a question about the dub either, because a person could not answer that."""
+        with mock.patch("captionarr.observe.patience", return_value=0.001), self.assertRaises(Unusable) as caught:
+            self.settle()
+        self.assertEqual((caught.exception.reason, self.verdicts()), ("too_slow", []))
+
     def test_the_voices_of_surround_are_in_the_centre(self):
-        with mock.patch("captionarr.sound.subprocess.run", wraps=subprocess.run) as run:
+        with mock.patch("captionarr.sound.run", wraps=sound.run) as run:
             self.assertEqual(len(sound._levels(str(self.video), 3, 6, 0)), len(sound.BANDS))
             self.assertIn("FC", " ".join(run.call_args[0][0]))
         self.assertIsNone(sound._levels(str(self.video), 9, 2, 0))  # there is no such stream

@@ -12,11 +12,12 @@ import tempfile
 import unittest
 from unittest import mock
 
-from captionarr import captions
+from captionarr import captions, sound, speech
 from captionarr import store as st
 from captionarr.languages import language
 from captionarr.migrations import MIGRATIONS
-from captionarr.observe import Unusable, _packets, _picture_rate, _probe, observe, patience
+from captionarr.observe import Audio, Observation, Stream, Unusable, observe, patience, run, state
+from captionarr.observe import _packets, _picture_rate, _probe
 from captionarr.store import Conflict, Store, StoreError
 from tests.fixtures.episodes import generate
 
@@ -51,13 +52,22 @@ class Slow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch("captionarr.observe.PATIENCE", 0.3):
             pipe = os.path.join(folder, "private name.mkv")
             os.mkfifo(pipe)
+            stream = Stream("made up", 0.0, 900.0, ())
+            seen = Observation(stream, (Audio("made up", 0.0, 900.0, (), 0, "eng", 2),), state(pipe))
             steps = (lambda: observe(pipe), lambda: _packets(pipe, 0), lambda: captions.inside(pipe),
-                     lambda: captions._texts(pipe, [0]))  # fmt: skip
+                     lambda: captions._texts(pipe, [0]), lambda: speech._decode(pipe, seen, 0, folder, "all"),
+                     lambda: speech._loudened(b"", pipe, -23.0), lambda: sound.levels(pipe, seen, 0))  # fmt: skip
             for step in steps:
                 with self.assertRaises(Unusable) as caught:
                     step()
                 self.assertEqual(caught.exception.reason, "too_slow")
                 self.assertNotIn("private", repr((caught.exception, caught.exception.__context__)))
+
+    def test_a_step_can_be_given_more_time(self):
+        with mock.patch("captionarr.observe.PATIENCE", 0.05):
+            self.assertEqual(run(["sleep", "0.3"], "nothing", 30).returncode, 0)
+            with self.assertRaises(Unusable):
+                run(["sleep", "0.3"], "nothing")
 
     def test_a_large_file_gets_more_time(self):
         with tempfile.NamedTemporaryFile() as file:
