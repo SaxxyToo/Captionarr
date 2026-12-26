@@ -232,6 +232,14 @@ class HalfBuilt(Unbuilt):
 
 
 class Changes(Served):
+    def test_something_arrives_at_once_even_when_nothing_changes(self):
+        """Firefox shows a connection as open only then. The next sign of life comes after 15 seconds."""
+        last = self.json("/api/v1/jobs")["last_event"]
+        began = time.monotonic()
+        with self.get(f"/api/v1/events?after={last}") as answer:
+            self.assertTrue(answer.readline().startswith(b":"))
+        self.assertLess(time.monotonic() - began, 5)
+
     def test_after_a_lost_connection_every_change_comes_once(self):
         last = self.json("/api/v1/jobs")["last_event"]
         self.store.db.execute("UPDATE job SET state = 'cancelled' WHERE state = 'paused'")

@@ -119,6 +119,7 @@ def make(folder, pages=PAGES) -> FastAPI:
         seen = after
         if last_event_id is not None:
             seen = int(last_event_id) if re.fullmatch("[0-9]{1,18}", last_event_id) else -1
+        yield ServerSentEvent(comment="listening")  # Firefox takes the connection for open once something arrives
         while not app.state.ending():
             found = await asyncio.to_thread(views.ask, folder, views.changes, seen)
             if found is None:

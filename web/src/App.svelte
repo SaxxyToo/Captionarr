@@ -14,6 +14,11 @@
 	];
 	const open = $derived(PAGES.find((p) => p.path === route.path) ?? PAGES[0]!);
 	const waiting = $derived(live.held.length + live.places.length);
+	let main: HTMLElement;
+	function skip(event: MouseEvent) {
+		event.preventDefault(); // Safari would scroll there and leave the focus behind
+		main.focus();
+	}
 	const LINK = { starting: 'Connecting', live: 'Up to date', lost: 'Connection lost. Trying again' };
 </script>
 
@@ -21,7 +26,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -- it only watches its links -->
 <div class="frame" onclick={route.follow}>
-	<a class="skip" href="#content" target="_self">Skip to the content</a>
+	<a class="skip" href="#content" onclick={skip}>Skip to the content</a>
 	<header>
 		<p class="name">Captionarr</p>
 		<nav aria-label="Pages">
@@ -41,7 +46,7 @@
 		</nav>
 		<p class="link {live.link}" role="status"><i></i>{LINK[live.link]}</p>
 	</header>
-	<main id="content" tabindex="-1">
+	<main id="content" tabindex="-1" bind:this={main}>
 		<p class="made-up">Everything here is made up. Captionarr shows your own library once it has a login.</p>
 		<open.page />
 	</main>
