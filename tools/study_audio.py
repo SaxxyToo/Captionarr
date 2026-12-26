@@ -17,6 +17,7 @@ import math
 import os
 import pathlib
 import random
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -123,14 +124,43 @@ def reference_track(data: bytes):
     return captions.Track("inside", 0, captions._shown(text, 0.0))
 
 
-def candidate_ass(words, fps, duration):
-    """The default layout of one arm's words as ASS bytes."""
-    return render.ass(render.cues(render.shown(words), render.Layout(fps=fps), duration=duration))
+def candidate_ass(words, silence, fps, duration):
+    """Today's layout of one arm's words as ASS bytes: quiet beginnings removed (voiced), then cues and ASS."""
+    placed = render.voiced(words, silence)
+    return render.ass(render.cues(render.shown(placed), render.Layout(fps=fps), duration=duration))
 
 
-def score_words(words, reference_bytes, styles, fps, duration):
+def nobody_spans(cards, duration, least=2.0, trim=0.5):
+    """Reference stretches without a caption, at least ``least`` seconds, ``trim`` off both ends."""
+    spans, end = [], 0.0
+    for card in sorted(cards, key=lambda c: (c.start, c.end)):
+        if card.start - end >= least:
+            a, b = end + trim, card.start - trim
+            if b > a:
+                spans.append((a, b))
+        end = max(end, card.end)
+    if duration - end >= least:
+        a, b = end + trim, duration - trim
+        if b > a:
+            spans.append((a, b))
+    return spans
+
+
+def words_in(words, spans):
+    """How many heard words have their middle inside one of the stretches."""
+    count = 0
+    for w in words:
+        if w.start is None:
+            continue
+        middle = w.start if w.end is None else (w.start + w.end) / 2
+        if any(a <= middle < b for a, b in spans):
+            count += 1
+    return count
+
+
+def score_words(words, silence, reference_bytes, styles, fps, duration):
     """Counts from score_captions and the set of reference-word numbers matched exactly by this arm."""
-    candidate = candidate_ass(words, fps, duration)
+    candidate = candidate_ass(words, silence, fps, duration)
     counts = scorer.score(candidate, reference_bytes, fps=fps, reference_styles=styles)
     ref_cards, _ = scorer.read_cards(reference_bytes, styles)
     cand_cards, _ = scorer.read_cards(candidate, None)
@@ -184,8 +214,13 @@ def summarize(records, arm):
         return None
     words = {k: sum(r[arm]["words"][k] for r in rows) for k in ("reference", "wrong", "missing", "extra")}
     errors = words["wrong"] + words["missing"] + words["extra"]
-    timed = [r for r in rows if not r.get("offset")]
-    agree = {k: sum(r[arm]["agreement"][k] for r in timed) for k in ("starts", "starts_near", "ends", "ends_near")}
+    def timed(r):
+        if r[arm]["agreement"].get("offset_ms"):
+            return False
+        return arm == "t" or not r["t"]["agreement"].get("offset_ms")
+
+    started = [r for r in rows if timed(r)]
+    agree = {k: sum(r[arm]["agreement"][k] for r in started) for k in ("starts", "starts_near", "ends", "ends_near")}
     cards = sum(r[arm]["layout"]["cards"] for r in rows)
     fast = sum(r[arm]["layout"]["over_20_per_second"] for r in rows)
 
@@ -197,6 +232,7 @@ def summarize(records, arm):
         "words": words,
         "wer": share(errors, words["reference"]),
         "starts_near": share(agree["starts_near"], agree["starts"]),
+        "starts_left_out": len(rows) - len(started),
         "ends_near": share(agree["ends_near"], agree["ends"]),
         "over_20_per_second": share(fast, cards),
         "cards": cards,
@@ -211,7 +247,8 @@ def hear(store, ep, position, seen, recognizer, treatment, go_on=lambda: None):
         store, source, position, ep["video"], seen, recognizer, treatment=treatment, go_on=go_on
     )
     words = recognition.words_of(store, transcript)
-    return words, round(time.monotonic() - started, 2)
+    silence = speech.silence_of(store, transcript)
+    return words, round(time.monotonic() - started, 2), silence
 
 
 def run_episode(ep, d_ids, recognizer, *, check_only=False, go_on=lambda: None):
@@ -227,7 +264,9 @@ def run_episode(ep, d_ids, recognizer, *, check_only=False, go_on=lambda: None):
         reference = pathlib.Path(ep["reference"]).read_bytes()
         ref_digest = hashlib.sha256(reference).hexdigest()
         track = reference_track(reference)
-        words, seconds = hear(store, ep, position, seen, recognizer, None, go_on)
+        cards, _ = scorer.read_cards(reference, ep["styles"])
+        spans = nobody_spans(cards, duration)
+        words, seconds, silence = hear(store, ep, position, seen, recognizer, None, go_on)
         verdict = captions.compare(words, track, captions.windows(duration))
         out = {"id": ep["id"], "show": ep["show"], "offset": ep["offset"], "reference_sha256": ref_digest,
                "reference_result": verdict.result, "reference_share": None if verdict.share is None else round(verdict.share, 3)}
@@ -237,17 +276,18 @@ def run_episode(ep, d_ids, recognizer, *, check_only=False, go_on=lambda: None):
         if check_only:
             out["t_seconds"] = seconds
             return out
-        counts, correct = score_words(words, reference, ep["styles"], ep["fps"], duration)
-        out.update({"t": counts, "t_seconds": seconds, "t_correct": len(correct)})
+        counts, correct = score_words(words, silence, reference, ep["styles"], ep["fps"], duration)
+        out.update({"t": counts, "t_seconds": seconds, "t_correct": len(correct),
+                    "t_nobody": words_in(words, spans)})
         if ep["id"] in d_ids:
-            words_d, sec_d = hear(store, ep, position, seen, recognizer, speech.Treatment(channel="all"), go_on)
-            counts_d, correct_d = score_words(words_d, reference, ep["styles"], ep["fps"], duration)
+            words_d, sec_d, sil_d = hear(store, ep, position, seen, recognizer, speech.Treatment(channel="all"), go_on)
+            counts_d, correct_d = score_words(words_d, sil_d, reference, ep["styles"], ep["fps"], duration)
             out.update({"d": counts_d, "d_seconds": sec_d, "d_fixed": len(correct_d - correct),
-                        "d_broken": len(correct - correct_d)})
-        words_n, sec_n = hear(store, ep, position, seen, recognizer, speech.Treatment(loudness=LOUDNESS), go_on)
-        counts_n, correct_n = score_words(words_n, reference, ep["styles"], ep["fps"], duration)
+                        "d_broken": len(correct - correct_d), "d_nobody": words_in(words_d, spans)})
+        words_n, sec_n, sil_n = hear(store, ep, position, seen, recognizer, speech.Treatment(loudness=LOUDNESS), go_on)
+        counts_n, correct_n = score_words(words_n, sil_n, reference, ep["styles"], ep["fps"], duration)
         out.update({"n": counts_n, "n_seconds": sec_n, "n_fixed": len(correct_n - correct),
-                    "n_broken": len(correct - correct_n)})
+                    "n_broken": len(correct - correct_n), "n_nobody": words_in(words_n, spans)})
         return out
     finally:
         store.close()
@@ -258,8 +298,43 @@ def parts_path(out, ep_id):
     return pathlib.Path(out).with_name(pathlib.Path(out).name + ".parts") / (ep_id + ".json")
 
 
+LIMITS = {"benefit_min_points": 0.2, "guard_max_points": 0.2, "guard_ci_max": 0.5,
+          "starts_regression_points": 0.5}
+STOPS = {"d_vs_t": {"shows": 4, "episodes": 16}, "n_vs_t": {"shows": 8, "episodes": 32}}
+
+
+def starts_share(rows, arm):
+    """(starts near %, episodes left out): both arms' offset_ms must be zero."""
+    ok = [r for r in rows if r[arm]["agreement"].get("offset_ms") == 0
+          and (arm == "t" or r["t"]["agreement"].get("offset_ms") == 0)]
+    starts = sum(r[arm]["agreement"]["starts"] for r in ok)
+    near = sum(r[arm]["agreement"]["starts_near"] for r in ok)
+    return (None if not starts else round(100 * near / starts, 3)), len(rows) - len(ok)
+
+
+def judge(comp, candidate_start, today_start, shows, stops):
+    """Apply the rule's limits and stop rules to one comparison, writing the outcome into the file."""
+    stop = {"enough": shows >= stops["shows"] and comp["episodes"] >= stops["episodes"],
+            "shows": shows, "needs_shows": stops["shows"],
+            "episodes": comp["episodes"], "needs_episodes": stops["episodes"]}
+    if not stop["enough"]:
+        return {"can_judge": False, "stop": stop, "limits": LIMITS, "outcome": "no verdict"}
+    delta, ci = comp["wer_delta_points"], comp["wer_ci95"]
+    benefit = delta is not None and delta <= -LIMITS["benefit_min_points"] and ci is not None and ci[1] < 0
+    guard = (delta is not None and delta <= LIMITS["guard_max_points"]
+             and (ci is None or ci[1] <= LIMITS["guard_ci_max"]) and comp["fixed"] >= comp["broken"])
+    starts_delta = None if candidate_start is None or today_start is None else round(candidate_start - today_start, 3)
+    regression = starts_delta is not None and starts_delta < -LIMITS["starts_regression_points"]
+    outcome = "rejected" if not guard else ("measured benefit" if benefit else "no measured benefit")
+    return {"can_judge": True, "stop": stop, "limits": LIMITS, "outcome": outcome, "benefit": benefit,
+            "guard": guard, "starts_delta_points": starts_delta, "starts_regression": regression}
+
+
 def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda", recognizer=None, go_on=lambda: None):
     """The whole run; per-episode counts are kept beside OUT so an interruption resumes at the next episode."""
+    manifest_bytes = pathlib.Path(manifest_path).read_bytes()
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    script_sha = hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()
     episodes = load_manifest(manifest_path)
     n_ids, d_ids = draw(episodes)
     chosen = [e for e in episodes if e["id"] in set(n_ids)]
@@ -272,7 +347,10 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
     for ep in chosen:
         path = parts / (ep["id"] + ".json")
         if path.exists():
-            record = json.loads(path.read_text(encoding="utf-8"))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved.get("manifest_sha256") != manifest_sha or saved.get("script_sha256") != script_sha:
+                raise InvalidInput("part_digest_changed:" + ep["id"])
+            record = saved["record"]
         else:
             try:
                 record = run_episode(ep, set(d_ids), recognizer, check_only=check_only, go_on=go_on)
@@ -282,11 +360,13 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
                 raise InvalidInput(f"{ep['id']}:{getattr(error, 'reason', 'unusable')}") from None
             except Exception:
                 raise InvalidInput(f"{ep['id']}:failed") from None
-            path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+            path.write_text(json.dumps({"manifest_sha256": manifest_sha, "script_sha256": script_sha,
+                                        "record": record}, sort_keys=True), encoding="utf-8")
         records.append(record)
     kept = [r for r in records if r.get("reference_result") == "same"]
     result = {
         "seed": SEED, "draw": {"n": len(n_ids), "d": len(d_ids)},
+        "manifest_sha256": manifest_sha, "script_sha256": script_sha,
         "requested": len(records), "kept": len(kept),
         "excluded": len(records) - len(kept),
         "references": {r["id"]: r["reference_result"] for r in records},
@@ -296,8 +376,13 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
         kept_n = [r for r in kept if "n" in r]
         pairs_d = [(r["show"], *delta_parts(r["d"], r["t"])) for r in kept_d]
         pairs_n = [(r["show"], *delta_parts(r["n"], r["t"])) for r in kept_n]
-        arms = {"t": summarize(kept, "t"), "t_d": summarize(kept_d, "t"), "d": summarize(kept_d, "d"), "n": summarize(kept_n, "n")}
+        arms = {"t": summarize(kept, "t"), "t_d": summarize(kept_d, "t"),
+                "d": summarize(kept_d, "d"), "n": summarize(kept_n, "n")}
         result["arms"] = {k: v for k, v in arms.items() if v}
+        d_start, d_left = starts_share(kept_d, "d")
+        td_start, _ = starts_share(kept_d, "t")
+        n_start, n_left = starts_share(kept_n, "n")
+        tn_start, _ = starts_share(kept_n, "t")
         result["comparisons"] = {
             "d_vs_t": {
                 "episodes": len(kept_d),
@@ -305,7 +390,10 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
                 "wer_ci95": bootstrap_wer(pairs_d) if pairs_d else None,
                 "fixed": sum(r["d_fixed"] for r in kept_d),
                 "broken": sum(r["d_broken"] for r in kept_d),
+                "candidate_starts_near": d_start, "t_starts_near": td_start, "starts_left_out": d_left,
+                "nobody_words": sum(r.get("d_nobody", 0) for r in kept_d),
                 "seconds": round(sum(r.get("d_seconds", 0) for r in kept_d), 1),
+                "median_seconds": statistics.median([r["d_seconds"] for r in kept_d]) if kept_d else None,
             },
             "n_vs_t": {
                 "episodes": len(kept_n),
@@ -313,8 +401,20 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
                 "wer_ci95": bootstrap_wer(pairs_n) if pairs_n else None,
                 "fixed": sum(r["n_fixed"] for r in kept_n),
                 "broken": sum(r["n_broken"] for r in kept_n),
+                "candidate_starts_near": n_start, "t_starts_near": tn_start, "starts_left_out": n_left,
+                "nobody_words": sum(r.get("n_nobody", 0) for r in kept_n),
                 "seconds": round(sum(r.get("n_seconds", 0) for r in kept_n), 1),
+                "median_seconds": statistics.median([r["n_seconds"] for r in kept_n]) if kept_n else None,
             },
+        }
+        result["nobody_words"] = {"t": sum(r.get("t_nobody", 0) for r in kept),
+                                  "d": sum(r.get("d_nobody", 0) for r in kept_d),
+                                  "n": sum(r.get("n_nobody", 0) for r in kept_n)}
+        result["verdict"] = {
+            "d_vs_t": judge(result["comparisons"]["d_vs_t"], d_start, td_start,
+                            len({r["show"] for r in kept_d}), STOPS["d_vs_t"]),
+            "n_vs_t": judge(result["comparisons"]["n_vs_t"], n_start, tn_start,
+                            len({r["show"] for r in kept_n}), STOPS["n_vs_t"]),
         }
         by_show = {}
         for show in sorted({r["show"] for r in kept}):
@@ -326,12 +426,18 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
                     entry[arm] = got
                     entry[arm + "_fixed"] = sum(r.get(arm + "_fixed", 0) for r in rows)
                     entry[arm + "_broken"] = sum(r.get(arm + "_broken", 0) for r in rows)
+                    entry[arm + "_nobody"] = sum(r.get(arm + "_nobody", 0) for r in rows)
+            entry["t_nobody"] = sum(r.get("t_nobody", 0) for r in rows)
             by_show[str(show)] = entry
         result["by_show"] = by_show
+        t_seconds = [r["t_seconds"] for r in kept if "t_seconds" in r]
         result["timing"] = {
-            "t_seconds": round(sum(r.get("t_seconds", 0) for r in kept), 1),
+            "t_seconds": round(sum(t_seconds), 1),
+            "t_median_seconds": statistics.median(t_seconds) if t_seconds else None,
             "d_seconds": round(sum(r.get("d_seconds", 0) for r in kept), 1),
+            "d_median_seconds": statistics.median([r["d_seconds"] for r in kept_d]) if kept_d else None,
             "n_seconds": round(sum(r.get("n_seconds", 0) for r in kept), 1),
+            "n_median_seconds": statistics.median([r["n_seconds"] for r in kept_n]) if kept_n else None,
         }
     pathlib.Path(out_path).write_text(json.dumps(result, indent=1, sort_keys=True), encoding="utf-8")
     return result
