@@ -363,7 +363,7 @@ class File(Case):
 
     def test_a_newer_file_is_left_alone(self):
         with contextlib.closing(sqlite3.connect(self.folder / access.NAME)) as db:
-            db.execute("PRAGMA user_version = 2")
+            db.execute("PRAGMA user_version = 99")
         before = (self.folder / access.NAME).read_bytes()
         with self.assertRaises(AccessError):
             self.another()
@@ -374,7 +374,7 @@ class File(Case):
         with tempfile.TemporaryDirectory() as other, Store(self.folder) as store:
             target = pathlib.Path(other).resolve() / "copy"
             backup.snapshot(store, target)
-            self.assertEqual({p.name for p in target.rglob("*") if p.is_file()}, {"state.db", "manifest.json"})
+            self.assertEqual({p.name for p in target.rglob("*") if p.is_file()}, {"state.db", "manifest.json", "record.db"})
 
 
 class Command(Case):

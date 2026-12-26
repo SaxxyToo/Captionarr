@@ -51,7 +51,16 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
 - **Behind a proxy** its `https://` address is named at the start. Only this name and `127.0.0.1` are answered. The
   cookie there can only be sent with HTTPS, and has a name that no other computer name can set.
 - **In a container** the interface listens on the container's address, and `compose.yaml` publishes the port on
-  `127.0.0.1`. The container has the library but neither media nor models.
+  `127.0.0.1`. The container has the whole `/config` folder, with whatever else lies there, but not `/media` and
+  `/models`. No address serves a file from it.
+- **The record**, `record.db`, has a line for each setup, sign-in, wrong password, sign-out, reset and change to sharing.
+  It is written before the thing is done, and the result follows. If it cannot be written, the thing is not done. It
+  holds no password, code, session or title. A backup takes it along, as [0010](0010-web-ui-threat-model.md) asks.
+- **Sharing** ([`captionarr/sharing.py`](../../captionarr/sharing.py)) has one permission for each recipient and purpose,
+  and all are off. Allowing one needs the password, stopping one does not. A permission holds for the address and the
+  words that the person read; if either changes, it is asked again. It is looked up before every connection. The
+  permissions are in `access.db`, so a restored library and a new administrator begin with none. Captionarr has no
+  service to share with yet.
 - **A forgotten password:** `python3 -m captionarr.access FOLDER reset` removes the administrator, ends every session
   and prints a new code. Whoever can run it can read the library anyway.
 
@@ -63,6 +72,16 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
 - Whoever holds the cookie of a session is the administrator until it ends. A browser sends it to every program on the
   same computer name, whatever the port, so another web program there could read it.
 - At `http://127.0.0.1` the cookie is not limited to HTTPS, because Safari would not send it.
+- Another container in the same Docker network can reach the page. It cannot get past the login, but it can make the
+  owner wait by guessing. The network of `compose.yaml` has no other container unless somebody adds one.
+- The secret of a session is not tied to a name. The cookie of one name is not read at the other, but whoever holds the
+  secret can send it under either.
+- Wrong setup codes and tries that have to wait anyway can come without end. The first get at most one line a minute in
+  the record, the others none.
+- The record can only be added to by Captionarr, but whoever may write the file can still change it. It is not cleaned up
+  yet; one wrong password every 30 seconds makes about 3,000 lines a day.
+- A permission stops Captionarr's own code. It is no firewall, and a new service has to go through it to be bound by it;
+  a test fails if a module of the package begins to connect to somewhere by itself.
 - Whoever changes `compose.yaml` to publish the port in the network sends the password there readable. Captionarr cannot
   see this from inside the container. It answers only to its own names, but that stops browsers, not programs.
 - If the clock is set back by more than a minute, sessions and codes that then lie ahead of it end, and

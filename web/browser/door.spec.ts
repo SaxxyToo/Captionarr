@@ -177,3 +177,38 @@ for (const person of ['new', 'signed out'] as const)
 			await readable(page, names);
 		});
 	});
+
+test.describe('sharing and the record', () => {
+	const allow = (page: Page) => page.getByRole('button', { name: 'Allow Made-up Speech: speech' });
+
+	test('sharing is off, and allowing it asks for the password again', async ({ page, library }) => {
+		await library.tell('later');
+		await open(page, '/access');
+		await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
+		await allow(page).click();
+		const again = page.getByLabel('Your password, to allow this');
+		await expect(again).toBeFocused();
+		await page.keyboard.type('not the password');
+		await page.keyboard.press('Enter');
+		await expect(page.getByText('This is not the password. Nothing was changed.')).toBeVisible();
+		await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
+		await again.fill(GOOD);
+		await page.keyboard.press('Enter');
+		await expect(page.getByText('Allowed', { exact: true })).toHaveCount(1);
+		await page.getByRole('button', { name: 'Stop Made-up Speech: speech' }).click();
+		await expect(page.getByText('Off', { exact: true })).toHaveCount(2);
+	});
+
+	test('the record says what was done, and can show one kind only', async ({ page }) => {
+		await open(page, '/access');
+		await allow(page).click();
+		const lines = page.getByRole('region', { name: 'What was done here' }).getByRole('listitem');
+		await expect(lines).toHaveCount(2);
+		await expect(lines.first()).toContainText('Sharing allowed · Made-up Speech: speech');
+		await page.getByLabel('Show', { exact: true }).selectOption({ label: 'Set up' });
+		await expect(lines).toHaveCount(1);
+		await expect(lines).toContainText('Set up');
+		await page.getByLabel('Show', { exact: true }).selectOption({ label: 'Reset on the computer' });
+		await expect(lines).toHaveText('Nothing of this kind yet.');
+	});
+});

@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-type Word = 'start' | 'stop' | 'add' | 'finish' | 'leave' | 'restore';
+type Word = 'start' | 'stop' | 'add' | 'finish' | 'leave' | 'later' | 'restore';
 interface Library {
 	url: string;
 	secret: string; // of the session, or the setup code

@@ -12,6 +12,7 @@ from . import exports, jobs, planner, publish, recognition, repair
 from .observe import Audio, Observation, Stream
 from .recognition import Word
 from .repair import Candidate, Doubt
+from .sharing import Share
 from .store import Store, StoreError
 
 WORKER = "made-up"
@@ -26,6 +27,11 @@ EPISODES = (  # title, season, episode, and what happened to it
     (SHOW, 1, "5", "queued"),
     (OTHER, None, "Film", "paused"),
     (None, None, None, "new"),
+)
+
+SHARES = (  # nobody is behind these names, and nothing is ever sent
+    Share("Made-up Speech", "speech", "speech.example", "The sound of the dub, cut into pieces."),
+    Share("Made-up Catalogue", "names", "names.example", "A name that is in doubt, and the public number of the show."),
 )
 
 

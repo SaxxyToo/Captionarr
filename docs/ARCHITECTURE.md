@@ -338,7 +338,7 @@ Node.js 22.12 or newer is needed for the second line only. Without it the addres
 
 ## Administrator access (C42)
 
-[Decision 0014](decisions/0014-administrator-access.md) says who may open Captionarr. [`captionarr/access.py`](../captionarr/access.py) holds the setup code, the password and the sessions in `access.db`, beside `state.db` and outside every backup. The interface asks for it.
+[Decision 0014](decisions/0014-administrator-access.md) says who may open Captionarr. [`captionarr/access.py`](../captionarr/access.py) holds the setup code, the password and the sessions in `access.db`, beside `state.db` and outside every backup. The interface asks for it. What is done with it goes into `record.db` first ([`captionarr/record.py`](../captionarr/record.py)).
 
 - `invite` and `set_up` make the one administrator. `sign_in` gives the secret of a session, and `check` says whether one is still good.
 - `prove` takes the password once more before a sensitive change, and `may_change` looks at the key that has to come along with any change.
@@ -347,6 +347,7 @@ Node.js 22.12 or newer is needed for the second line only. Without it the addres
 - **From where.** `127.0.0.1`, or also the `https://` name in `--address`, which a proxy has to pass on as `Host`. Headers such as `X-Forwarded-For` are never believed. With `https` the cookie is called `__Host-captionarr` and is `Secure`.
 - A change needs the session, the `Origin` of the page and the key. What was typed never comes back in an answer, also not when it could not be read.
 - Opening a page, coming back to it and any change are a use of the session. Reading the lists again is none. An open page is told when its session ends, and it then forgets what it showed.
+- **Sending something out** has to go through `Sharing.sending(share)` before each connection, a repeated one included. Without a permission it raises `Refused("permission")` and nothing is connected. A service is added to `KNOWN` in [`captionarr/sharing.py`](../captionarr/sharing.py); the list is empty today. `/api/v1/sharing` shows and changes the permissions, and `/api/v1/record` shows the record.
 - A refusal is `Refused` with one of a few fixed words and, if it helps, the seconds to wait. It never holds what was typed.
 
 ## Commit, interruption and restore
@@ -407,7 +408,7 @@ pre-migration backup and preserves delivery history. Restore the backup to recov
 ## Backup and restore (C16)
 
 `backup.snapshot(store, destination)` writes a new or empty directory outside the store containing a consistent
-`state.db` copy (SQLite's backup API, then `journal_mode=DELETE`), every regular file under `assets/`, and
+`state.db` copy (SQLite's backup API, then `journal_mode=DELETE`), `record.db` if there is one, every regular file under `assets/`, and
 `manifest.json` with the schema version, table list, byte sizes and sha256 digests. The database is copied first and
 the assets are listed afterwards, so an asset added while the copy runs is included rather than dropped; a symbolic
 link in `assets/` is refused. Files, directories, the manifest (written under a temporary name and renamed) and the

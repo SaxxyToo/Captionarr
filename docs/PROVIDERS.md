@@ -8,7 +8,7 @@ The rules are contracts, not vendor choices. No provider is selected here, no ca
 
 A provider is admitted in this order, and no step may be skipped or reordered:
 
-1. **Consent.** Enabling a provider is an operator action that names what leaves the machine. Toggling it on is never inferred from a missing model, a failed download or a faster estimate.
+1. **Consent.** Enabling a provider is an operator action that names what leaves the machine. It is a permission in [`captionarr/sharing.py`](../captionarr/sharing.py), one for each recipient and purpose, and it is looked up before every connection. Toggling it on is never inferred from a missing model, a failed download or a faster estimate.
 2. **Declared price and a limit.** A provider whose cost per request is undeclared is refused, and so is a paid provider with **no spending limit set**. Both are required for paid work; there is no state in which a price is known and a limit is not.
 3. **Reservation.** The cost is reserved before anything is sent, and the estimate is shown to the operator before the run starts.
 4. **Capability probe.** A short synthetic clip is sent and the answer inspected. Only after this may episode audio follow.

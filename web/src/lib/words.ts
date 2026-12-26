@@ -42,6 +42,22 @@ export const reason = (job: Job) =>
 	REASONS[job.reason ?? ''] ??
 	(job.reason && job.reason !== 'other' ? `It stopped: ${job.reason.replaceAll('_', ' ')}.` : 'It stopped, and nobody noted why.');
 
+const LINES: Record<string, string> = {
+	set_up: 'Set up',
+	sign_in: 'Sign-in',
+	prove: 'Password typed again',
+	sign_out: 'Sign-out',
+	sign_out_everywhere: 'Sign-out everywhere',
+	reset: 'Reset on the computer',
+	allow: 'Sharing allowed',
+	forbid: 'Sharing stopped',
+	send: 'Something was sent'
+};
+export const KINDS = Object.entries(LINES);
+export const line = (what: string) => LINES[what] ?? what;
+export const outcome = (result: string | null) =>
+	({ done: '', refused: 'Refused', failed: 'Failed' })[result ?? ''] ?? 'Not known whether it was finished';
+
 export function clock(seconds: number): string {
 	const whole = Math.max(0, Math.floor(seconds));
 	const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
