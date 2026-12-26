@@ -56,7 +56,7 @@ Later records refer to a **recording**, never to a performance number, and ask f
 
 ### Which videos of a library
 
-[`captionarr/library.py`](../captionarr/library.py) finds the videos of the operator's folders and says for each why it is in or out. [`captionarr/naming.py`](../captionarr/naming.py) reads which episode or film a file is from its folders, its name and the `.nfo` file of the show. Neither changes anything in a media folder, and neither starts work. Only functions exist so far; no command or page calls them yet.
+[`captionarr/library.py`](../captionarr/library.py) finds the videos of the operator's folders and says for each why it is in or out. [`captionarr/naming.py`](../captionarr/naming.py) reads which episode or film a file is from its folders, its name and the `.nfo` file of the show. Neither changes anything in a media folder, and neither starts work. No page calls them yet, and the only command is the preview below.
 
 - **Two steps:** `sweep` lists the folders, and `arrived` does the same for one file that somebody told about. `look` then reads one video to its end, with the steps below, and is repeated only if the file, its name or a subtitle beside it changed. `files` works out the state from what is noted, so an answer counts at once.
 - **Mixed folders:** only the genre or tag in a `.nfo` file says that a show is anime. Another genre leaves it out. Animation, or no information, is one question for the show, and none of its videos is opened before the answer.
@@ -75,7 +75,13 @@ Later records refer to a **recording**, never to a performance number, and ask f
 
 An answer is `belongs`, `on` (also with official captions), `off` or `open`, which takes it back. The newest one counts. One for an episode wins over that of its show.
 
-The names were tested only with made-up folders.
+The names were tested only with made-up folders. [`tools/preview_library.py`](../tools/preview_library.py) shows what would be made of real ones before a video is opened:
+
+```sh
+python3 -B tools/preview_library.py --anime /media/anime --mixed /media/films --names preview.txt
+```
+
+It reads names, sizes and dates, and `.nfo` files only with `--nfo`. The printed counts hold no names, and a name that was not understood appears as a shape such as `a/a a 0.a`. The file from `--names` lists the shows and episodes as understood. It is private, and only its owner can read it.
 
 ### Which sound gets subtitles
 
