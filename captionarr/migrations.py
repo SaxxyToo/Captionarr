@@ -262,7 +262,43 @@ SIGN_SETS = (
     ("DROP TABLE sign_set",),
 )
 
+# The folders of the operator, their videos as they were last seen, and which show an item belongs to. ``file`` holds
+# what can be found out again; what a person answered is in ``wanted``, as a history: the newest row counts.
+LIBRARY = (
+    (
+        """CREATE TABLE root (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, path BLOB NOT NULL UNIQUE,
+            kind TEXT NOT NULL CHECK (kind IN ('anime', 'mixed')), created REAL NOT NULL
+        ) STRICT""",
+        """CREATE TABLE show (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, year INTEGER, created REAL NOT NULL
+        ) STRICT""",
+        """CREATE TABLE show_id (
+            provider TEXT NOT NULL, value TEXT NOT NULL, show INTEGER NOT NULL REFERENCES show (id),
+            PRIMARY KEY (provider, value), UNIQUE (show, provider)
+        ) STRICT""",
+        "ALTER TABLE item ADD COLUMN show INTEGER REFERENCES show (id)",
+        "CREATE UNIQUE INDEX item_show ON item (show, coalesce(season, -1), episode) WHERE show IS NOT NULL",
+        """CREATE TABLE wanted (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, show INTEGER REFERENCES show (id), item INTEGER REFERENCES item (id),
+            answer TEXT NOT NULL CHECK (answer IN ('belongs', 'on', 'off', 'open')), given_by TEXT NOT NULL,
+            created REAL NOT NULL, CHECK ((show IS NULL) <> (item IS NULL))
+        ) STRICT""",
+        *_fixed("wanted", "id = NEW.id"),
+        """CREATE TABLE file (
+            path BLOB PRIMARY KEY, root INTEGER NOT NULL REFERENCES root (id), size INTEGER NOT NULL,
+            changed INTEGER NOT NULL, beside TEXT NOT NULL, since REAL NOT NULL, unclear TEXT,
+            show INTEGER REFERENCES show (id), season INTEGER, episode TEXT, kind TEXT,
+            item INTEGER REFERENCES item (id), state TEXT, reason TEXT
+        ) STRICT""",
+    ),
+    (
+        "DROP TABLE file", "DROP TABLE wanted", "DROP INDEX item_show", "ALTER TABLE item DROP COLUMN show",
+        "DROP TABLE show_id", "DROP TABLE show", "DROP TABLE root",
+    ),
+)  # fmt: skip
+
 MIGRATIONS = (
     IDENTITIES, WORDS, JOBS, DELIVERY, EXPORTS, PIECES, DECISIONS, VIDEOS, SIGNALS, LIMITS, SPELLINGS, SILENCE,
-    SIGN_SETS,
+    SIGN_SETS, LIBRARY,
 )  # fmt: skip

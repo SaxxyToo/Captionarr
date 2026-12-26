@@ -54,6 +54,28 @@ A **performance** is the group of recordings that verdicts call the same spoken 
 
 Later records refer to a **recording**, never to a performance number, and ask for the performance when they compare. The planner's source is the cut and the performance of the chosen stream.
 
+### Which videos of a library
+
+[`captionarr/library.py`](../captionarr/library.py) finds the videos of the operator's folders and says for each why it is in or out. [`captionarr/naming.py`](../captionarr/naming.py) reads which episode or film a file is from its folders, its name and the `.nfo` file of the show. Neither changes anything in a media folder, and neither starts work. Only functions exist so far; no command or page calls them yet.
+
+- **Two steps:** `sweep` lists the folders, and `arrived` does the same for one file that somebody told about. `look` then reads one video to its end, with the steps below, and is repeated only if the file, its name or a subtitle beside it changed. `files` works out the state from what is noted, so an answer counts at once.
+- **Mixed folders:** only the genre or tag in a `.nfo` file says that a show is anime. Another genre leaves it out. Animation, or no information, is one question for the show, and none of its videos is opened before the answer.
+- **Waiting:** a file has to look the same for 60 seconds by our own clock. A copy that stopped halfway is then refused by `observe` and waits for the next change.
+- **Gone:** a library folder that is missing, empty or unreadable changes nothing. The same goes for a folder within it that cannot be read.
+- **Renamed:** if a known picture has a new name and its old file is gone, the item takes the new name. If the old file is still there, its drive is away, or the new name already belongs to another item, it is a question.
+
+| State | Reasons |
+| --- | --- |
+| `ready` | `no_captions`, `chosen` |
+| `waiting` | `still_copying`, `not_read`, `incomplete_video` |
+| `skipped` | `extra`, `not_anime`, `chosen`, `official_captions`, `no_audio`, `no_english_audio` |
+| `asks` | `which_episode`, `which_show`, `is_it_anime`, `other_episode`, and the questions about the sound and the captions |
+| `held` | `unreadable`, `no_picture` |
+
+An answer is `belongs`, `on` (also with official captions), `off` or `open`, which takes it back. The newest one counts. One for an episode wins over that of its show.
+
+The names were tested only with made-up folders.
+
 ### Which sound gets subtitles
 
 [`captionarr/selection.py`](../captionarr/selection.py) answers this for a recorded source. `observe(video)` reads the titles and marks of the audio streams together with their sound, and `select(store, source, seen)` returns the outputs or one question. If what was seen is not that source, because the file was replaced, it is refused. Otherwise the title of a commentary could land on the dub.
@@ -93,7 +115,7 @@ Later records refer to a **recording**, never to a performance number, and ask f
 - **Captions for another cut** have the right words at other times. They are a question, because they do not fit this video.
 - **Origin of the limits:** 65 development episodes with 217 text tracks. [The measurement](https://github.com/saxlabdev/Captionarr/issues/69) is on the issue. Shows with other dubs still have to confirm them. On 44 other episodes, all originally English, [the first version](https://github.com/saxlabdev/Captionarr/pull/85) of the rule missed or doubted 8 of 44 official captions, and matched none of the captions of another episode. [The present one](https://github.com/saxlabdev/Captionarr/pull/87) still recognizes 36 and asks about the other 8.
 
-Nothing is stored here. Keeping the user's choice is a later task.
+Nothing is stored here. `library.choose` keeps the user's choice.
 
 ### What was asked and what was heard
 
