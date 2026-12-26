@@ -71,8 +71,19 @@ export interface Look {
 	licence: string;
 }
 
+export interface Door {
+	state: 'setup' | 'sign_in' | 'in';
+	key: string | null;
+}
+
+let signedOut = () => {};
+/** What to do when the server says that the session has ended. */
+export const onSignedOut = (then: () => void) => (signedOut = then);
+export const sayOut = () => signedOut();
+
 export async function get<T>(path: string): Promise<T> {
 	const answer = await fetch(`/api/v1/${path}`);
+	if (answer.status === 401) sayOut();
 	if (!answer.ok) throw new Error(`${path} answered ${answer.status}`);
 	return answer.json();
 }

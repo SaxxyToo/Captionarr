@@ -168,6 +168,14 @@ class Password(Case):
         self.now -= 365 * DAY
         self.access.sign_in(GOOD)
 
+    def test_a_wait_is_at_least_a_second(self):
+        self.ready()
+        for _ in range(5):
+            self.refused("password", self.access.sign_in, "wrong")
+        times = iter([self.now + 0.5, self.now + 5, self.now + 5])  # the clock goes on between two looks at it
+        self.access.clock = lambda: next(times)
+        self.assertGreaterEqual(self.refused("wait", self.access.sign_in, GOOD).wait, 1)
+
     def test_one_password_at_a_time(self):
         self.ready()
         with self.access._alone():
@@ -251,6 +259,15 @@ class Sessions(Case):
         self.access.prove(token, GOOD)
         self.assertTrue(self.access.check(token).proved)
         self.refused("session", self.access.prove, "nothing", GOOD)
+
+    def test_a_wrong_password_is_no_use_of_the_session(self):
+        for word, still in (("wrong", False), (GOOD, True)):
+            token = self.access.sign_in(GOOD) if self.access.ready() else self.ready()
+            self.now += 6 * DAY
+            with contextlib.suppress(Refused):
+                self.access.prove(token, word)
+            self.now += 2 * DAY
+            self.assertEqual(self.access.check(token) is not None, still)
 
     def test_a_session_that_ends_while_the_password_is_looked_at(self):
         token, real = self.ready(), access._slow

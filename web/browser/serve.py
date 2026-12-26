@@ -1,6 +1,7 @@
 """Serves a made-up library for the browser tests and does what they say, one word a line.
 
-Only the tests start it. It answers every line with one line once that is done; the first line is the port."""
+Only the tests start it. It answers every line with one line once that is done. The first line is the port and the
+secret of a session. With the argument ``new`` there is no administrator yet, and it is the port and the setup code."""
 
 import pathlib
 import shutil
@@ -11,8 +12,11 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2]))
 
-from captionarr import demo, jobs, web  # noqa: E402
+from captionarr import access, demo, jobs, web  # noqa: E402
 from captionarr.store import Store  # noqa: E402
+
+access.COST = (2**10, 8, 1)  # nobody has to be kept out here
+PASSWORD = "a made-up password"
 
 
 class Library:
@@ -21,6 +25,9 @@ class Library:
         self.folder.mkdir()
         demo.fill(self.folder)
         shutil.copytree(self.folder, self.old)
+        door = access.Access(self.folder)
+        code = door.invite()
+        self.secret = code if sys.argv[1:] == ["new"] else door.set_up(code, PASSWORD)
         self.port = self.added = 0
         self.start()
 
@@ -50,9 +57,14 @@ class Library:
             got = jobs.claim(store, worker="browser", lease=60)
             jobs.complete(store, job_id=got["id"], worker="browser", attempt=got["attempt"])
 
+    def leave(self):
+        """Signs out everywhere, as another device would."""
+        access.Access(self.folder).sign_out_everywhere()
+
     def restore(self):
-        """Puts the library of the beginning back, as from a backup."""
+        """Puts the library of the beginning back, as from a backup. The administrator stays."""
         self.stop()
+        shutil.copy(self.folder / access.NAME, self.old)
         shutil.rmtree(self.folder)
         shutil.copytree(self.old, self.folder)
         self.start()
@@ -60,9 +72,9 @@ class Library:
 
 with tempfile.TemporaryDirectory(prefix="captionarr-browser-") as root:
     library = Library(pathlib.Path(root))
-    print(library.port, flush=True)
+    print(library.port, library.secret, flush=True)
     for line in sys.stdin:
         {"start": library.start, "stop": library.stop, "add": library.add, "finish": library.finish,
-         "restore": library.restore}[line.strip()]()  # fmt: skip
+         "leave": library.leave, "restore": library.restore}[line.strip()]()  # fmt: skip
         print("done", flush=True)
     library.stop()

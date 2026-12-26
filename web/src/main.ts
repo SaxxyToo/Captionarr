@@ -1,7 +1,7 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
-import { live } from './lib/live.svelte';
+import { door } from './lib/door.svelte';
 
-live.start();
+door.ask();
 mount(App, { target: document.getElementById('app')! });

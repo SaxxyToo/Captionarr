@@ -136,7 +136,9 @@ class Access:
 
     @contextlib.contextmanager
     def _alone(self):
-        """One password at a time. The others are sent away at once, so they cannot use up memory or threads."""
+        """One password at a time for each ``Access``, so a program makes one and keeps it.
+
+        The others are sent away at once, so they cannot use up memory or threads."""
         if not self._busy.acquire(blocking=False):
             raise Refused("wait", 1)
         try:
@@ -189,7 +191,9 @@ class Access:
                 return self._new_session(db)
 
     def reset(self) -> str:
-        """Removes the administrator and every session. Returns a new setup code."""
+        """Removes the administrator and every session. Returns a new setup code.
+
+        For the command on the computer only. It asks nobody, so no address may lead here."""
         with self._open(write=True) as db:
             for table in ("administrator", "session", "misses"):
                 db.execute(f"DELETE FROM {table}")
@@ -209,7 +213,7 @@ class Access:
                 number, last = db.execute("SELECT number, last FROM misses").fetchone() or (0, 0.0)
                 pause = min(PAUSE, 2 ** min(number - FREE, 10)) if number >= FREE else 0
                 if self._within(last, pause):
-                    raise Refused("wait", min(pause, int(last + pause - self.clock()) + 1))
+                    raise Refused("wait", max(1, min(pause, int(last + pause - self.clock()) + 1)))
                 db.execute("INSERT OR REPLACE INTO misses VALUES (1, ?, ?)", (number + 1, self.clock()))
             *how, stored = row
             if len(password) > MOST or not hmac.compare_digest(_slow(password, *how), stored):
@@ -236,9 +240,10 @@ class Access:
         def then(db):
             if self._session(db, token) is None:
                 raise Refused("session")
-            db.execute("UPDATE session SET proved = ? WHERE hash = ?", (self.clock(), _digest(token)))
+            now = self.clock()
+            db.execute("UPDATE session SET used = ?, proved = ? WHERE hash = ?", (now, now, _digest(token)))
 
-        if self.check(token) is None:
+        if self.check(token, use=False) is None:
             raise Refused("session")
         self._check_password(password, then)
 

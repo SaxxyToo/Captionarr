@@ -6,15 +6,18 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-type Word = 'start' | 'stop' | 'add' | 'finish' | 'restore';
+type Word = 'start' | 'stop' | 'add' | 'finish' | 'leave' | 'restore';
 interface Library {
 	url: string;
+	secret: string; // of the session, or the setup code
 	tell(...words: Word[]): Promise<void>;
 }
 
-export const test = base.extend<{ library: Library; quiet: void }>({
-	library: async ({}, use) => {
-		const program = spawn(process.env.PYTHON ?? 'python3', ['-B', fileURLToPath(new URL('serve.py', import.meta.url))], {
+export const test = base.extend<{ library: Library; quiet: void; person: 'new' | 'signed in' | 'signed out' }>({
+	person: ['signed in', { option: true }],
+	library: async ({ person }, use) => {
+		const file = fileURLToPath(new URL('serve.py', import.meta.url));
+		const program = spawn(process.env.PYTHON ?? 'python3', ['-B', file, ...(person === 'new' ? ['new'] : [])], {
 			stdio: ['pipe', 'pipe', 'inherit']
 		});
 		const lines = createInterface({ input: program.stdout })[Symbol.asyncIterator]();
@@ -23,9 +26,10 @@ export const test = base.extend<{ library: Library; quiet: void }>({
 			if (done) throw new Error('serve.py ended');
 			return value;
 		};
-		const url = `http://127.0.0.1:${await answer()}`;
+		const [port, secret] = (await answer()).split(' ') as [string, string];
 		await use({
-			url,
+			url: `http://127.0.0.1:${port}`,
+			secret,
 			async tell(...words) {
 				for (const word of words) {
 					program.stdin.write(`${word}\n`);
@@ -37,6 +41,10 @@ export const test = base.extend<{ library: Library; quiet: void }>({
 		if (program.exitCode === null) await once(program, 'exit');
 	},
 	baseURL: async ({ library }, use) => use(library.url),
+	context: async ({ context, library, person }, use) => {
+		if (person === 'signed in') await context.addCookies([{ name: 'captionarr', value: library.secret, url: library.url }]);
+		await use(context);
+	},
 	// Every test also fails if the program breaks, or if a page asks another place for anything.
 	quiet: [
 		async ({ page, library }, use) => {

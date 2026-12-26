@@ -1,15 +1,11 @@
 // C40: what a person sees and does, in a real browser. The server has tests of its own in web/tests.
 
 import type { Page } from '@playwright/test';
+import { connected, fits, open, readable } from './helpers';
 import { expect, test } from './library';
 
-const PAGES = ['/', '/library', '/review', '/appearance'];
+const PAGES = ['/', '/library', '/review', '/appearance', '/access'];
 const rows = (page: Page, section: string) => page.locator(`section[aria-labelledby=${section}] li`);
-const connected = (page: Page) => expect(page.getByRole('status')).toHaveText('Up to date');
-const open = async (page: Page, path: string) => {
-	await page.goto(path);
-	await connected(page);
-};
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
 const GRUVBOX = 'rgb(40, 40, 40)';
 const LATTE = 'rgb(239, 241, 245)';
@@ -129,13 +125,7 @@ for (const path of PAGES)
 		await page.setViewportSize({ width: 360, height: 740 });
 		await open(page, path);
 		await expect(page.locator('main h1')).toBeVisible();
-		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-		const nameless = await page.locator('a, button, input').evaluateAll(
-			(all) =>
-				all.filter((e) => !(e.getAttribute('aria-label') || e.textContent?.trim() || (e as HTMLInputElement).labels?.length))
-					.length
-		);
-		expect(nameless).toBe(0);
+		await fits(page);
 	});
 
 test('nothing moves for a person who asked for that', async ({ page }) => {
@@ -187,33 +177,6 @@ test.describe('themes', () => {
 			expect(names.length).toBeGreaterThan(10);
 			await open(page, path);
 			await expect(page.locator('main li, main .theme').first()).toBeVisible();
-			const found = await page.evaluate((names) => {
-				const light = (color: string) => {
-					const [r, g, b] = color.match(/[\d.]+/g)!.map((v) => {
-						const c = Number(v) / 255;
-						return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-					}) as [number, number, number];
-					return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-				};
-				const behind = (e: Element | null): string => {
-					const color = e ? getComputedStyle(e).backgroundColor : 'rgb(255, 255, 255)';
-					return /, 0\)$/.test(color) ? behind(e!.parentElement) : color;
-				};
-				const texts = [...document.querySelectorAll('#app *')].filter(
-					(e) => e.getClientRects().length && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())
-				);
-				const low: string[] = [];
-				for (const name of names) {
-					document.documentElement.dataset.theme = name;
-					for (const e of texts) {
-						const [a, b] = [light(getComputedStyle(e).color), light(behind(e))];
-						const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-						if (contrast < 4.5) low.push(`${name}: ${contrast.toFixed(2)} ${e.textContent!.slice(0, 30)}`);
-					}
-				}
-				return { texts: texts.length, low };
-			}, names);
-			expect(found.texts).toBeGreaterThan(10);
-			expect(found.low).toEqual([]);
+			await readable(page, names);
 		});
 });
