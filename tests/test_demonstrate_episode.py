@@ -6,6 +6,7 @@ Tones stand for words, and a stand-in for the speech model names them. Everythin
 
 import array
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -226,7 +227,9 @@ class Demonstration(unittest.TestCase):
             found = {"shown": 3, "left_out_in_the_dialogue": 1, "moved_another_line": 2}
             self.assertEqual(self.of("top"), [found, found])
             self.assertEqual(self.of("playback"), [{"drawn": True, "signs_drawn": True, "clean_before": None}])
-            self.assertEqual(self.of("dialogue"), [{"lines": off.count(b"Dialogue: 0"), "same": True}])
+            self.assertEqual(self.of("dialogue"), [{
+                "lines": off.count(b"Dialogue: 0"), "same": True,
+                "file": hashlib.sha256(self.subtitle.read_bytes()).hexdigest()}])  # fmt: skip
             self.assertEqual(self.top(), [f"Bakery {SECRET}", "Open", "A river"])
             on = self.subtitle.read_bytes()
             self.assertEqual([x for x in on.splitlines() if x.startswith(b"Dialogue: 0")],
