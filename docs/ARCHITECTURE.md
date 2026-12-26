@@ -411,7 +411,7 @@ pre-migration backup and preserves delivery history. Restore the backup to recov
 `state.db` copy (SQLite's backup API, then `journal_mode=DELETE`), `record.db` if there is one, every regular file under `assets/`, and
 `manifest.json` with the schema version, table list, byte sizes and sha256 digests. The database is copied first and
 the assets are listed afterwards, so an asset added while the copy runs is included rather than dropped; a symbolic
-link in `assets/` is refused. Files, directories, the manifest (written under a temporary name and renamed) and the
+link in `assets/` is refused. If root makes a copy or restores one, it goes to the owner of the folder around it. Files, directories, the manifest (written under a temporary name and renamed) and the
 archive directory are flushed to disk.
 
 `backup.validate(archive)` reads only the archive and writes nothing: manifest format and fields, database and asset

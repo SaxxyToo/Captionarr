@@ -25,6 +25,23 @@ class Refused(Exception):
         self.reason, self.wait = reason, wait
 
 
+def give(folder, owner) -> None:
+    """All of a folder that root made here goes to ``owner``, a result of ``os.stat``. For anybody else it is theirs."""
+    if os.geteuid() != 0:
+        return
+    with contextlib.suppress(OSError):  # some disks have no owners
+        for _, _, files, here in os.fwalk(folder):
+            os.fchown(here, owner.st_uid, owner.st_gid)
+            for name in files:
+                if os.stat(name, dir_fd=here, follow_symlinks=False).st_nlink == 1:  # not a file of somewhere else
+                    os.chown(name, owner.st_uid, owner.st_gid, dir_fd=here, follow_symlinks=False)
+
+
+def why(error: Exception) -> str:
+    """What went wrong, with the file if it is known."""
+    return ": ".join([*getattr(error, "__notes__", ()), str(error)])
+
+
 def own(path) -> None:
     """Makes sure of a plain file that only its owner can read.
 
@@ -70,5 +87,8 @@ def opened(path, steps, write=False):
         yield db
         if db.in_transaction:
             db.execute("COMMIT")
+    except sqlite3.Error as error:
+        error.add_note(path.name)
+        raise
     finally:
         db.close()  # takes back what was not committed

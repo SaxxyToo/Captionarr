@@ -265,6 +265,24 @@ class SignedIn(Served):
         with self.change(path, given={**wish, "allow": False}) as answer:  # taking it back needs no password
             self.assertEqual(json.load(answer)["shares"], first)
 
+    def test_a_damaged_file_is_said_so_and_named_only_in_the_log(self):
+        folder = self.access.path.parent
+        for name, call in (
+            (record.NAME, lambda: self.change(web.SESSIONS, "DELETE")),
+            (record.NAME, lambda: self.change(web.PROOF, given={"password": GOOD})),
+            (record.NAME, lambda: self.get("/api/v1/record")),
+            (access.NAME, lambda: self.get("/api/v1/jobs")),
+        ):
+            (folder / name).write_bytes(b"something else" * 300)
+            with self.assertLogs("uvicorn.error", "ERROR") as log, call() as answer:
+                self.assertEqual((answer.status, json.load(answer)), (503, {"reason": "files", "wait": 0}))
+                self.assertEqual(answer.headers["cache-control"], "no-store")
+            self.assertEqual(log.records[0].getMessage(),
+                             f"Refused, because a file cannot be used: {name}: file is not a database")  # fmt: skip
+            self.assertNotIn(GOOD, str(log.output))
+            if name == record.NAME:
+                self.assertIsNotNone(self.access.check(self.token))
+
     def test_the_record_can_be_read_and_not_changed(self):
         self.change(web.PROOF, given={"password": "wrong"}).read()
         self.change(web.PROOF, given={"password": GOOD}).read()

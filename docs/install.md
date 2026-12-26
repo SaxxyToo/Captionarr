@@ -109,6 +109,7 @@ if the folder has a name from there. For any other folder the line says that onl
 | `the record of … cannot be read` | the file `<name>.json` beside the folder is damaged | provision it again with `--force` |
 | `the model's model.bin is empty` | a download that did not finish | provision it again with the same name |
 | `faster_whisper is not installed` | a model was asked for, so speech is expected | `python3 -m pip install -r requirements-speech.txt` |
+| `a file cannot be used: record.db: …` | the record or the login is damaged, and nothing sensitive is done without them | move the named file away; without `access.db` the login has to be set up again |
 | `the state folder cannot be written` | a run could not keep anything | give the folder to the user that runs Captionarr |
 
 The library line appears only when a model is named. An installation without speech is a valid installation and

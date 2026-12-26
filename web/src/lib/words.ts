@@ -38,6 +38,8 @@ const REASONS: Record<string, string> = {
 	hallucination: 'Words were heard where nobody speaks.',
 	sync: 'The words do not fit the picture in time.'
 };
+export const FILES = 'Captionarr cannot use one of its files, so nothing was done. Its log says which one.';
+
 export const reason = (job: Job) =>
 	REASONS[job.reason ?? ''] ??
 	(job.reason && job.reason !== 'other' ? `It stopped: ${job.reason.replaceAll('_', ' ')}.` : 'It stopped, and nobody noted why.');

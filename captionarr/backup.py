@@ -12,6 +12,7 @@ files only; no media or network.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import sqlite3
 import tempfile
 
 from .migrations import MIGRATIONS
+from .private import give
 from .store import StoreError
 
 FORMAT = 1
@@ -196,6 +198,16 @@ def activate(store_or_folder):
     return True
 
 
+def _new(folder):
+    """Makes a folder. Returns the outermost one that was not there, and the owner that all of it should have."""
+    new = folder
+    while not new.exists() and not new.parent.exists():
+        new = new.parent
+    owner = (new if new.exists() else new.parent).stat()
+    folder.mkdir(parents=True, exist_ok=True)
+    return new, owner
+
+
 def snapshot(store, destination, now=None):
     """Write a consistent snapshot of the store into a new or empty directory."""
     target = pathlib.Path(destination)
@@ -208,7 +220,7 @@ def snapshot(store, destination, now=None):
     _files, links = _walk_assets(source_assets)
     if links:
         raise StoreError("the assets folder contains a symbolic link, which is not backed up")
-    target.mkdir(parents=True, exist_ok=True)
+    new, owner = _new(target)
     schema, tables = _copy_database(store, target / DATABASE)
     _fsync_file(target / DATABASE)
 
@@ -256,6 +268,7 @@ def snapshot(store, destination, now=None):
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temporary, target / MANIFEST)
+    give(new, owner)  # or a container that runs as root would keep it for itself
     _fsync_tree(target / ASSETS)
     _fsync_tree(target)
     _fsync_dir(target.parent)
@@ -394,7 +407,8 @@ def apply(archive, target, *, allow_missing=False):
         raise StoreError("the archive cannot be restored: " + ", ".join(details))
 
     missing = set(report["missing"])
-    target.parent.mkdir(parents=True, exist_ok=True)
+    kept = target.exists()
+    new, owner = _new(target)  # taken away again below, but the folders around it stay
     work = pathlib.Path(tempfile.mkdtemp(prefix=".captionarr-restore-", dir=target.parent))
     try:
         (work / ASSETS).mkdir()
@@ -433,12 +447,17 @@ def apply(archive, target, *, allow_missing=False):
             os.fsync(handle.fileno())
         _fsync_tree(work / ASSETS)
         _fsync_tree(work)
-        if target.exists():
-            target.rmdir()
+        give(work, owner)
+        target.rmdir()
         os.replace(work, target)
+        if not kept:
+            give(new, owner)
         _fsync_dir(target.parent)
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
+        if not kept:
+            with contextlib.suppress(OSError):
+                target.rmdir()
         raise
     return {
         "target": str(target),

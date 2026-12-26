@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { get, type Choice, type Shares } from '../lib/api';
 	import { door, type No } from '../lib/door.svelte';
+	import { FILES } from '../lib/words';
 
 	const { onchange }: { onchange: () => void } = $props();
 	let choices = $state<Choice[] | null>(null);
@@ -16,6 +17,7 @@
 		if (!no) return '';
 		if (no.reason === 'password') return 'This is not the password. Nothing was changed.';
 		if (no.reason === 'wait') return `Too many tries. Try again in ${no.wait} ${no.wait === 1 ? 'second' : 'seconds'}.`;
+		if (no.reason === 'files') return FILES;
 		return 'That did not work. Nothing was changed.';
 	});
 

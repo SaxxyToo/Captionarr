@@ -23,7 +23,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
-from .private import AccessError, Refused, opened
+from .private import AccessError, Refused, opened, why
 from .record import Record
 
 NAME = "access.db"
@@ -287,7 +287,7 @@ def main(argv=None) -> int:
     try:
         code = Access(given.folder).reset()
     except (AccessError, OSError, sqlite3.Error) as error:
-        print(f"Nothing was changed: {error}", file=sys.stderr)
+        print(f"Nothing was changed: {why(error)}", file=sys.stderr)
         return 1
     print("The administrator is removed, everybody is signed out and sharing is off. The library is as it was.")
     print(f"Setup code, for one hour: {code}")

@@ -1,13 +1,14 @@
 """C42: the record of what was done with the login and with sharing. Everything here is made up."""
 
 import contextlib
+import os
 import pathlib
 import sqlite3
 import stat
 import tempfile
 from unittest import mock
 
-from captionarr import access, backup, record
+from captionarr import access, backup, private, record
 
 from captionarr.store import Store, StoreError
 from tests.test_access import GOOD, Case
@@ -67,8 +68,9 @@ class Lines(Case):
         token = self.ready()
         (self.folder / record.NAME).write_bytes(b"something else" * 100)
         for call in (lambda: self.access.sign_in(GOOD), self.access.reset, lambda: self.access.sign_out(token)):
-            with self.assertRaises(sqlite3.Error):
+            with self.assertRaises(sqlite3.Error) as no:
                 call()
+            self.assertEqual(private.why(no.exception), "record.db: file is not a database")
         self.assertIsNotNone(self.access.check(token))
         self.assertTrue(self.access.ready())
 
@@ -155,6 +157,49 @@ class Copy(Case):
         again = access.Access(self.other / "back", clock=lambda: self.now)
         self.assertFalse(again.ready())
         self.assertEqual([x.what for x in again.record.read().lines], ["set_up"])
+
+    def test_what_root_makes_goes_to_the_owner_of_the_folder_around_it(self):
+        owner, given = self.other.stat(), []
+
+        def note(place, user, group, **_):
+            given.append((user, group))
+
+        with mock.patch.object(os, "geteuid", return_value=0), mock.patch.object(os, "chown", note), \
+                mock.patch.object(os, "fchown", note):  # fmt: skip
+            backup.snapshot(self.store, self.other / "new" / "copy")
+            made = sum(1 for _ in (self.other / "new").rglob("*")) + 1
+            self.assertEqual(given, [(owner.st_uid, owner.st_gid)] * made)
+            given.clear()
+            backup.apply(self.other / "new" / "copy", self.other / "also" / "back")
+            made = sum(1 for _ in (self.other / "also").rglob("*")) + 1
+            self.assertEqual(given[-made:], [(owner.st_uid, owner.st_gid)] * made)
+            given.clear()
+            (self.other / "empty").mkdir()
+            backup.apply(self.other / "new" / "copy", self.other / "empty")
+            made = sum(1 for _ in (self.other / "empty").rglob("*")) + 1
+            self.assertEqual(given, [(owner.st_uid, owner.st_gid)] * made)
+        given.clear()
+        with mock.patch.object(os, "geteuid", return_value=1000), mock.patch.object(os, "chown", note), \
+                mock.patch.object(os, "fchown", note):  # fmt: skip
+            private.give(self.other, owner)
+        self.assertEqual(given, [])
+
+    def test_only_what_was_made_here_is_given_away(self):
+        (self.other / "mine").write_text("x")
+        os.link(self.other / "mine", self.other / "linked")
+        with mock.patch.object(os, "geteuid", return_value=0), mock.patch.object(os, "chown") as chown, \
+                mock.patch.object(os, "fchown") as fchown:  # fmt: skip
+            private.give(self.other, self.other.stat())
+            self.assertEqual((chown.call_count, fchown.call_count), (0, 1))
+            chown.reset_mock()
+            backup.snapshot(self.store, self.other / "copy")
+            self.assertEqual({c.args[0] for c in chown.call_args_list} & {"mine", "linked"}, set())
+
+    def test_a_restore_that_fails_leaves_no_folder(self):
+        backup.snapshot(self.store, self.other / "copy")
+        with mock.patch.object(backup.shutil, "copyfile", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            backup.apply(self.other / "copy", self.other / "back")
+        self.assertEqual([p.name for p in self.other.iterdir()], ["copy"])
 
     def test_a_changed_record_is_noticed(self):
         for name, change, problem in (

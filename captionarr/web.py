@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import pathlib
 import re
 import signal
@@ -31,6 +32,7 @@ from starlette.exceptions import HTTPException
 from . import demo, record, sharing, themes, views
 from .access import LONGEST, Access, AccessError, Refused, change_key, may_change
 from .migrations import MIGRATIONS
+from .private import why
 
 HOST = "127.0.0.1"
 PORT = 8686
@@ -175,7 +177,11 @@ class Guard:
                 message = {**message, "headers": [*rest, *SAFE]}
             await send(message)
 
-        if refusal := await asyncio.to_thread(self._refusal, scope):
+        try:
+            refusal = await asyncio.to_thread(self._refusal, scope)
+        except (AccessError, sqlite3.Error) as error:
+            return await _broken(error)(scope, receive, answer)
+        if refusal:
             return await _no(*refusal)(scope, receive, answer)
         return await self.app(scope, receive, answer)
 
@@ -183,6 +189,12 @@ class Guard:
 def _no(status: int, reason: str, wait: int = 0) -> JSONResponse:
     more = {"retry-after": str(wait)} if wait else None
     return JSONResponse({"reason": reason, "wait": wait}, status, headers=more)
+
+
+def _broken(error: Exception) -> JSONResponse:
+    """A file of ours cannot be read or written. The log says which one, the page only that."""
+    logging.getLogger("uvicorn.error").error("Refused, because a file cannot be used: %s", why(error))
+    return _no(503, "files")
 
 
 def _cookie(headers, wanted: str) -> str | None:
@@ -217,6 +229,11 @@ def make(folder, pages=PAGES, *, address: str | None = None, made_up: bool = Tru
     @app.exception_handler(HTTPException)
     def not_served(_, no: HTTPException):
         return JSONResponse({"reason": "request", "wait": 0}, no.status_code, headers=no.headers)
+
+    @app.exception_handler(sqlite3.Error)
+    @app.exception_handler(AccessError)
+    def not_kept(_, error: Exception):
+        return _broken(error)
 
     def cookie(request: Request, response: Response, token: str | None):
         name = request.state.cookie
@@ -390,7 +407,7 @@ def main(argv=None) -> int:
             app = make(folder, address=given.address, made_up=given.state is None)
             code = app.state.access.invite()
         except (AccessError, OSError, sqlite3.Error) as error:
-            print(f"The login cannot be used: {error}", file=sys.stderr)
+            print(f"The login cannot be used: {why(error)}", file=sys.stderr)
             return 1
         what = "Your library" if given.state else "Made-up data"
         print(f"{what} at http://{HOST}:{given.port}/ (stop with Ctrl+C)", flush=True)
