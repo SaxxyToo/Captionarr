@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import time
@@ -67,9 +69,12 @@ class Treatment:
     """How the sound is prepared before it is heard. An unset part means today's treatment: the centre for six
     channels or more, all channels mixed otherwise.
 
-    ``channel="all"`` is FFmpeg's default downmix of every channel into one (one of several possible mixes)."""
+    ``channel="all"`` is FFmpeg's default downmix of every channel into one (one of several possible mixes).
+    ``loudness`` is the target integrated loudness in LUFS; when set, one constant gain for the whole track brings
+    it to the target, capped so the measured true peak stays at least 1 dB below full scale. No limiter is used."""
 
     channel: str | None = None
+    loudness: float | None = None
 
     def channel_name(self, channels: int) -> str:
         if self.channel is None:
@@ -102,7 +107,7 @@ class Piece:
         return hashlib.sha256(self.samples).hexdigest()
 
 
-def _decode(video, seen: Observation, position: int, folder: str, channel: str) -> bytes:
+def _decode(video, seen: Observation, position: int, folder: str, channel: str, loudness: float | None = None) -> bytes:
     """The stream from its own start. A gap becomes silence, or every time after it would be wrong."""
     video, track = os.path.abspath(video), seen.audio[position]
     path = os.path.join(folder, "sound.raw")
@@ -121,11 +126,36 @@ def _decode(video, seen: Observation, position: int, folder: str, channel: str) 
         if done.returncode:
             raise Unusable("unreadable", "FFmpeg cannot decode this audio stream")
         samples = pathlib.Path(path).read_bytes()
+        if loudness is not None:
+            samples = _loudened(samples, path, loudness)
     except OSError as error:
         raise Unusable("unreadable", "the sound cannot be decoded") from error
     if abs(len(samples) / 2 / RATE - (track.end - track.start)) > GAP:
         raise Unusable("unreadable", "the decoded sound is not as long as the stream")
     return samples
+
+
+PEAK_CEILING = -1.0  # dB; a positive gain must leave the measured peak below this
+MEASURED = re.compile(r"Integrated loudness:\s*\n\s*I:\s*(-?[\d.]+) LUFS")
+PEAKED = re.compile(r"True peak:\s*\n\s*Peak:\s*(-?[\d.]+) dBFS")
+
+
+def _loudened(samples: bytes, path: str, target: float) -> bytes:
+    """One constant gain for the whole track to ``target`` LUFS, capped below full scale; no limiter."""
+    done = subprocess.run(
+        ["ffmpeg", "-v", "info", "-nostats", "-nostdin", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", path,
+         "-af", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True, stdin=subprocess.DEVNULL, check=False, text=True,
+    )  # fmt: skip
+    level, peak = MEASURED.search(done.stderr), PEAKED.search(done.stderr)
+    if done.returncode or not level or not peak:
+        raise Unusable("unreadable", "the loudness of the sound cannot be measured")
+    gain = min(target - float(level[1]), PEAK_CEILING - float(peak[1]))
+    if abs(gain) < 0.01:
+        return samples
+    factor = 10 ** (gain / 20)
+    values = array("h", samples)
+    return array("h", (max(-32768, min(32767, round(x * factor))) for x in values)).tobytes()
 
 
 def _cuts(samples: bytes) -> list[tuple[int, int]]:
@@ -161,6 +191,11 @@ def _asked(recognizer: Recognizer, seen: Observation, position: int, spans, trea
     channel = (treatment or Treatment()).channel_name(seen.audio[position].channels)
     cut = {"seconds": PIECE, "look": LOOK, "quiet": QUIET} if spans is None else {"spans": [list(s) for s in spans]}
     sound, settings = {"rate": RATE, "channel": channel, "gaps": "silence"}, {"pieces": cut}
+    if treatment is not None and treatment.loudness is not None:
+        target = treatment.loudness
+        if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target):
+            raise StoreError("the loudness target must be a finite number")
+        sound["loudness"] = {"target": float(target), "peak": PEAK_CEILING}
     reserved = sound.keys() | {"loudness"}  # loudness gets its key only when a treatment asks for it
     if reserved & asked.preprocessing.keys() or settings.keys() & asked.settings.keys():
         raise StoreError("a recogniser may not name what is done to the sound")  # one of the two would be lost
@@ -348,8 +383,9 @@ def transcribe(
         return heard[0]
     go_on()
     channel = (treatment or Treatment()).channel_name(seen.audio[position].channels)
+    loudness = None if treatment is None else treatment.loudness
     with tempfile.TemporaryDirectory(prefix="captionarr-") as folder:
-        samples = _decode(video, seen, position, folder, channel)
+        samples = _decode(video, seen, position, folder, channel, loudness)
     pieces = _pieces(samples, spans, seen.audio[position].start - seen.picture.start)
     run = None if fresh else _started(store, source, position, asked, pieces)
     if run is None:
