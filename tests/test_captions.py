@@ -206,7 +206,7 @@ class Reading(unittest.TestCase):
             done.returncode = done.returncode or int(args[0] == "ffmpeg")
             return done
 
-        with unittest.mock.patch.object(captions.subprocess, "run", stopped):
+        with unittest.mock.patch("captionarr.observe.subprocess.run", stopped):
             self.assertIsNone(captions.inside(self.video)[0].words)
 
     def test_an_episode_packaged_for_a_quality_test_is_processed(self):
