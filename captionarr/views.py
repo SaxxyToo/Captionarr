@@ -110,7 +110,10 @@ def newest(db) -> int:
 
 def _reason(evidence) -> str | None:
     """A worker may give anything as its reason. Only one plain word goes out."""
-    found = json.loads(evidence) if evidence else None
+    try:
+        found = json.loads(evidence) if evidence else None
+    except ValueError:
+        return "other"
     reason = found.get("reason") if isinstance(found, dict) else None
     if reason is None:
         return None

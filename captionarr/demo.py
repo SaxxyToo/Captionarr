@@ -76,7 +76,7 @@ def _episode(store, folder, n, title, season, episode, fate):
     if fate == "doubt":
         doubt = Doubt(1, 1, "a known mishearing", (Candidate("Orrin", "glossary"),))
         decisions = repair.settle(store, transcript, [doubt], None)
-    job("sidecar", transcript, ",".join(map(str, decisions)) or "as-heard")
+    job("subtitle", transcript, ",".join(map(str, decisions)) or "as-heard")
     claimed = claim()
     if fate == "held":
         jobs.fail(store, reason="unverified_delivery", **claimed)

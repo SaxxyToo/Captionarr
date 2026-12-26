@@ -37,6 +37,9 @@ it saw last, and every change of a job already has a rising number in the store.
 - Uvicorn believes a forwarded address from this computer by default. That is off, as
   [0010](0010-web-ui-threat-model.md) asks.
 
+- The pages need 6 packages to build and nothing when they run. [`package-lock.json`](../../web/package-lock.json) names
+  every one of them with its checksum.
+
 ## Rules until there is a login (C42)
 
 - The program serves a store that it makes up when it starts, and no option names another.
@@ -48,7 +51,8 @@ it saw last, and every change of a job already has a rising number in the store.
 
 A page without a login on a real library is the largest risk, so the rules above are code with tests and not advice. The
 packages need updates, more than none would. Speech, rendering, publication and the store do not know that the interface
-exists: remove `captionarr/web.py`, `captionarr/views.py`, `captionarr/demo.py`, `web/` and the requirements file, and
+exists: remove `captionarr/web.py`, `captionarr/views.py`, `captionarr/demo.py`, `captionarr/themes.py`,
+`captionarr/palettes`, `web/` and the requirements file, and
 everything else works as before. No data has to be moved.
 
 Look at this again if FastAPI's telemetry can no longer be turned off, or if the editor turns out not to need a program

@@ -50,5 +50,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/web"
           "$RUNNER_TEMP/web/bin/pip" install --quiet --requirement requirements-web.txt
           "$RUNNER_TEMP/web/bin/pip" freeze
+      - name: Check and build the pages
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm run build
       - name: Ask the addresses over a real connection
         run: '"$RUNNER_TEMP/web/bin/python" -B -m unittest discover -v -s web/tests'

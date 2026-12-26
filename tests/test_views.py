@@ -29,7 +29,7 @@ class Views(unittest.TestCase):
     def items(self):
         return {i.id: i for i in self.ask(views.library).items}
 
-    def again(self, item, action="sidecar"):
+    def again(self, item, action="subtitle"):
         """The same work is asked for once more."""
         last = next(j for j in self.ask(views.jobs).jobs if (j.item, j.action) == (item, action))
         wanted = jobs.get(self.store, last.id)["desired_revision"]
@@ -67,7 +67,7 @@ class Views(unittest.TestCase):
         self.assertEqual([p.kind for p in self.ask(views.review).places], ["doubt"])
 
     def test_two_outputs_of_one_text_have_the_same_places(self):
-        last = next(j for j in self.ask(views.jobs).jobs if (j.item, j.action) == (2, "sidecar"))
+        last = next(j for j in self.ask(views.jobs).jobs if (j.item, j.action) == (2, "subtitle"))
         wanted = jobs.get(self.store, last.id)["desired_revision"]
         jobs.enqueue(self.store, item=2, recording=last.recording, action="video", desired_revision=wanted)
         self.assertEqual((len(self.ask(views.review).places), self.items()[2].open), (2, 2))
@@ -88,6 +88,8 @@ class Views(unittest.TestCase):
                 got = jobs.claim(self.store, worker="w", lease=LONG)
             jobs.fail(self.store, job_id=got["id"], worker="w", attempt=got["attempt"], reason=reason)
             self.assertEqual(self.ask(views.review).held[0].reason, shown)
+        self.store.db.execute("UPDATE job SET evidence = '{' WHERE state = 'failed'")
+        self.assertEqual({j.reason for j in self.ask(views.review).held}, {"other"})
 
     def test_no_path_worker_or_stream_of_words_goes_out(self):
         said = json.dumps([dataclasses.asdict(self.ask(q)) for q in (views.jobs, views.library, views.review)])
