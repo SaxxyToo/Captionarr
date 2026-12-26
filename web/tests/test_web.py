@@ -1,0 +1,254 @@
+"""C40: the addresses of the web interface, asked over a real connection. Needs requirements-web.txt.
+
+    python3 -B -m unittest discover -s web/tests
+"""
+
+import contextlib
+import http.client
+import inspect
+import io
+import json
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+from captionarr import demo, jobs, views, web
+from captionarr.store import Store
+
+PAGES = ("/api/v1/jobs", "/api/v1/library", "/api/v1/review", "/api/v1/openapi.json")
+
+
+class Served(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        demo.fill(folder.name)
+        self.store = Store(folder.name)
+        self.addCleanup(self.store.close)
+        self.server = web.server(web.make(folder.name), 0)
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.thread.join, 10)
+        self.addCleanup(setattr, self.server, "should_exit", True)
+        end = time.monotonic() + 10
+        while not self.server.started:
+            self.assertLess(time.monotonic(), end, "the server did not start")
+            time.sleep(0.01)
+        self.bound = self.server.servers[0].sockets[0].getsockname()
+
+    def get(self, path, method="GET", **headers):
+        connection = http.client.HTTPConnection(*self.bound, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request(method, path, headers={k.replace("_", "-"): v for k, v in headers.items()})
+        return connection.getresponse()
+
+    def json(self, path):
+        with self.get(path) as answer:
+            self.assertEqual(answer.status, 200)
+            return json.load(answer)
+
+    @contextlib.contextmanager
+    def listening(self, after=0, **headers):
+        """Yields a function that reads the next event. Leaving is the lost connection."""
+        answer = self.get(f"/api/v1/events?after={after}", **headers)
+        self.assertEqual((answer.status, answer.headers.get_content_type()), (200, "text/event-stream"))
+
+        def following():
+            found = {}
+            while True:
+                line = answer.readline().decode().rstrip("\n")
+                if not line and "event" in found:
+                    return found["event"], int(found["id"]), json.loads(found["data"])
+                name, _, value = line.partition(": ")
+                found[name] = value
+
+        try:
+            yield following
+        finally:
+            answer.close()
+
+    def finish_one(self):
+        """One waiting piece of speech is done."""
+        got = jobs.claim(self.store, worker="w", lease=60)
+        jobs.complete(self.store, job_id=got["id"], worker="w", attempt=got["attempt"])
+        return got["id"]
+
+
+class Addresses(Served):
+    def test_the_answers_are_those_of_the_views(self):
+        self.assertEqual([i["state"] for i in self.json("/api/v1/library")["items"]][:4],
+                         ["idle", "idle", "attention", "working"])  # fmt: skip
+        self.assertEqual(self.json("/api/v1/review")["places"][0]["candidates"], ["Orrin"])
+        page = self.json("/api/v1/jobs?limit=2")
+        self.assertEqual((len(page["jobs"]), page["more"]), (2, True))
+        last = page["jobs"][-1]["id"]
+        self.assertLess(self.json(f"/api/v1/jobs?before={last}")["jobs"][0]["id"], last)
+
+    def test_a_title_that_looks_like_a_page_is_only_data(self):
+        with self.get("/api/v1/library") as answer:
+            self.assertEqual(answer.headers["content-type"], "application/json")
+            self.assertEqual(answer.headers["x-content-type-options"], "nosniff")
+            self.assertIn(demo.OTHER, [i["work"] for i in json.load(answer)["items"]])
+
+    def test_a_wrong_number_is_refused(self):
+        for query in ("limit=0", "limit=201", "before=-1", "before=x", f"before={2**63}"):
+            self.assertEqual(self.get(f"/api/v1/jobs?{query}").status, 422, query)
+
+    def test_nothing_can_be_changed(self):
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            for page in (*PAGES, "/api/v1/events"):
+                self.assertEqual(self.get(page, method).status, 405, (method, page))
+
+    def test_there_is_no_page_that_loads_something_from_elsewhere(self):
+        for page in ("/docs", "/redoc", "/docs/oauth2-redirect"):
+            self.assertEqual(self.get(page).status, 404)
+
+
+class Safety(Served):
+    def test_it_listens_on_this_computer_only(self):
+        self.assertEqual(self.bound[0], "127.0.0.1")
+        self.assertEqual(len(self.server.servers[0].sockets), 1)
+
+    def test_no_option_chooses_a_store_or_an_address(self):
+        self.assertEqual(re.findall(r'add_argument\("([^"]+)"', inspect.getsource(web.main)), ["--port"])
+        for option in ("--host", "--state", "folder"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                web.main([option, "x"])
+
+    def test_a_request_for_another_address_is_refused(self):
+        port = self.bound[1]
+        for page in (*PAGES, "/api/v1/events", "/nothing"):
+            for host in ("captions.example", f"captions.example:{port}", "127.0.0.1", f"127.0.0.1:{port + 1}", ""):
+                self.assertEqual(self.get(page, Host=host).status, 403, (page, host))
+        self.assertEqual(self.get(PAGES[0], Host=f"LocalHost:{port}").status, 200)
+
+    def test_a_forwarded_header_changes_nothing(self):
+        answer = self.get(PAGES[0], Host="captions.example", X_Forwarded_Host=f"127.0.0.1:{self.bound[1]}",
+                          X_Forwarded_For="127.0.0.1", Forwarded="host=127.0.0.1")  # fmt: skip
+        self.assertEqual(answer.status, 403)
+
+    def test_no_host_and_two_hosts_are_refused(self):
+        here = f"Host: 127.0.0.1:{self.bound[1]}\r\n"
+        for start, status in ((f"1.1\r\n{here}Host: captions.example", 400), ("1.0", 403)):
+            with socket.create_connection(self.bound, timeout=10) as raw:
+                raw.sendall(f"GET {PAGES[0]} HTTP/{start}\r\n\r\n".encode())
+                self.assertRegex(raw.recv(100).decode(), f"^HTTP/1.1 {status} ")
+
+    def test_another_page_in_the_browser_is_refused(self):
+        port = self.bound[1]
+        for origin in ("http://captions.example", "null", f"https://127.0.0.1:{port}", f"http://localhost:{port}", ""):
+            for page in (PAGES[0], "/api/v1/events"):
+                self.assertEqual(self.get(page, Origin=origin).status, 403, (page, origin))
+        self.assertEqual(self.get(PAGES[0], Origin=f"http://127.0.0.1:{port}").status, 200)
+
+    def test_every_answer_says_what_a_browser_may_do_with_it(self):
+        answers = [self.get(page) for page in (PAGES[0], "/nothing", "/api/v1/events")]
+        for answer in (*answers, self.get(PAGES[0], Host="x")):
+            for name, value in web.SAFE:
+                self.assertEqual(answer.headers.get_all(name.decode()), [value.decode()], answer.status)
+            self.assertNotIn("server", answer.headers)
+            self.assertNotIn("access-control-allow-origin", answer.headers)
+
+
+class Changes(Served):
+    def test_after_a_lost_connection_every_change_comes_once(self):
+        last = self.json("/api/v1/jobs")["last_event"]
+        self.store.db.execute("UPDATE job SET state = 'cancelled' WHERE state = 'paused'")
+        with self.listening(last) as following:
+            first = self.finish_one()
+            seen = [following()]  # claimed; the end of it is missed
+        ids = [self.enqueue(n) for n in range(3)]
+        for _ in ids:
+            self.finish_one()
+        with self.listening(last, Last_Event_ID=str(seen[-1][1])) as following:
+            while len([1 for _, _, c in seen if c["kind"] == "completed"]) < 4:
+                seen.append(following())
+        numbers = [n for _, n, _ in seen]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        self.assertEqual([c["job"]["id"] for _, _, c in seen if c["kind"] == "completed"], [first, *ids])
+        self.assertEqual({kind for kind, _, _ in seen}, {"change"})
+
+    def enqueue(self, n):
+        return jobs.enqueue(self.store, item=1, recording=1, action=f"made-up {n}", desired_revision="x")["id"]
+
+    def test_a_change_arrives_while_a_page_listens(self):
+        with self.listening(self.json("/api/v1/jobs")["last_event"]) as following:
+            time.sleep(web.EVERY * 1.2)
+            job = self.enqueue(1)
+            kind, _, change = following()
+        self.assertEqual((kind, change["kind"], change["job"]["id"]), ("change", "enqueued", job))
+
+    def test_more_changes_than_fit_in_one_answer_all_come(self):
+        last = self.json("/api/v1/jobs")["last_event"]
+        ids = [self.enqueue(n) for n in range(views.MOST + 5)]
+        with self.listening(last) as following:
+            self.assertEqual([following()[2]["job"]["id"] for _ in ids], ids)
+
+    def test_a_number_that_makes_no_sense_starts_again_at_the_newest(self):
+        last = self.json("/api/v1/jobs")["last_event"]
+        for number in ("999999", "x", "-3", "9" * 5000, "\u00b2".encode("latin-1")):
+            with self.listening(Last_Event_ID=number) as following:
+                self.assertEqual(following(), ("reset", last, {"last_event": last}))
+                job = self.enqueue(last)
+                kind, last, change = following()
+                self.assertEqual((kind, change["job"]["id"]), ("change", job))
+            jobs.cancel(self.store, job_id=job)
+            last = self.json("/api/v1/jobs")["last_event"]
+
+    def test_an_open_page_does_not_keep_the_program_alive(self):
+        with self.listening() as following:
+            following()
+            self.server.should_exit = True
+            with self.assertNoLogs("uvicorn.error", "ERROR"):
+                self.thread.join(4)
+            self.assertFalse(self.thread.is_alive())
+
+
+class Program(unittest.TestCase):
+    def test_it_starts_with_made_up_data_sends_no_telemetry_and_leaves_nothing(self):
+        with socket.socket() as free, socket.create_server(("127.0.0.1", 0)) as collector:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+            free.close()
+            with tempfile.TemporaryDirectory() as place:
+                there = f"http://127.0.0.1:{collector.getsockname()[1]}"
+                env = {**os.environ, "TMPDIR": place, "FASTAPI_OTEL_AUTO_CONFIGURE": "true",
+                       "OTEL_EXPORTER_OTLP_ENDPOINT": there}  # fmt: skip
+                program = subprocess.Popen(
+                    [sys.executable, "-B", "-m", "captionarr.web", "--port", str(port)],
+                    cwd=pathlib.Path(web.__file__).parents[1], env=env, text=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )  # fmt: skip
+                try:
+                    self.assertIn("Made-up data", program.stdout.readline())
+                    end = time.monotonic() + 15
+                    while True:
+                        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        try:
+                            connection.request("GET", "/api/v1/library")
+                            self.assertEqual(len(json.load(connection.getresponse())["items"]), len(demo.EPISODES))
+                            break
+                        except ConnectionRefusedError:
+                            self.assertLess(time.monotonic(), end)
+                            time.sleep(0.05)
+                        finally:
+                            connection.close()
+                finally:
+                    program.terminate()
+                    _, said = program.communicate(timeout=15)
+                self.assertEqual(said, "")
+                self.assertEqual(os.listdir(place), [])
+                collector.setblocking(False)
+                with self.assertRaises(BlockingIOError):
+                    collector.accept()
+
+
+if __name__ == "__main__":
+    unittest.main()

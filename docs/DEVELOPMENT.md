@@ -20,6 +20,14 @@ After links pass, the command discovers `test*.py` under the `tests` package and
 
 When given a base revision (`--base`, or `CHECK_CI_BASE` as the workflow does for pull requests), the check also compares the test module list with that revision. A module that disappeared fails unless the pull request title or body states its removal on a line of its own as `Removes test: tests/<name>.py` (or `Remove test: ...`); a mention in a sentence, command or list does not count. Editing the description does not start a new run, so push a commit after adding the line. Against a newer `next` than the branch contains, this also reports modules the branch lacks — merge `next` first. A revision that cannot be read fails the check.
 
+The tests of the web interface need packages, so they are not part of that command. Install [`requirements-web.txt`](../requirements-web.txt) in a virtual environment and run them from the repository root:
+
+```sh
+python3 -B -m unittest discover -s web/tests
+```
+
+The hosted run has a job of its own for them. What the interface may know is tested without any package in `tests/test_views.py`.
+
 The [GitHub workflow](../.github/workflows/synthetic.yml) runs the same command for pull requests into `next` and pushes to `next`. The runner checks out the event revision with full history, passes the pull request base SHA in `CHECK_CI_BASE`, and installs FFmpeg if missing before starting the local check. For a pull request, record the tested merge SHA and the reviewed head SHA separately. Review the logs for failures and skips. Recheck after changes. A local run alone cannot satisfy hosted checks or substitute for independent review.
 
 ## Evidence before merge

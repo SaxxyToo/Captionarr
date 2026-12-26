@@ -35,3 +35,20 @@ jobs:
         env:
           CHECK_CI_BASE: ${{ github.event.pull_request.base.sha }}
         run: python3 -B tools/check_ci.py
+
+  web:
+    name: Web interface
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the proposed merge or integrated revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install the optional packages of the web interface
+        run: |
+          python3 -m venv "$RUNNER_TEMP/web"
+          "$RUNNER_TEMP/web/bin/pip" install --quiet --requirement requirements-web.txt
+          "$RUNNER_TEMP/web/bin/pip" freeze
+      - name: Ask the addresses over a real connection
+        run: '"$RUNNER_TEMP/web/bin/python" -B -m unittest discover -v -s web/tests'

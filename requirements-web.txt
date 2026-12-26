@@ -1,0 +1,3 @@
+# Optional: the web interface (captionarr/web.py). FastAPI is under the MIT licence and Uvicorn under BSD-3-Clause.
+fastapi==0.168.5
+uvicorn==0.58.0
