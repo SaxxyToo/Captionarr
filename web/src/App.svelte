@@ -59,7 +59,7 @@
 		</div>
 	</header>
 	<main id="content" tabindex="-1" bind:this={main}>
-		<p class="made-up">Everything here is made up. Captionarr shows your own library once its login has been reviewed.</p>
+		{#if door.madeUp}<p class="made-up">Everything here is made up. Start Captionarr with <code>--state</code> to see your own library.</p>{/if}
 		<open.page />
 	</main>
 </div>

@@ -182,8 +182,8 @@ new folder.
 
 ## Run in a container
 
-The repository carries a `Dockerfile` with two targets — `cpu` (the default, and the last stage) and `gpu` — and
-a `compose.yaml`. No image is published yet, so build it from a clone. No model is in any image: models live in
+The repository carries a `Dockerfile` with three targets — `cpu` (the default, and the last stage), `gpu` and
+[`web`](#the-web-interface) — and a `compose.yaml`. No image is published yet, so build it from a clone. No model is in any image: models live in
 the `/models` volume, and `provision_model.py` is still the only code that uses the network.
 
 ```sh
@@ -199,7 +199,7 @@ with `CAPTIONARR_MODEL=large-v3-turbo` by default; set it to the model you provi
 `./models` read-only, `./config` writable and `./media` read-only (change these with `CAPTIONARR_MODELS`,
 `CAPTIONARR_CONFIG` and `CAPTIONARR_MEDIA`) and sets `network_mode: none`.
 
-There is no long-running application service yet — C40 owns the API and UI — so the container keeps a
+Nothing works through a library by itself yet, so the container keeps a
 `sleep infinity` command alive for the healthcheck and for `docker compose exec`:
 
 ```sh
@@ -220,8 +220,42 @@ come. The base image digest and the direct requirements are pinned; transitive p
 are not pinned yet.
 
 **What leaves the machine: nothing, until a provider is enabled.** The only network step on this page is
-`provision_model.py` fetching a model; the container runs with `network_mode: none`, and no telemetry, update
-check or remote call exists in the code. A remote speech provider (C61) is a separate, explicit opt-in and is off.
+`provision_model.py` fetching a model; the container that works on episodes runs with `network_mode: none`, and no
+telemetry, update check or remote call exists in the code. The container of the web interface needs a network to be
+reached. Nothing in its code connects to anywhere, but Docker does not prevent it. A remote speech provider (C61) is a separate, explicit opt-in and is off.
+
+## The web interface
+
+It shows a library and changes nothing in it. It is a container of its own, without media, models or speech, and it
+starts only when it is asked for:
+
+```sh
+docker compose --profile web up -d web
+docker compose logs web          # shows the setup code
+```
+
+Open <http://127.0.0.1:8686/> on the same computer, type the code and choose a password. A code works once and for an
+hour; `docker compose restart web` prints a new one until there is a password.
+
+- **Which library.** It shows `/config/state`. A run of `demonstrate_episode.py` keeps its library in a folder of its
+  own; for the example above, start with `CAPTIONARR_STATE=/config/run/state`. If the folder has no library, or one of
+  another version, the log says so and the container tries again.
+- **Its login** is `access.db` in the same folder. It is not in a backup, so set it up again after a restore.
+- **A forgotten password:** `docker compose exec web python3 -m captionarr.access /config/state reset` ends every
+  session and prints a new code.
+- **Another port:** `CAPTIONARR_WEB_PORT`.
+
+**From another device.** Do not take `127.0.0.1` out of `compose.yaml`: the password would then go through the network
+readable. Two ways are encrypted:
+
+- `ssh -L 8686:127.0.0.1:8686 SERVER`, and then the same address on the other device.
+- A proxy with HTTPS on the same computer that passes requests to `127.0.0.1:8686`. Name its address with
+  `--address=https://captions.example` in `compose.yaml`. The proxy has to pass on the `Host` that was asked for, as
+  Caddy does by itself; nginx needs `proxy_set_header Host $http_host;` and `proxy_buffering off;`. A proxy in another
+  container cannot reach `127.0.0.1` of the computer.
+
+Without a container: `pip install -r requirements-web.txt`, build the pages as [Development](DEVELOPMENT.md) says, and
+run `python3 -m captionarr.web --state FOLDER`.
 
 ## Where things live
 
@@ -230,6 +264,7 @@ check or remote call exists in the code. A remote speech provider (C61) is a sep
 | `models/<name>/` | what the publisher served, unchanged | only by `provision_model.py`, once, in full |
 | `models/<name>.json` | the record: repo, commit, digest, each file's size and hash | only by the provisioner |
 | `state/` | the database, the cache and the spending ledger | yes, throughout a run |
+| `state/access.db` | the login of the web interface, as hashes | only by the web interface |
 | the media folder | the episodes being read | never; media is opened for reading |
 
 ## Not here yet

@@ -42,6 +42,8 @@ it saw last, and every change of a job already has a rising number in the store.
 
 ## Rules until there is a login (C42)
 
+These held until 26 December 2026. [0014](0014-administrator-access.md) says what holds since then.
+
 - The program serves a store that it makes up when it starts, and no option names another.
 - It listens on 127.0.0.1 only, and no option changes that. The container does not start it.
 - Every request has to name this address in `Host`, and in `Origin` if there is one. There are no exceptions.

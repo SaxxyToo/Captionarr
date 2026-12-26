@@ -401,4 +401,5 @@ def apply(archive, target, *, allow_missing=False):
         "schema": manifest["database"]["schema"],
         "assets": restored_assets,
         "missing": omitted,
+        "administrator": "not in the backup: the web interface has to be set up again",
     }

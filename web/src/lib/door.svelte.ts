@@ -13,6 +13,7 @@ export interface No {
 
 class Way {
 	state: 'asking' | 'silent' | Door['state'] = $state('asking');
+	madeUp = $state(false);
 	#key: string | null = null;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -39,6 +40,7 @@ class Way {
 
 	#show(door: Door) {
 		this.#key = door.key;
+		this.madeUp = door.made_up;
 		if (door.state === this.state) return;
 		this.state = door.state;
 		if (door.state === 'in') live.start();

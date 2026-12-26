@@ -73,6 +73,7 @@ export interface Look {
 
 export interface Door {
 	state: 'setup' | 'sign_in' | 'in';
+	made_up: boolean;
 	key: string | null;
 }
 

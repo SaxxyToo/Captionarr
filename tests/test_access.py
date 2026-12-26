@@ -332,8 +332,18 @@ class File(Case):
         self.ready()
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         path.chmod(0o644)
-        with mock.patch.object(os, "chmod"), self.assertRaises(AccessError):  # a disk that ignores it
-            self.access.ready()
+        for effect in (None, PermissionError):  # a disk that ignores it, or that says so
+            with mock.patch.object(os, "chmod", side_effect=effect), self.assertRaises(AccessError):
+                self.access.ready()
+
+    def test_a_file_of_another_user_is_refused(self):
+        for me, fits in ((os.stat(self.folder / access.NAME).st_uid + 1, False), (0, True)):  # 0 reads everything
+            with mock.patch.object(os, "geteuid", return_value=me):
+                if fits:
+                    self.assertFalse(self.access.ready())
+                else:
+                    with self.assertRaisesRegex(AccessError, "another user"):
+                        self.access.ready()
 
     def test_a_link_is_not_followed(self):
         path = self.folder / access.NAME
