@@ -5,6 +5,8 @@ import io
 import os
 import pathlib
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -115,6 +117,23 @@ class Preview(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_tool(folders=False)
 
+    def test_a_name_that_is_not_text(self):
+        folder = os.fsencode(self.anime / SHOW)
+        for name in (b"A Door \xff\x1b[2J.mkv", "A Door ・ 1.mkv".encode()):
+            pathlib.Path(os.fsdecode(folder + b"/" + name)).write_bytes(b"x")
+        given = ["-B", tool.__file__, "--anime", str(self.anime), "--names", str(self.names)]
+        for encoding in ("utf-8", "ascii"):
+            environment = {**os.environ, "PYTHONIOENCODING": encoding}
+            done = subprocess.run([sys.executable, *given], capture_output=True, env=environment, check=False)
+            self.assertEqual((done.returncode, done.stderr), (0, b""))
+            self.assertIn(b"a a a a a/a a ??[0a.a", done.stdout)
+            self.assertIn(b"A Door", self.names.read_bytes())
+            self.names.unlink()
+
     def test_shapes(self):
-        for name, wanted in (("Größe_2/[Ab] x's 01v2.mkv", "a_0/[a] a 0a0.a"), ("灯台 - 第3話.mkv", "a - a0a.a")):
+        for name, wanted in (
+            ("Größe_2/[Ab] x's 01v2.mkv", "a_0/[a] a 0a0.a"),
+            ("Ame\u0301lie.mkv", "a.a"),
+            ("灯台 - 第3話.mkv", "a - a0a.a"),
+        ):
             self.assertEqual(tool.shape(name), wanted)

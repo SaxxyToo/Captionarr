@@ -20,6 +20,7 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
@@ -39,7 +40,9 @@ WORDS = {
 
 
 def shape(path: str) -> str:
-    """The form of a name without its words and numbers."""
+    """The form of a name without its words and numbers. What cannot be shown, such as a broken letter, is "?"."""
+    kinds = ((c, unicodedata.category(c)[0]) for c in unicodedata.normalize("NFD", path))
+    path = "".join("?" if kind == "C" else c for c, kind in kinds if kind != "M")  # an accent is no sign of its own
     return re.sub(r"[^\W\d_]+(?:['’][^\W\d_]+)*", "a", re.sub(r"\d+", "0", path))
 
 
@@ -52,6 +55,7 @@ def understood(folders, nfo: bool) -> dict:
         started = time.monotonic()
         swept = library.sweep(store, 0.0, told)
         took = time.monotonic() - started
+        # The sweep was at 0, so by now every file has settled and none is told to be still copying.
         why = {f.path: f.reason for f in library.files(store, library.SETTLED)}
         rows = store.db.execute(
             "SELECT f.path, f.show, f.season, f.episode, s.title, s.year, r.path AS top FROM file f"
@@ -148,10 +152,19 @@ def names(found: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def _write(path: str, text: str, folders) -> None:
+def _place(path: str, folders) -> str:
+    """Where the names go. Asked before the sweep, which can take long."""
     place = os.path.realpath(path)
     if any(os.path.commonpath([os.path.realpath(f), place]) == os.path.realpath(f) for f, _ in folders):
         raise StoreError("the file with the names must not lie in a library folder")
+    if os.path.lexists(place):
+        raise StoreError("the file for the names exists already")
+    if not os.path.isdir(os.path.dirname(place)):
+        raise StoreError("there is no folder for the file with the names")
+    return place
+
+
+def _write(place: str, text: str) -> None:
     try:
         with open(os.open(place, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
             file.write(text.encode("utf-8", "backslashreplace"))
@@ -170,13 +183,15 @@ def main(argv=None) -> int:
     if not folders:
         parser.error("name at least one folder with --anime or --mixed")
     try:
+        place = args.names and _place(args.names, folders)
         found = understood(folders, args.nfo)
-        if args.names:
-            _write(args.names, names(found), folders)
+        shown = sys.stdout.encoding or "utf-8"  # not every terminal knows every sign
+        print(summary(found).encode(shown, "backslashreplace").decode(shown))
+        if place:
+            _write(place, names(found))
     except (StoreError, OSError) as error:
         print(f"Stopped: {error.strerror if isinstance(error, OSError) else error}", file=sys.stderr)
         return 1
-    print(summary(found))
     return 0
 
 
