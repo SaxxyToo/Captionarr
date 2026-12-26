@@ -41,7 +41,8 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
   one of the settings that [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
   names. It takes 64 MiB. A higher cost is taken over at the next sign-in.
 - **Wrong passwords:** five are free. Then each try waits 1, 2, 4, 8, 16 and at most 30 seconds, for everybody together,
-  because an address can be forged. A try is counted before it is looked at. One password is computed at a time.
+  because an address can be forged. A try is counted before it is looked at. The server computes
+  one password at a time.
 - **A session** is 32 random bytes. Each has a key of its own that has to come along with a change. Sensitive changes
   ask for the password again after 10 minutes. A page that only listens does not keep its session open.
 - **`access.db`** stands beside `state.db` and holds hashes only. Its owner alone can read it. If a disk does not allow
@@ -54,13 +55,17 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
 - **Somebody who can reach the page and keeps guessing can keep the owner from signing in** for as long as they go on.
   Open sessions go on working. A proxy or a firewall is the remedy.
 - A simple password of 12 characters is accepted. There is no list of common passwords.
-- Whoever holds the cookie of a session is the administrator until it ends.
-- If the clock is set back by more than a minute, sessions and codes that then lie ahead of it end.
+- Whoever holds the cookie of a session is the administrator until it ends. A browser sends it to every program on the
+  same computer name, whatever the port, so another web program there could read it.
+- The cookie is not limited to HTTPS yet, because the pages can only be opened at `http://127.0.0.1`. This has to change
+  together with the setting for a proxy.
+- If the clock is set back by more than a minute, sessions and codes that then lie ahead of it end, and
+  the wait after wrong passwords ends too.
 
 ## Risk and going back
 
 A mistake here shows a private library to somebody else. So the pages keep showing made-up data until the whole login is
 built and reviewed by another kind of agent, and the owner agrees. The [rules of 0013](0013-web-interface.md) hold until
-then. Nothing uses `access.py` yet. Going back is deleting it and `access.db`; `state.db` does not change.
+then. Going back is removing `access.py`, its use in `web.py` and `access.db`; `state.db` does not change.
 
 Look at this again if there is ever more than one user, or if the pages are to be reachable from the internet.

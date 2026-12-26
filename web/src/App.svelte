@@ -1,8 +1,11 @@
 <script lang="ts">
+	import { door } from './lib/door.svelte';
 	import { live } from './lib/live.svelte';
 	import { route } from './lib/route.svelte';
+	import Access from './pages/Access.svelte';
 	import Appearance from './pages/Appearance.svelte';
 	import Dashboard from './pages/Dashboard.svelte';
+	import Door from './pages/Door.svelte';
 	import Library from './pages/Library.svelte';
 	import Review from './pages/Review.svelte';
 
@@ -12,18 +15,24 @@
 		{ path: '/review', name: 'Review', icon: 'M3 4h14v9.5h-7L6 17v-3.500H3ZM6.5 7.500h7M6.5 10.300h4', page: Review },
 		{ path: '/appearance', name: 'Appearance', icon: 'M10 3a7 7 0 1 0 0 14c1.5 0 1.7-1 1.2-2-.6-1.2.1-2.2 1.5-2.200H15a2 2 0 0 0 2-2C17 6.3 14 3 10 3ZM6.5 9.500h0M9 6.500h0M12.8 7h0', page: Appearance }
 	];
-	const open = $derived(PAGES.find((p) => p.path === route.path) ?? PAGES[0]!);
+	const ACCESS = { path: '/access', name: 'Access', page: Access };
+	const open = $derived([...PAGES, ACCESS].find((p) => p.path === route.path) ?? PAGES[0]!);
 	const waiting = $derived(live.held.length + live.places.length);
-	let main: HTMLElement;
+	let main: HTMLElement | undefined = $state();
 	function skip(event: MouseEvent) {
 		event.preventDefault(); // Safari would scroll there and leave the focus behind
-		main.focus();
+		main?.focus();
 	}
 	const LINK = { starting: 'Connecting', live: 'Up to date', lost: 'Connection lost. Trying again' };
 </script>
 
-<svelte:head><title>{open.name} · Captionarr</title></svelte:head>
+<svelte:head>{#if door.state === 'in'}<title>{open.name} · Captionarr</title>{/if}</svelte:head>
 
+{#if door.state === 'setup' || door.state === 'sign_in'}
+	{#key door.state}<Door first={door.state === 'setup'} />{/key}
+{:else if door.state === 'silent'}
+	<p class="silent" role="alert">Captionarr does not answer. Trying again.</p>
+{:else if door.state === 'in'}
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -- it only watches its links -->
 <div class="frame" onclick={route.follow}>
 	<a class="skip" href="#content" onclick={skip}>Skip to the content</a>
@@ -44,13 +53,17 @@
 				{/each}
 			</ul>
 		</nav>
-		<p class="link {live.link}" role="status"><i></i>{LINK[live.link]}</p>
+		<div class="foot">
+			<p class="link {live.link}" role="status"><i></i>{LINK[live.link]}</p>
+			<a href="/access" aria-current={open === ACCESS ? 'page' : undefined}>Access</a>
+		</div>
 	</header>
 	<main id="content" tabindex="-1" bind:this={main}>
-		<p class="made-up">Everything here is made up. Captionarr shows your own library once it has a login.</p>
+		<p class="made-up">Everything here is made up. Captionarr shows your own library once its login has been reviewed.</p>
 		<open.page />
 	</main>
 </div>
+{/if}
 
 <style>
 	.frame {
@@ -120,9 +133,26 @@
 		line-height: 1.5rem;
 		text-align: center;
 	}
-	.link {
+	.foot {
 		margin-top: auto;
 		padding: 0 0.7rem;
+	}
+	.foot a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		font-size: 0.85rem;
+		color: var(--soft);
+	}
+	.foot a[aria-current],
+	.foot a:hover {
+		color: var(--text);
+	}
+	.silent {
+		padding: clamp(2rem, 20vh, 12rem) 1rem;
+		text-align: center;
+	}
+	.link {
 		display: flex;
 		align-items: baseline;
 		gap: 0.55rem;
@@ -191,9 +221,14 @@
 			border-bottom: 1px solid var(--line);
 		}
 		.name,
-		.link {
+		.foot {
 			padding: 0;
 			margin: 0;
+		}
+		.foot {
+			display: flex;
+			align-items: center;
+			gap: 1rem;
 		}
 		nav {
 			position: fixed;

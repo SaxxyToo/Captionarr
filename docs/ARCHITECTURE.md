@@ -309,7 +309,7 @@ The option `--names` hears the episode once more with a list of names and passes
 
 ## The web interface (C40)
 
-[Decision 0013](decisions/0013-web-interface.md) chose FastAPI and Svelte. There are four pages to look at and nothing to change yet: dashboard, library, review and appearance. [`captionarr/views.py`](../captionarr/views.py) says what may be known about the store, needs no package and cannot write. [`captionarr/web.py`](../captionarr/web.py) serves that. There is no login yet, so it serves only the library that [`captionarr/demo.py`](../captionarr/demo.py) makes up, on this computer only:
+[Decision 0013](decisions/0013-web-interface.md) chose FastAPI and Svelte. There are four pages to look at, dashboard, library, review and appearance, and one to sign out. Nothing in the library can be changed yet. [`captionarr/views.py`](../captionarr/views.py) says what may be known about the store, needs no package and cannot write. [`captionarr/web.py`](../captionarr/web.py) serves that. Its [login](#administrator-access-c42) is not reviewed yet, so it serves only the library that [`captionarr/demo.py`](../captionarr/demo.py) makes up, on this computer only:
 
 ```sh
 pip install -r requirements-web.txt
@@ -326,6 +326,7 @@ Node.js 22.12 or newer is needed for the second line only. Without it the addres
 | `/api/v1/review` | Failed work that was not asked for again, and the places that [the check](#before-offering-ass-to-the-publisher-c24) marks |
 | `/api/v1/events` | Every change of a job once, as server-sent events |
 | `/api/v1/themes` | The themes, their creators and licences |
+| `/api/v1/access` | `setup`, `sign_in` or `in`, and the key for changes. `POST` to `/setup` or `/session` lets a person in, `DELETE` of `/session` or `/sessions` signs out |
 | `/api/v1/openapi.json` | The description of all of these |
 
 - **From a list to the changes.** Every list names its `last_event`. A page asks for `events?after=` that number and misses nothing in between. After a lost connection the browser sends the last number it saw. A change carries the job as it is now, so a page that replaces the job by its number never shows one twice.
@@ -337,10 +338,13 @@ Node.js 22.12 or newer is needed for the second line only. Without it the addres
 
 ## Administrator access (C42)
 
-[Decision 0014](decisions/0014-administrator-access.md) says who may open Captionarr. [`captionarr/access.py`](../captionarr/access.py) holds the setup code, the password and the sessions in `access.db`, beside `state.db` and outside every backup. **No page uses it yet**, so the interface still serves made-up data only.
+[Decision 0014](decisions/0014-administrator-access.md) says who may open Captionarr. [`captionarr/access.py`](../captionarr/access.py) holds the setup code, the password and the sessions in `access.db`, beside `state.db` and outside every backup. The interface asks for it, and still serves made-up data only.
 
 - `invite` and `set_up` make the one administrator. `sign_in` gives the secret of a session, and `check` says whether one is still good.
 - `prove` takes the password once more before a sensitive change, and `may_change` looks at the key that has to come along with any change.
+- **Every address needs a session** except those in `OPEN` in [`captionarr/web.py`](../captionarr/web.py): the empty page with its files, and the three ways in. A new address is closed from the start. The page itself holds nothing about the library; it asks for that after signing in.
+- A change needs the session, the `Origin` of the page and the key. What was typed never comes back in an answer, also not when it could not be read.
+- Opening a page, coming back to it and any change are a use of the session. Reading the lists again is none. An open page is told when its session ends, and it then forgets what it showed.
 - A refusal is `Refused` with one of a few fixed words and, if it helps, the seconds to wait. It never holds what was typed.
 
 ## Commit, interruption and restore

@@ -1,7 +1,7 @@
 // What the pages show, kept up to date by the changes that the server sends.
 
 import { SvelteMap } from 'svelte/reactivity';
-import { get, type Change, type Item, type Job, type Jobs, type Library, type Place, type Review } from './api';
+import { get, sayOut, type Change, type Item, type Job, type Jobs, type Library, type Place, type Review } from './api';
 
 const SOON = 250; // milliseconds. Several changes at once are one reason to read the lists again
 const AGAIN = 3000;
@@ -19,15 +19,39 @@ class Live {
 	#asked = 0;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#feed: EventSource | undefined;
+	#life = 0; // rises when a person signs out, and whatever began before then is dropped
 
 	async start() {
+		const life = this.#life;
 		try {
 			await this.#read(true);
-			this.#listen();
+			if (life === this.#life) this.#listen();
 		} catch {
-			this.link = 'lost';
-			setTimeout(() => this.start(), AGAIN);
+			if (life === this.#life) this.#later(() => this.start());
 		}
+	}
+
+	/** Forgets everything. Nothing of the library may stay on the page of a person who signed out. */
+	stop() {
+		this.#life++;
+		this.#asked++;
+		clearTimeout(this.#timer);
+		this.#feed?.close();
+		this.#feed = undefined;
+		this.items.clear();
+		this.jobs.clear();
+		this.held = [];
+		this.places = [];
+		this.moreToReview = this.loaded = false;
+		this.link = 'starting';
+	}
+
+	#later(then: () => void) {
+		const life = this.#life;
+		this.link = 'lost';
+		setTimeout(() => {
+			if (life === this.#life) then();
+		}, AGAIN);
 	}
 
 	/** Reads the lists. An answer that a later question has overtaken is dropped. */
@@ -60,9 +84,12 @@ class Live {
 	}
 
 	#soon() {
+		const life = this.#life;
 		clearTimeout(this.#timer);
 		this.#timer = setTimeout(() => {
-			this.#read(false).catch(() => this.#soon());
+			this.#read(false).catch(() => {
+				if (life === this.#life) this.#soon();
+			});
 		}, SOON);
 	}
 
@@ -84,11 +111,18 @@ class Live {
 			clearTimeout(this.#timer);
 			this.start();
 		});
+		feed.addEventListener('signed_out', () => {
+			feed.close();
+			sayOut();
+		});
 		feed.addEventListener('error', () => {
 			if (feed !== this.#feed) return;
 			this.link = 'lost';
-			// The browser tries again by itself, unless the server answered with something else.
-			if (feed.readyState === EventSource.CLOSED) setTimeout(() => this.#listen(), AGAIN);
+			// The browser tries again by itself, unless the server answered with something else. Then the session may
+			// have ended.
+			if (feed.readyState !== EventSource.CLOSED) return;
+			sayOut();
+			this.#later(() => this.#listen());
 		});
 	}
 }

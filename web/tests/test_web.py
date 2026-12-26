@@ -19,15 +19,22 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
-from captionarr import demo, jobs, themes, views, web
+from captionarr import access, demo, jobs, themes, views, web
 from captionarr.store import Store
 
+GOOD = "a made-up password"
 PAGES = ("/api/v1/jobs", "/api/v1/library", "/api/v1/review", "/api/v1/openapi.json")
 
 
 class Served(unittest.TestCase):
+    signed_in = True
+
     def setUp(self):
+        cheap = mock.patch.object(access, "COST", (2**4, 8, 1))
+        cheap.start()
+        self.addCleanup(cheap.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         demo.fill(folder.name)
@@ -43,15 +50,28 @@ class Served(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "the server did not start")
             time.sleep(0.01)
         self.bound = self.server.servers[0].sockets[0].getsockname()
+        self.access = self.server.config.app.state.access
+        self.token = self.access.set_up(self.access.invite(), GOOD) if self.signed_in else None
 
     def make(self, folder):
         return web.make(folder)
 
-    def get(self, path, method="GET", **headers):
+    def get(self, path, method="GET", body=None, **headers):
+        """With the session, if there is one. A header that is None is left out."""
         connection = http.client.HTTPConnection(*self.bound, timeout=10)
         self.addCleanup(connection.close)
-        connection.request(method, path, headers={k.replace("_", "-"): v for k, v in headers.items()})
+        headers = {k.replace("_", "-"): v for k, v in headers.items()}
+        if self.token:
+            headers = {"Cookie": f"{web.COOKIE}={self.token}", **headers}
+        connection.request(method, path, body, {k: v for k, v in headers.items() if v is not None})
         return connection.getresponse()
+
+    def change(self, path, method="POST", given=None, **headers):
+        """As a page of ours does it."""
+        usual = {"Origin": f"http://127.0.0.1:{self.bound[1]}", "Content_Type": "application/json"}
+        if self.token:
+            usual["X_Captionarr_Key"] = access.change_key(self.token)
+        return self.get(path, method, None if given is None else json.dumps(given), **{**usual, **headers})
 
     def json(self, path):
         with self.get(path) as answer:
@@ -69,7 +89,7 @@ class Served(unittest.TestCase):
             while True:
                 line = answer.readline().decode().rstrip("\n")
                 if not line and "event" in found:
-                    return found["event"], int(found["id"]), json.loads(found["data"])
+                    return found["event"], int(found.get("id", 0)), json.loads(found["data"])
                 name, _, value = line.partition(": ")
                 found[name] = value
 
@@ -108,11 +128,145 @@ class Addresses(Served):
     def test_nothing_can_be_changed(self):
         for method in ("POST", "PUT", "PATCH", "DELETE"):
             for page in (*PAGES, "/api/v1/events"):
-                self.assertEqual(self.get(page, method).status, 405, (method, page))
+                self.assertEqual(self.change(page, method).status, 405, (method, page))
 
     def test_there_is_no_page_that_loads_something_from_elsewhere(self):
         for page in ("/docs", "/redoc", "/docs/oauth2-redirect"):
             self.assertEqual(self.get(page).status, 404)
+
+
+class Closed(Served):
+    """Without a session."""
+
+    signed_in = False
+
+    def every_address(self):
+        for route in self.server.config.app.routes:
+            for method in getattr(route, "methods", None) or {"GET"}:
+                yield method, route.path
+
+    def test_every_address_but_the_way_in_says_nothing(self):
+        ways_in = {(m, p) for m, p in self.every_address() if (m, p) in web.OPEN}
+        shell = {"/", "/library", "/review", "/appearance", "/access", "/theme.js", "/icon.svg", "/themes.css"}
+        self.assertEqual(web.OPEN, {("GET", p) for p in (*shell, "/api/v1/access")} | {
+            ("POST", "/api/v1/access/setup"), ("POST", "/api/v1/access/session"),
+        })  # fmt: skip
+        others = {*self.every_address(), *(("GET", p) for p in ("/nothing", "/api/v1/", "//", "/API/v1/library"))}
+        for method, path in others - ways_in - {("HEAD", p) for p in shell}:
+            for cookie in (None, f"{web.COOKIE}=", f"{web.COOKIE}=x", "other=1"):
+                with self.change(path, method, Cookie=cookie) as answer:
+                    self.assertEqual(answer.status, 401, (method, path))
+                    if method != "HEAD":
+                        self.assertEqual(json.load(answer), {"reason": "session", "wait": 0})
+
+    def test_no_address_leads_to_a_reset(self):
+        self.assertNotIn(".reset(", inspect.getsource(web))
+
+    def test_a_new_address_is_closed_from_the_start(self):
+        self.server.config.app.add_api_route("/api/v1/new", lambda: "private")
+        self.assertEqual(self.get("/api/v1/new").status, 401)
+
+    def test_the_way_in_from_the_first_setup_to_the_end(self):
+        door = self.json(web.DOOR)
+        self.assertEqual(door, {"state": "setup", "key": None})
+        code = self.access.invite()
+        with self.change(web.SETUP, given={"code": "wrong", "password": GOOD}) as answer:
+            self.assertEqual((answer.status, json.load(answer)["reason"]), (403, "code"))
+        with self.change(web.SETUP, given={"code": code, "password": GOOD}) as answer:
+            self.assertEqual(answer.status, 200)
+            cookie, found = answer.headers["set-cookie"], json.load(answer)
+        first = re.match(rf"{web.COOKIE}=([\w-]{{43}}); ", cookie)[1]
+        self.assertEqual({p.lower() for p in cookie.split("; ")[1:]},
+                         {"httponly", "max-age=2592000", "path=/", "samesite=strict"})  # fmt: skip
+        self.assertEqual(found, {"state": "in", "key": access.change_key(first)})
+        self.assertEqual(self.change(web.SETUP, given={"code": code, "password": GOOD}).status, 409)
+        self.assertEqual(self.json(web.DOOR), {"state": "sign_in", "key": None})
+        self.token = first
+        self.assertEqual(self.json(web.DOOR), found)
+        self.assertEqual(self.get("/api/v1/library").status, 200)
+        with self.change(web.SESSION, given={"password": GOOD}) as answer:  # again, which ends the session before
+            second = re.match(rf"{web.COOKIE}=([\w-]+)", answer.headers["set-cookie"])[1]
+        self.assertEqual(self.get("/api/v1/library").status, 401)
+        self.token = second
+        with self.change(web.SESSION, "DELETE") as answer:
+            self.assertEqual(json.load(answer), {"state": "sign_in", "key": None})
+            self.assertRegex(answer.headers["set-cookie"], f'{web.COOKIE}="";.*Max-Age=0')
+        self.assertEqual(self.get("/api/v1/library").status, 401)
+
+    def test_wrong_passwords_have_to_wait(self):
+        self.access.set_up(self.access.invite(), GOOD)
+        for _ in range(access.FREE):
+            self.assertEqual(self.change(web.SESSION, given={"password": "wrong"}).status, 403)
+        with self.change(web.SESSION, given={"password": GOOD}) as answer:
+            self.assertEqual((answer.status, answer.headers["retry-after"]), (429, "1"))
+            self.assertEqual(json.load(answer), {"reason": "wait", "wait": 1})
+
+    def test_what_was_typed_never_comes_back(self):
+        code = self.access.invite()
+        typed = "typed-by-mistake"
+        for path, given in (
+            (web.SETUP, {"code": typed, "password": [typed]}),
+            (web.SETUP, {"code": code, "password": typed[:5]}),
+            (web.SESSION, {"password": {typed: typed}}),
+            (web.SESSION, {"passwort": typed}),
+            (web.SESSION, typed),
+            (web.SESSION, {"password": typed}),
+        ):
+            with self.change(path, given=given) as answer:
+                self.assertIn(answer.status, (403, 409, 422))
+                said = answer.read().decode() + str(answer.headers)
+                self.assertNotIn(typed[:5], said)
+                self.assertEqual(set(json.loads(said[: said.index("}") + 1])), {"reason", "wait"})
+        self.assertNotIn("private", repr(web.Entry("private")) + repr(web.Beginning("private", "private")))
+        self.assertNotIn("private", repr(web.Door("in", "private")))
+
+    def test_a_large_or_endless_request_is_not_read(self):
+        self.assertEqual(self.change(web.SESSION, given={"password": "x" * web.LARGEST}).status, 413)
+        for head, status in (("Transfer-Encoding: chunked", 411), ("Content-Length: 99999999999", 411)):
+            with socket.create_connection(self.bound, timeout=10) as raw:
+                here = f"127.0.0.1:{self.bound[1]}"
+                lines = (f"POST {web.SESSION} HTTP/1.1", f"Host: {here}", f"Origin: http://{here}", head, "", "")
+                raw.sendall("\r\n".join(lines).encode())
+                self.assertRegex(raw.recv(100).decode(), f"^HTTP/1.1 {status} ")
+
+
+class SignedIn(Served):
+    def test_a_change_needs_the_page_and_the_key(self):
+        other = access.change_key(self.access.sign_in(GOOD))
+        for wrong in ({"Origin": None}, {"Origin": "http://captions.example"}, {"X_Captionarr_Key": None},
+                      {"X_Captionarr_Key": other}, {"X_Captionarr_Key": ""}):  # fmt: skip
+            for path in (web.SESSION, web.SESSIONS):
+                self.assertEqual(self.change(path, "DELETE", **wrong).status, 403, wrong)
+        self.assertEqual(self.get("/api/v1/library").status, 200)
+
+    def test_signing_out_everywhere_ends_every_session_and_open_page(self):
+        here, there = self.token, self.access.sign_in(GOOD)
+        self.token = there
+        with self.listening(self.json("/api/v1/jobs")["last_event"], Cookie=f"{web.COOKIE}={here}") as following:
+            time.sleep(web.EVERY)
+            self.assertEqual(self.change(web.SESSIONS, "DELETE").status, 200)
+            began = time.monotonic()
+            self.assertEqual(following()[0], "signed_out")
+            self.assertLess(time.monotonic() - began, 5)
+        for self.token in (here, there):
+            for path in ("/api/v1/library", "/api/v1/events"):
+                self.assertEqual(self.get(path).status, 401)
+
+    def test_only_opening_a_page_and_changes_are_a_use(self):
+        week = 7 * access.DAY
+        began = time.time()
+        for path, status in (("/api/v1/library", 401), (web.DOOR, 200)):
+            self.token = self.access.sign_in(GOOD)
+            self.access.clock = lambda: began + week - 60
+            self.get(path).read()
+            self.access.clock = lambda: began + week + 60
+            self.assertEqual(self.get("/api/v1/library").status, status, path)
+            self.access.clock = time.time
+
+    def test_the_session_is_found_among_other_cookies(self):
+        ours = f"{web.COOKIE}={self.token}"
+        for cookie in (f"a=b; {ours}", f"{ours};c=d", f"x;{ours}", f"not{web.COOKIE}=x; {ours}"):
+            self.assertEqual(self.get("/api/v1/library", Cookie=cookie).status, 200)
 
 
 class Safety(Served):
@@ -208,7 +362,8 @@ class Pages(Served):
             name: re.findall(r"^\t(\w+):", body, re.M)
             for name, body in re.findall(r"export interface (\w+) \{\n(.*?)\n\}", source, re.S)
         }
-        kinds = (views.Job, views.Jobs, views.Item, views.Library, views.Place, views.Review, views.Change, web.Look)
+        kinds = (views.Job, views.Jobs, views.Item, views.Library, views.Place, views.Review, views.Change,
+                 web.Look, web.Door)  # fmt: skip
         self.assertEqual(written, {k.__name__: [f.name for f in dataclasses.fields(k)] for k in kinds})
 
 
@@ -310,11 +465,17 @@ class Program(unittest.TestCase):
                 )  # fmt: skip
                 try:
                     self.assertIn("Made-up data", program.stdout.readline())
+                    code = program.stdout.readline().split()[-1]
                     end = time.monotonic() + 15
                     while True:
                         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                         try:
-                            connection.request("GET", "/api/v1/library")
+                            here = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
+                            connection.request("POST", web.SETUP, json.dumps({"code": code, "password": GOOD}), here)
+                            with connection.getresponse() as answer:
+                                cookie = answer.headers["set-cookie"].split(";")[0]
+                                answer.read()
+                            connection.request("GET", "/api/v1/library", headers={"Cookie": cookie})
                             self.assertEqual(len(json.load(connection.getresponse())["items"]), len(demo.EPISODES))
                             break
                         except ConnectionRefusedError:

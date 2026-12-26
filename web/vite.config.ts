@@ -1,7 +1,7 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 
-const server = { target: 'http://127.0.0.1:8686', changeOrigin: true };
+const server = { target: 'http://127.0.0.1:8686', changeOrigin: true, headers: { origin: 'http://127.0.0.1:8686' } };
 
 export default defineConfig({
 	plugins: [svelte()],
