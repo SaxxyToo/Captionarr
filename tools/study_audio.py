@@ -221,7 +221,8 @@ def bootstrap_wer(pairs, seed=SEED, draws=10_000):
 
 
 def summarize(records, arm):
-    """Small counts-only totals for one arm over a list of episode records that hold it."""
+    """Small counts-only totals for one arm over a list of episode records that hold it.
+    Its starts are over that arm's own non-offset episodes and are not for comparing arms; use starts_share()."""
     rows = [r for r in records if arm in r]
     if not rows:
         return None
@@ -317,12 +318,14 @@ STOPS = {"d_vs_t": {"shows": 4, "episodes": 16}, "n_vs_t": {"shows": 8, "episode
 
 
 def starts_share(rows, arm):
-    """(starts near %, episodes left out): both arms' offset_ms must be zero."""
-    ok = [r for r in rows if r[arm]["agreement"].get("offset_ms") == 0
-          and (arm == "t" or r["t"]["agreement"].get("offset_ms") == 0)]
-    starts = sum(r[arm]["agreement"]["starts"] for r in ok)
-    near = sum(r[arm]["agreement"]["starts_near"] for r in ok)
-    return (None if not starts else round(100 * near / starts, 3)), len(rows) - len(ok)
+    """(candidate's and T's starts near %, episodes left out), over the same episodes: no offset in either arm."""
+    ok = [r for r in rows if r[arm]["agreement"]["offset_ms"] == 0 == r["t"]["agreement"]["offset_ms"]]
+
+    def near(a):
+        starts = sum(r[a]["agreement"]["starts"] for r in ok)
+        return None if not starts else round(100 * sum(r[a]["agreement"]["starts_near"] for r in ok) / starts, 3)
+
+    return near(arm), near("t"), len(rows) - len(ok)
 
 
 def judge(comp, candidate_start, today_start, shows, stops):
@@ -392,10 +395,8 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
         arms = {"t": summarize(kept, "t"), "t_d": summarize(kept_d, "t"),
                 "d": summarize(kept_d, "d"), "n": summarize(kept_n, "n")}
         result["arms"] = {k: v for k, v in arms.items() if v}
-        d_start, d_left = starts_share(kept_d, "d")
-        td_start, _ = starts_share(kept_d, "t")
-        n_start, n_left = starts_share(kept_n, "n")
-        tn_start, _ = starts_share(kept_n, "t")
+        d_start, td_start, d_left = starts_share(kept_d, "d")
+        n_start, tn_start, n_left = starts_share(kept_n, "n")
         result["comparisons"] = {
             "d_vs_t": {
                 "episodes": len(kept_d),
@@ -405,6 +406,7 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
                 "broken": sum(r["d_broken"] for r in kept_d),
                 "candidate_starts_near": d_start, "t_starts_near": td_start, "starts_left_out": d_left,
                 "nobody_words": sum(r.get("d_nobody", 0) for r in kept_d),
+                "t_nobody_words": sum(r.get("t_nobody", 0) for r in kept_d),
                 "seconds": round(sum(r.get("d_seconds", 0) for r in kept_d), 1),
                 "median_seconds": statistics.median([r["d_seconds"] for r in kept_d]) if kept_d else None,
             },
@@ -416,6 +418,7 @@ def run(manifest_path, model_folder, out_path, *, check_only=False, device="cuda
                 "broken": sum(r["n_broken"] for r in kept_n),
                 "candidate_starts_near": n_start, "t_starts_near": tn_start, "starts_left_out": n_left,
                 "nobody_words": sum(r.get("n_nobody", 0) for r in kept_n),
+                "t_nobody_words": sum(r.get("t_nobody", 0) for r in kept_n),
                 "seconds": round(sum(r.get("n_seconds", 0) for r in kept_n), 1),
                 "median_seconds": statistics.median([r["n_seconds"] for r in kept_n]) if kept_n else None,
             },

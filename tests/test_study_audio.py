@@ -117,6 +117,14 @@ class ScoreHelpersTest(unittest.TestCase):
         track = study_audio.reference_track(codecs.BOM_UTF8 + ass.encode("utf-8"), ["Dialogue"])
         self.assertEqual([w[1] for w in track.words], ["hello", "there"])
 
+    def test_starts_share_uses_the_same_episodes_for_both_arms(self):
+        def rec(offset_n, t_near):
+            return {"show": 1, "t": {"agreement": {"starts": 2, "starts_near": t_near, "offset_ms": 0}},
+                    "n": {"agreement": {"starts": 2, "starts_near": 1 if offset_n == 0 else 0, "offset_ms": offset_n}}}
+
+        rows = [rec(0, 1), rec(500, 0)]  # second episode has an offset in N only: both arms leave it out
+        self.assertEqual(study_audio.starts_share(rows, "n"), (50.0, 50.0, 1))
+
     def test_judge_applies_stop_rules_guard_and_benefit(self):
         comp = {"episodes": 20, "wer_delta_points": -0.5, "wer_ci95": [-0.9, -0.1], "fixed": 5, "broken": 0}
         out = study_audio.judge(comp, 90.7, 91.0, 5, study_audio.STOPS["d_vs_t"])
