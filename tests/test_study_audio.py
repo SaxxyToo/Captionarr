@@ -28,6 +28,7 @@ class ManifestTest(unittest.TestCase):
             for bad in (
                 {"id": "a"},
                 [{**manifest_episode(1, 1), "id": ""}],
+                [{**manifest_episode(1, 1), "id": "../escape"}],
                 [manifest_episode(1, 1), manifest_episode(1, 1)],
                 [{**manifest_episode(1, 1), "channels": True}],
             ):
@@ -91,12 +92,30 @@ class ScoreHelpersTest(unittest.TestCase):
         self.assertLess(unvoiced["agreement"]["starts_near"], unvoiced["agreement"]["starts"] // 4)
 
     def test_nobody_stretches_and_words_inside_them(self):
-        from types import SimpleNamespace
-        cards = [SimpleNamespace(start=1.0, end=2.0), SimpleNamespace(start=5.0, end=6.0)]
-        spans = study_audio.nobody_spans(cards, 10.0)
-        self.assertEqual(spans, [(2.5, 4.5), (6.5, 9.5)])
-        words = [Word("a", 3.5, 3.8), Word("b", 7.0, 7.2), Word("c", 4.7, 4.9)]
-        self.assertEqual(study_audio.words_in(words, spans), 2)
+        """Cards come from score_captions: start/end are milliseconds, not seconds."""
+        ass = (
+            "[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            "Dialogue: 0,0:00:01.00,0:00:06.80,Dialogue,,0,0,0,,Hello world\n"
+            "Dialogue: 0,0:00:08.00,0:00:09.00,Dialogue,,0,0,0,,Another line\n"
+        ).encode()
+        cards, _ = study_audio.scorer.read_cards(ass, None)
+        self.assertEqual((cards[0].start, cards[0].end), (1000, 6800))
+        spans = study_audio.nobody_spans(cards, 12.0)
+        self.assertEqual(spans, [(9.5, 11.5)])
+        words = [Word("a", 10.0, 10.3), Word("b", 9.2, 9.4), Word("c", 6.7, 6.75)]
+        self.assertEqual(study_audio.words_in(words, spans), 1)
+
+    def test_reference_track_reads_bom_and_keeps_named_styles(self):
+        import codecs
+        ass = (
+            "[Events]\n"
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            "Dialogue: 0,0:00:02.00,0:00:03.00,Dialogue,,0,0,0,,Hello there\n"
+            "Dialogue: 0,0:00:04.00,0:00:05.00,Signs,,0,0,0,,Open sign\n"
+        )
+        track = study_audio.reference_track(codecs.BOM_UTF8 + ass.encode("utf-8"), ["Dialogue"])
+        self.assertEqual([w[1] for w in track.words], ["hello", "there"])
 
     def test_judge_applies_stop_rules_guard_and_benefit(self):
         comp = {"episodes": 20, "wer_delta_points": -0.5, "wer_ci95": [-0.9, -0.1], "fixed": 5, "broken": 0}
@@ -109,6 +128,10 @@ class ScoreHelpersTest(unittest.TestCase):
         self.assertEqual(study_audio.judge({**comp, "wer_delta_points": 0.1, "wer_ci95": [-0.1, 0.3]},
                                            90.0, 91.0, 5, study_audio.STOPS["d_vs_t"])["outcome"],
                          "no measured benefit")
+        # A starts fall is reported as a regression; the rule does not make it a guard failure.
+        fell = study_audio.judge(comp, 88.0, 91.0, 5, study_audio.STOPS["d_vs_t"])
+        self.assertTrue(fell["starts_regression"])
+        self.assertEqual(fell["outcome"], "measured benefit")
 
     def test_bootstrap_interval_and_summary(self):
         pairs = [(1, 10, 100, 12, 100), (1, 8, 100, 9, 100), (2, 5, 100, 5, 100), (2, 6, 100, 7, 100)]

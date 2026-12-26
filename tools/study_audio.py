@@ -17,6 +17,7 @@ import math
 import os
 import pathlib
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -42,6 +43,7 @@ FIELDS = {
     "id": str, "show": int, "video": str, "stream": int, "channels": int,
     "reference": str, "styles": list, "fps": (int, float), "offset": bool,
 }
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def _digest(string: str) -> str:
@@ -73,7 +75,7 @@ def load_manifest(path):
                 raise InvalidInput("episode_field_type")
         if e["styles"] is not None and (not isinstance(e["styles"], list) or not all(isinstance(s, str) for s in e["styles"])):
             raise InvalidInput("episode_field_type")
-        if not e["id"] or not e["video"] or not e["reference"] or e["show"] < 1 or e["stream"] < 0 or e["channels"] < 1:
+        if not e["id"] or not ID.fullmatch(e["id"]) or e["id"] in {".", ".."} or not e["video"] or not e["reference"] or e["show"] < 1 or e["stream"] < 0 or e["channels"] < 1:
             raise InvalidInput("episode_field_value")
         if e["id"] in seen:
             raise InvalidInput("episode_id_repeated")
@@ -115,12 +117,21 @@ def audio_position(video, stream):
     return indices.index(stream)
 
 
-def reference_track(data: bytes):
+def reference_track(data: bytes, styles=None):
     """The fixed reference ASS file as a :class:`captions.Track` (words only, never printed)."""
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise InvalidInput("reference_unreadable") from error
+    if styles is not None:
+        kept = []
+        for line in text.splitlines():
+            if line.startswith("Dialogue:"):
+                fields = line[len("Dialogue:"):].split(",", 9)
+                if len(fields) == 10 and fields[3].strip() not in styles:
+                    continue
+            kept.append(line)
+        text = "\n".join(kept)
     return captions.Track("inside", 0, captions._shown(text, 0.0))
 
 
@@ -131,14 +142,16 @@ def candidate_ass(words, silence, fps, duration):
 
 
 def nobody_spans(cards, duration, least=2.0, trim=0.5):
-    """Reference stretches without a caption, at least ``least`` seconds, ``trim`` off both ends."""
+    """Reference stretches without a caption, at least ``least`` seconds, ``trim`` off both ends.
+    ``score_captions.Card`` start/end are integer milliseconds; duration and the trim are seconds."""
     spans, end = [], 0.0
     for card in sorted(cards, key=lambda c: (c.start, c.end)):
-        if card.start - end >= least:
-            a, b = end + trim, card.start - trim
+        start, stop = card.start / 1000.0, card.end / 1000.0
+        if start - end >= least:
+            a, b = end + trim, start - trim
             if b > a:
                 spans.append((a, b))
-        end = max(end, card.end)
+        end = max(end, stop)
     if duration - end >= least:
         a, b = end + trim, duration - trim
         if b > a:
@@ -215,9 +228,9 @@ def summarize(records, arm):
     words = {k: sum(r[arm]["words"][k] for r in rows) for k in ("reference", "wrong", "missing", "extra")}
     errors = words["wrong"] + words["missing"] + words["extra"]
     def timed(r):
-        if r[arm]["agreement"].get("offset_ms"):
+        if r[arm]["agreement"].get("offset_ms") != 0:
             return False
-        return arm == "t" or not r["t"]["agreement"].get("offset_ms")
+        return arm == "t" or r["t"]["agreement"].get("offset_ms") == 0
 
     started = [r for r in rows if timed(r)]
     agree = {k: sum(r[arm]["agreement"][k] for r in started) for k in ("starts", "starts_near", "ends", "ends_near")}
@@ -263,7 +276,7 @@ def run_episode(ep, d_ids, recognizer, *, check_only=False, go_on=lambda: None):
         duration = seen.picture.end - seen.picture.start
         reference = pathlib.Path(ep["reference"]).read_bytes()
         ref_digest = hashlib.sha256(reference).hexdigest()
-        track = reference_track(reference)
+        track = reference_track(reference, ep["styles"])
         cards, _ = scorer.read_cards(reference, ep["styles"])
         spans = nobody_spans(cards, duration)
         words, seconds, silence = hear(store, ep, position, seen, recognizer, None, go_on)
@@ -453,7 +466,11 @@ def main(argv=None):
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args(argv)
     if args.draw:
-        n_ids, d_ids = draw(load_manifest(args.manifest))
+        try:
+            n_ids, d_ids = draw(load_manifest(args.manifest))
+        except InvalidInput as error:
+            print(json.dumps({"error": str(error)}))
+            return 1
         print(json.dumps({"n": n_ids, "d": d_ids}))
         return 0
     if not args.model_folder or not args.out:
