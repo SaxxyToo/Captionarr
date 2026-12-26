@@ -77,6 +77,33 @@ export interface Door {
 	key: string | null;
 }
 
+export interface Choice {
+	id: string;
+	recipient: string;
+	purpose: string;
+	address: string;
+	sends: string;
+	allowed: boolean;
+}
+
+export interface Shares {
+	shares: Choice[];
+}
+
+export interface Line {
+	id: number;
+	at: number;
+	what: string;
+	who: string | null;
+	about: string | null;
+	result: 'done' | 'refused' | 'failed' | null;
+}
+
+export interface Lines {
+	more: boolean;
+	lines: Line[];
+}
+
 let signedOut = () => {};
 /** What to do when the server says that the session has ended. */
 export const onSignedOut = (then: () => void) => (signedOut = then);

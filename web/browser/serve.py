@@ -12,7 +12,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2]))
 
-from captionarr import access, demo, jobs, web  # noqa: E402
+from captionarr import access, demo, jobs, record, web  # noqa: E402
 from captionarr.store import Store  # noqa: E402
 
 access.COST = (2**10, 8, 1)  # nobody has to be kept out here
@@ -61,10 +61,15 @@ class Library:
         """Signs out everywhere, as another device would."""
         access.Access(self.folder).sign_out_everywhere()
 
+    def later(self):
+        """The password was typed long ago."""
+        self.server.config.app.state.access.clock = lambda: time.time() + access.PROVED + 1
+
     def restore(self):
         """Puts the library of the beginning back, as from a backup. The administrator stays."""
         self.stop()
-        shutil.copy(self.folder / access.NAME, self.old)
+        for name in (access.NAME, record.NAME):
+            shutil.copy(self.folder / name, self.old)
         shutil.rmtree(self.folder)
         shutil.copytree(self.old, self.folder)
         self.start()
@@ -75,6 +80,6 @@ with tempfile.TemporaryDirectory(prefix="captionarr-browser-") as root:
     print(library.port, library.secret, flush=True)
     for line in sys.stdin:
         {"start": library.start, "stop": library.stop, "add": library.add, "finish": library.finish,
-         "leave": library.leave, "restore": library.restore}[line.strip()]()  # fmt: skip
+         "leave": library.leave, "later": library.later, "restore": library.restore}[line.strip()]()  # fmt: skip
         print("done", flush=True)
     library.stop()

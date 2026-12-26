@@ -1,7 +1,8 @@
 """Who may open Captionarr: one administrator, a password and sessions. See decision 0014.
 
 Everything is in ``access.db`` beside ``state.db``, which only its owner can read. A backup does not take it along. It
-holds hashes only: whoever reads it finds no password, no setup code and nothing to sign in with.
+holds hashes and the permissions of sharing.py: whoever reads it finds no password, no setup code and nothing to sign in
+with. What is done here goes into the record first (record.py).
 
 ``python3 -m captionarr.access FOLDER reset`` is for a forgotten password. It ends every session, removes the
 administrator and prints a new setup code. The library stays as it is.
@@ -13,16 +14,17 @@ import argparse
 import contextlib
 import hashlib
 import hmac
-import os
 import pathlib
 import secrets
 import sqlite3
-import stat
 import sys
 import threading
 import time
 import unicodedata
 from dataclasses import dataclass
+
+from .private import AccessError, Refused, opened
+from .record import Record
 
 NAME = "access.db"
 LEAST, MOST = 12, 1024  # characters of a password
@@ -38,28 +40,16 @@ FREE = 5  # wrong passwords before the next try has to wait
 PAUSE = 30  # seconds, the longest wait
 ASTRAY = 60  # seconds that a clock may be set back without ending anything
 
-TABLES = (
-    "CREATE TABLE administrator (id INTEGER PRIMARY KEY CHECK (id = 1), salt BLOB NOT NULL, n INTEGER NOT NULL,"
-    " r INTEGER NOT NULL, p INTEGER NOT NULL, hash BLOB NOT NULL)",
-    "CREATE TABLE code (id INTEGER PRIMARY KEY CHECK (id = 1), hash BLOB NOT NULL, made REAL NOT NULL)",
-    "CREATE TABLE session (hash BLOB PRIMARY KEY, made REAL NOT NULL, used REAL NOT NULL, proved REAL NOT NULL)",
-    "CREATE TABLE misses (id INTEGER PRIMARY KEY CHECK (id = 1), number INTEGER NOT NULL, last REAL NOT NULL)",
+STEPS = (
+    (
+        "CREATE TABLE administrator (id INTEGER PRIMARY KEY CHECK (id = 1), salt BLOB NOT NULL, n INTEGER NOT NULL,"
+        " r INTEGER NOT NULL, p INTEGER NOT NULL, hash BLOB NOT NULL)",
+        "CREATE TABLE code (id INTEGER PRIMARY KEY CHECK (id = 1), hash BLOB NOT NULL, made REAL NOT NULL)",
+        "CREATE TABLE session (hash BLOB PRIMARY KEY, made REAL NOT NULL, used REAL NOT NULL, proved REAL NOT NULL)",
+        "CREATE TABLE misses (id INTEGER PRIMARY KEY CHECK (id = 1), number INTEGER NOT NULL, last REAL NOT NULL)",
+    ),
+    ("CREATE TABLE permission (id TEXT PRIMARY KEY, at REAL NOT NULL)",),
 )
-
-
-class AccessError(Exception):
-    """The file cannot be used safely."""
-
-
-class Refused(Exception):
-    """No, with a fixed word as the reason. Never holds what was typed.
-
-    ``code``: wrong, used or too old. ``short`` or ``long``: the new password. ``password``: wrong. ``wait``: not before
-    ``wait`` seconds. ``session``: not signed in. ``setup``: there is no administrator yet. ``done``: there is one."""
-
-    def __init__(self, reason: str, wait: int = 0):
-        super().__init__(reason)
-        self.reason, self.wait = reason, wait
 
 
 @dataclass(frozen=True)
@@ -81,6 +71,11 @@ def _slow(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
     return hashlib.scrypt(data, salt=salt, n=n, r=r, p=p, maxmem=256 * n * r, dklen=32)
 
 
+def label(token: str) -> str:
+    """A short name of a session for the record. The session cannot be found from it."""
+    return hashlib.sha256(b"label" + _digest(token)).hexdigest()[:6]
+
+
 def change_key(token: str) -> str:
     """What a page sends along with a change. Made from the session, and the session cannot be found from it."""
     return hmac.new(token.encode("utf-8", "surrogatepass"), b"change", hashlib.sha256).hexdigest()
@@ -94,45 +89,13 @@ class Access:
     def __init__(self, folder, clock=time.time):
         self.path = pathlib.Path(folder) / NAME
         self.clock = clock
+        self.record = Record(folder, clock)
         self._busy = threading.Lock()
         with self._open():
             pass
 
-    def _own(self) -> None:
-        """Makes sure of a plain file that only its owner can read."""
-        with contextlib.suppress(FileExistsError):
-            os.close(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
-        found = os.lstat(self.path)
-        if not stat.S_ISREG(found.st_mode):
-            raise AccessError(f"{NAME} is not a plain file")
-        if os.geteuid() not in (0, found.st_uid):  # whoever owns it could read it again after any change here
-            raise AccessError(f"{NAME} belongs to another user")
-        if stat.S_IMODE(found.st_mode) & 0o077:
-            with contextlib.suppress(OSError):
-                os.chmod(self.path, 0o600)
-            if stat.S_IMODE(os.lstat(self.path).st_mode) & 0o077:
-                raise AccessError(f"{NAME} can be read by others, and this disk does not let that be changed")
-
-    @contextlib.contextmanager
     def _open(self, write=False):
-        self._own()
-        db = sqlite3.connect(self.path, isolation_level=None, timeout=10)
-        try:
-            db.execute("PRAGMA synchronous = FULL")
-            db.execute("PRAGMA secure_delete = ON")
-            if (version := db.execute("PRAGMA user_version").fetchone()[0]) > 1:
-                raise AccessError(f"a newer Captionarr wrote {NAME}; nothing was changed")
-            if write or not version:
-                db.execute("BEGIN IMMEDIATE")
-            if not version and not db.execute("PRAGMA user_version").fetchone()[0]:
-                for table in TABLES:
-                    db.execute(table)
-                db.execute("PRAGMA user_version = 1")
-            yield db
-            if db.in_transaction:
-                db.execute("COMMIT")
-        finally:
-            db.close()  # takes back what was not committed
+        return opened(self.path, STEPS, write)
 
     def _within(self, then: float, span: float) -> bool:
         """A time ahead of the clock counts as over, so a clock that was wrong can neither lock nor open for long."""
@@ -179,13 +142,18 @@ class Access:
 
     def set_up(self, code: str, password: str) -> str:
         """Makes the administrator and signs in. The code is checked first, so nobody else learns anything."""
-        with self._open() as db:
-            self._check_code(db, code)
+        try:
+            with self._open() as db:
+                self._check_code(db, code)
+        except Refused as no:
+            if no.reason == "code":
+                self.record.refused("set_up")
+            raise
         if len(password) > MOST:
             raise Refused("long")
         if len(_plain(password)) < LEAST:
             raise Refused("short")
-        with self._alone():
+        with self._alone(), self.record.doing("set_up"):
             salt = secrets.token_bytes(16)
             made = _slow(password, salt, *COST)
             with self._open(write=True) as db:
@@ -195,17 +163,17 @@ class Access:
                 return self._new_session(db)
 
     def reset(self) -> str:
-        """Removes the administrator and every session. Returns a new setup code.
+        """Removes the administrator, every session and every permission to share. Returns a new setup code.
 
         For the command on the computer only. It asks nobody, so no address may lead here."""
-        with self._open(write=True) as db:
-            for table in ("administrator", "session", "misses"):
+        with self.record.doing("reset"), self._open(write=True) as db:
+            for table in ("administrator", "session", "misses", "permission"):
                 db.execute(f"DELETE FROM {table}")
             return self._new_code(db)
 
     # the password
 
-    def _check_password(self, password: str, then):
+    def _check_password(self, password: str, then, what: str, who: str | None = None):
         """Runs ``then(db)`` if the password is right, in the step that forgets the wrong ones.
 
         A try counts as wrong before it is looked at. So neither a crash nor a second process gives a free one."""
@@ -219,24 +187,25 @@ class Access:
                 if self._within(last, pause):
                     raise Refused("wait", max(1, min(pause, int(last + pause - self.clock()) + 1)))
                 db.execute("INSERT OR REPLACE INTO misses VALUES (1, ?, ?)", (number + 1, self.clock()))
-            *how, stored = row
-            if len(password) > MOST or not hmac.compare_digest(_slow(password, *how), stored):
-                raise Refused("password")
-            fresh = None
-            if tuple(how[1:]) != COST:
-                salt = secrets.token_bytes(16)
-                fresh = (salt, *COST, _slow(password, salt, *COST))
-            with self._open(write=True) as db:
-                if db.execute("SELECT hash FROM administrator").fetchone() != (stored,):  # reset in the meantime
+            with self.record.doing(what, who):
+                *how, stored = row
+                if len(password) > MOST or not hmac.compare_digest(_slow(password, *how), stored):
                     raise Refused("password")
-                if fresh:
-                    db.execute("UPDATE administrator SET salt = ?, n = ?, r = ?, p = ?, hash = ?", fresh)
-                db.execute("DELETE FROM misses")
-                return then(db)
+                fresh = None
+                if tuple(how[1:]) != COST:
+                    salt = secrets.token_bytes(16)
+                    fresh = (salt, *COST, _slow(password, salt, *COST))
+                with self._open(write=True) as db:
+                    if db.execute("SELECT hash FROM administrator").fetchone() != (stored,):  # reset in the meantime
+                        raise Refused("password")
+                    if fresh:
+                        db.execute("UPDATE administrator SET salt = ?, n = ?, r = ?, p = ?, hash = ?", fresh)
+                    db.execute("DELETE FROM misses")
+                    return then(db)
 
     def sign_in(self, password: str) -> str:
         """The secret of a new session, for the cookie. It is stored nowhere."""
-        return self._check_password(password, self._new_session)
+        return self._check_password(password, self._new_session, "sign_in")
 
     def prove(self, token: str, password: str) -> None:
         """The password once more, before a sensitive change."""
@@ -249,7 +218,7 @@ class Access:
 
         if self.check(token, use=False) is None:
             raise Refused("session")
-        self._check_password(password, then)
+        self._check_password(password, then, "prove", label(token))
 
     # sessions
 
@@ -276,12 +245,35 @@ class Access:
             return Session(proved=self._within(row[2], PROVED))
 
     def sign_out(self, token: str) -> None:
-        with self._open(write=True) as db:
+        with self.record.doing("sign_out", label(token)), self._open(write=True) as db:
             db.execute("DELETE FROM session WHERE hash = ?", (_digest(token),))
 
-    def sign_out_everywhere(self) -> None:
-        with self._open(write=True) as db:
+    def sign_out_everywhere(self, token: str | None = None) -> None:
+        who = label(token) if token else None
+        with self.record.doing("sign_out_everywhere", who), self._open(write=True) as db:
             db.execute("DELETE FROM session")
+
+    # permissions to share, for sharing.py
+
+    def permitted(self, share: str) -> bool:
+        with self._open() as db:
+            return db.execute("SELECT 1 FROM permission WHERE id = ?", (share,)).fetchone() is not None
+
+    def permit(self, token: str, share: str, about: str, allow: bool) -> None:
+        def fits(session):
+            if session is None:
+                raise Refused("session")
+            if allow and not self._within(session[2], PROVED):
+                raise Refused("proof")
+
+        with self._open() as db:
+            fits(self._session(db, token))
+        with self.record.doing("allow" if allow else "forbid", label(token), about), self._open(write=True) as db:
+            fits(self._session(db, token))  # it may have ended in the meantime
+            if allow:
+                db.execute("INSERT OR REPLACE INTO permission VALUES (?, ?)", (share, self.clock()))
+            else:
+                db.execute("DELETE FROM permission WHERE id = ?", (share,))
 
 
 def main(argv=None) -> int:
@@ -297,7 +289,7 @@ def main(argv=None) -> int:
     except (AccessError, OSError, sqlite3.Error) as error:
         print(f"Nothing was changed: {error}", file=sys.stderr)
         return 1
-    print("The administrator is removed and everybody is signed out. The library is as it was.")
+    print("The administrator is removed, everybody is signed out and sharing is off. The library is as it was.")
     print(f"Setup code, for one hour: {code}")
     return 0
 

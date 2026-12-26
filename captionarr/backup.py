@@ -2,8 +2,8 @@
 
 A snapshot is a directory with ``state.db`` (SQLite's own backup API, so it is
 consistent while the database is in use), every regular file under the store's
-``assets`` folder, and ``manifest.json`` holding digests, sizes and the schema
-version. Validation reads only the archive and never writes anywhere. Restoring
+``assets`` folder, ``record.db`` if there is one, and ``manifest.json`` holding
+digests, sizes and the schema version. Validation reads only the archive and never writes anywhere. Restoring
 requires an explicit ``apply`` into a clean target directory, never deletes the
 prior installation, and leaves the restored copy inactive until ``activate``
 so that no restored row can touch the live library by accident. Synthetic
@@ -28,6 +28,7 @@ FORMAT = 1
 DATABASE = "state.db"
 MANIFEST = "manifest.json"
 ASSETS = "assets"
+RECORD = "record.db"
 INACTIVE = "RESTORE_PENDING"
 
 
@@ -85,6 +86,38 @@ def _copy_database(store, database_path):
     finally:
         copy.close()
     return schema, tables
+
+
+def _copy_record(source, target):
+    """The record of the login and of sharing. The login itself (``access.db``) stays out of every backup."""
+    if source.is_symlink() or not source.is_file():
+        return None
+    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    try:
+        found = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+        copy = sqlite3.connect(target)
+        try:
+            found.backup(copy)
+            if _integrity(copy) != "ok":
+                raise StoreError("the record of the login is damaged")
+        finally:
+            copy.close()
+            found.close()
+    except sqlite3.Error as error:
+        raise StoreError("the record of the login cannot be read") from error
+    _fsync_file(target)
+    return {"sha256": digest_file(target), "bytes": target.stat().st_size}
+
+
+def _record_problem(archive, entry):
+    path = archive / RECORD
+    if entry is None:
+        return "record_unlisted" if path.exists() or path.is_symlink() else None
+    if not isinstance(entry, dict) or path.is_symlink() or not path.is_file():
+        return "record_entry"
+    if path.stat().st_size != entry.get("bytes") or digest_file(path) != entry.get("sha256"):
+        return "record_digest"
+    return None
 
 
 def _tables(db):
@@ -215,6 +248,8 @@ def snapshot(store, destination, now=None):
         },
         "assets": assets,
     }
+    if record := _copy_record(pathlib.Path(store.folder) / RECORD, target / RECORD):
+        manifest["record"] = record
     temporary = target / (MANIFEST + ".tmp")
     with open(temporary, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
@@ -283,6 +318,9 @@ def _validate(archive):
         report["problems"].append("manifest_mismatch")
     if schema > len(MIGRATIONS):
         report["problems"].append("schema_newer")
+
+    if problem := _record_problem(archive, manifest.get("record")):
+        report["problems"].append(problem)
 
     assets = manifest.get("assets")
     if not isinstance(assets, list):
@@ -364,6 +402,12 @@ def apply(archive, target, *, allow_missing=False):
         _fsync_file(work / DATABASE)
         if digest_file(work / DATABASE) != manifest["database"]["sha256"]:
             raise StoreError("the restored database copy does not match the manifest")
+        if manifest.get("record"):
+            os.close(os.open(work / RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            shutil.copyfile(archive / RECORD, work / RECORD)
+            _fsync_file(work / RECORD)
+            if digest_file(work / RECORD) != manifest["record"]["sha256"]:
+                raise StoreError("the restored record does not match the manifest")
         restored_assets = []
         omitted = []
         for entry in manifest["assets"]:
@@ -401,5 +445,5 @@ def apply(archive, target, *, allow_missing=False):
         "schema": manifest["database"]["schema"],
         "assets": restored_assets,
         "missing": omitted,
-        "administrator": "not in the backup: the web interface has to be set up again",
+        "administrator": "not in the backup: the web interface has to be set up again, and sharing is off",
     }

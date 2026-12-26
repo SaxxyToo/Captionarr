@@ -51,7 +51,8 @@ services:
     # gpus: all
     # (or the Unraid Nvidia-Driver plugin with --runtime=nvidia; keep network_mode: none)
 
-  # It never gets the media or the models. It only reads the library, but it writes its login beside it.
+  # It never gets the media or the models, only the config folder. It only reads the library, but it writes its
+  # login and its record beside it.
   web:
     profiles: ["web"]
     build:
@@ -77,7 +78,9 @@ services:
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: ["ALL"]
-    cap_add: ["DAC_OVERRIDE", "CHOWN"]   # the library may belong to another user of the host
+    # The library may belong to another user of the host. Without CHOWN, SQLite's files beside it would belong to
+    # root, and that user could no longer write to the library while the interface runs.
+    cap_add: ["DAC_OVERRIDE", "CHOWN"]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:${CAPTIONARR_WEB_PORT:-8686}/api/v1/access', timeout=5)"]

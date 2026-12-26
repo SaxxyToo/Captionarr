@@ -345,6 +345,21 @@ class File(Case):
                     with self.assertRaisesRegex(AccessError, "another user"):
                         self.access.ready()
 
+    def test_a_new_file_made_by_root_goes_to_the_owner_of_the_folder(self):
+        folder = self.folder.stat()
+        for me, effect, calls in ((0, None, 2), (0, PermissionError, 2), (folder.st_uid or 1000, None, 0)):
+            for name in (access.NAME, "record.db"):
+                (self.folder / name).unlink(missing_ok=True)
+            with mock.patch.object(os, "geteuid", return_value=me), \
+                    mock.patch.object(os, "fchown", side_effect=effect) as given:  # fmt: skip
+                if me and not folder.st_uid:  # the tests themselves run as root
+                    with self.assertRaises(AccessError):
+                        self.another()
+                else:
+                    self.another().reset()
+                    self.another().reset()  # what is there already keeps its owner
+            self.assertEqual([c.args[1:] for c in given.call_args_list], [(folder.st_uid, folder.st_gid)] * calls)
+
     def test_a_link_is_not_followed(self):
         path = self.folder / access.NAME
         path.rename(self.folder / "elsewhere")
@@ -363,7 +378,7 @@ class File(Case):
 
     def test_a_newer_file_is_left_alone(self):
         with contextlib.closing(sqlite3.connect(self.folder / access.NAME)) as db:
-            db.execute("PRAGMA user_version = 2")
+            db.execute("PRAGMA user_version = 99")
         before = (self.folder / access.NAME).read_bytes()
         with self.assertRaises(AccessError):
             self.another()
@@ -374,7 +389,8 @@ class File(Case):
         with tempfile.TemporaryDirectory() as other, Store(self.folder) as store:
             target = pathlib.Path(other).resolve() / "copy"
             backup.snapshot(store, target)
-            self.assertEqual({p.name for p in target.rglob("*") if p.is_file()}, {"state.db", "manifest.json"})
+            found = {p.name for p in target.rglob("*") if p.is_file()}
+            self.assertEqual(found, {"state.db", "manifest.json", "record.db"})
 
 
 class Command(Case):

@@ -1,6 +1,6 @@
 // Whether a person is signed in, and the ways in and out. captionarr/web.py decides; this only shows it.
 
-import { onSignedOut, type Door } from './api';
+import { onSignedOut, type Door, type Shares } from './api';
 import { live } from './live.svelte';
 
 const DOOR = '/api/v1/access';
@@ -47,20 +47,26 @@ class Way {
 		else live.stop();
 	}
 
-	setUp = (code: string, password: string) => this.#send('POST', 'setup', { code, password });
-	signIn = (password: string) => this.#send('POST', 'session', { password });
-	signOut = () => this.#send('DELETE', 'session');
-	signOutEverywhere = () => this.#send('DELETE', 'sessions');
+	#move = (method: string, what: string, body?: object) =>
+		this.#send<Door>(method, `${DOOR}/${what}`, (said) => this.#show(said), body);
+	setUp = (code: string, password: string) => this.#move('POST', 'setup', { code, password });
+	signIn = (password: string) => this.#move('POST', 'session', { password });
+	signOut = () => this.#move('DELETE', 'session');
+	signOutEverywhere = () => this.#move('DELETE', 'sessions');
+	/** The password once more, before a sensitive change. */
+	prove = (password: string) => this.#move('POST', 'proof', { password });
+	share = (id: string, allow: boolean, then: (now: Shares) => void) =>
+		this.#send('POST', '/api/v1/sharing', then, { id, allow });
 
 	/** Null if it worked. */
-	async #send(method: string, what: string, body?: object): Promise<No | null> {
+	async #send<T>(method: string, path: string, then: (said: T) => void, body?: object): Promise<No | null> {
 		const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 		if (this.#key) headers['X-Captionarr-Key'] = this.#key;
 		try {
-			const answer = await fetch(`${DOOR}/${what}`, { method, headers, body: body && JSON.stringify(body) });
+			const answer = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
 			const said = await answer.json();
 			if (answer.ok) {
-				this.#show(said);
+				then(said);
 				return null;
 			}
 			// Somebody was faster, or the session or its key is an old one. Then another page is the right one.

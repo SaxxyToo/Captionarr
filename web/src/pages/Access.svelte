@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { door, type No } from '../lib/door.svelte';
+	import Sharing from './Sharing.svelte';
+	import Trail from './Trail.svelte';
 
 	let no = $state<No | null>(null);
 	let busy = $state(false);
+	let changed = $state(0);
 
 	async function leave(how: () => Promise<No | null>) {
 		busy = true;
@@ -25,6 +28,9 @@
 	</li>
 </ul>
 <p class="said" role="alert">{no ? 'That did not work, and you are still signed in. Try again.' : ''}</p>
+
+<Sharing onchange={() => changed++} />
+<Trail {changed} />
 
 <style>
 	ul {

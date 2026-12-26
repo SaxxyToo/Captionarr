@@ -241,6 +241,8 @@ hour; `docker compose restart web` prints a new one until there is a password.
   own; for the example above, start with `CAPTIONARR_STATE=/config/run/state`. If the folder has no library, or one of
   another version, the log says so and the container tries again.
 - **Its login** is `access.db` in the same folder. It is not in a backup, so set it up again after a restore.
+- **What was done** with the login and with sharing is in `record.db`, and on the page Access. A backup takes it along.
+- **Sharing** with other services is off, and there is none to share with yet.
 - **A forgotten password:** `docker compose exec web python3 -m captionarr.access /config/state reset` ends every
   session and prints a new code.
 - **Another port:** `CAPTIONARR_WEB_PORT`.
@@ -250,7 +252,7 @@ readable. Two ways are encrypted:
 
 - `ssh -L 8686:127.0.0.1:8686 SERVER`, and then the same address on the other device.
 - A proxy with HTTPS on the same computer that passes requests to `127.0.0.1:8686`. Name its address with
-  `--address=https://captions.example` in `compose.yaml`. The proxy has to pass on the `Host` that was asked for, as
+  `--address=https://captions.example` in `compose.yaml`, with the port if the browser shows one. The proxy has to pass on the `Host` that was asked for, as
   Caddy does by itself; nginx needs `proxy_set_header Host $http_host;` and `proxy_buffering off;`. A proxy in another
   container cannot reach `127.0.0.1` of the computer.
 
@@ -264,7 +266,8 @@ run `python3 -m captionarr.web --state FOLDER`.
 | `models/<name>/` | what the publisher served, unchanged | only by `provision_model.py`, once, in full |
 | `models/<name>.json` | the record: repo, commit, digest, each file's size and hash | only by the provisioner |
 | `state/` | the database, the cache and the spending ledger | yes, throughout a run |
-| `state/access.db` | the login of the web interface, as hashes | only by the web interface |
+| `state/access.db` | the login of the web interface, as hashes, and what may be shared | only by the web interface |
+| `state/record.db` | what was done with the login and with sharing | only by the web interface, and lines are only added |
 | the media folder | the episodes being read | never; media is opened for reading |
 
 ## Not here yet

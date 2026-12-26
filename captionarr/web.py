@@ -18,7 +18,7 @@ import sys
 import tempfile
 from collections.abc import AsyncIterable
 from dataclasses import dataclass, field
-from typing import Annotated
+from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import FastAPI, Header, Query, Request
@@ -28,7 +28,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
-from . import demo, themes, views
+from . import demo, record, sharing, themes, views
 from .access import LONGEST, Access, AccessError, Refused, change_key, may_change
 from .migrations import MIGRATIONS
 
@@ -39,6 +39,7 @@ FILES = ("theme.js", "icon.svg")  # what the page names beside its assets
 PLACES = ("/", "/library", "/review", "/appearance", "/access")  # the pages. All of them are one file
 DOOR = "/api/v1/access"
 SETUP, SESSION, SESSIONS = f"{DOOR}/setup", f"{DOOR}/session", f"{DOOR}/sessions"
+PROOF = f"{DOOR}/proof"
 # What answers without a session, and nothing else does: the empty page with its files, and the way in.
 OPEN = {("GET", path) for path in (*PLACES, *(f"/{name}" for name in FILES), "/themes.css", DOOR)} | {
     ("POST", SETUP),
@@ -50,7 +51,7 @@ SAFE_COOKIE = "__Host-captionarr"  # with https. A browser then takes it from th
 KEY = b"x-captionarr-key"  # comes along with every change
 LARGEST = 16384  # bytes of a request
 STATUS = {"code": 403, "password": 403, "short": 422, "long": 422, "wait": 429, "session": 401, "setup": 409,
-          "done": 409}  # fmt: skip
+          "done": 409, "proof": 403, "share": 404, "permission": 403}  # fmt: skip
 EVERY = 1.0  # seconds between two looks at the store while a page listens
 SAFE = (
     (b"cache-control", b"no-store"),
@@ -63,6 +64,7 @@ SAFE = (
 QUIET = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False}
 
 Limit = Annotated[int, Query(ge=1, le=views.MOST)]
+What = Literal[*record.WHAT]
 Number = Annotated[int, Query(ge=0, le=2**63 - 1)]
 
 
@@ -90,6 +92,17 @@ class Door:
 @dataclass(frozen=True)
 class Entry:
     password: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Wish:
+    id: str
+    allow: bool
+
+
+@dataclass(frozen=True)
+class Shares:
+    shares: tuple[sharing.Choice, ...]
 
 
 @dataclass(frozen=True)
@@ -132,7 +145,7 @@ class Guard:
         known = bool(token) and self.access.check(token, use=False) is not None
         if known:
             state["token"] = token
-        file = method == "GET" and path.startswith(OPEN_FILES) and ".." not in path
+        file = method == "GET" and path.startswith(OPEN_FILES) and ".." not in path.split("/")
         if file or ("GET" if method == "HEAD" else method, path) in OPEN:
             change = False
         elif not known:
@@ -190,6 +203,7 @@ def make(folder, pages=PAGES, *, address: str | None = None, made_up: bool = Tru
     access = app.state.access = Access(folder)
     app.add_middleware(Guard, access=access, address=address)
     app.state.ending = lambda: False
+    shared = app.state.sharing = sharing.Sharing(access, demo.SHARES if made_up else sharing.KNOWN)
 
     @app.exception_handler(Refused)
     def refused(_, no: Refused):
@@ -241,9 +255,28 @@ def make(folder, pages=PAGES, *, address: str | None = None, made_up: bool = Tru
 
     @app.delete(SESSIONS)
     def sign_out_everywhere(request: Request, response: Response) -> Door:
-        access.sign_out_everywhere()
+        access.sign_out_everywhere(request.state.token)
         cookie(request, response, None)
         return Door("sign_in", made_up)
+
+    @app.post(PROOF)
+    def prove(given: Entry, request: Request) -> Door:
+        """The password once more. It holds for ten minutes."""
+        access.prove(request.state.token, given.password)
+        return Door("in", made_up, change_key(request.state.token))
+
+    @app.get("/api/v1/sharing")
+    def shares() -> Shares:
+        return Shares(shared.choices())
+
+    @app.post("/api/v1/sharing")
+    def share(given: Wish, request: Request) -> Shares:
+        shared.choose(request.state.token, given.id, given.allow)
+        return Shares(shared.choices())
+
+    @app.get("/api/v1/record")
+    def lines(before: Number | None = None, limit: Limit = record.MOST, what: What | None = None) -> record.Lines:
+        return access.record.read(before, limit, what)
 
     @app.get("/api/v1/jobs")
     def jobs(before: Number | None = None, limit: Limit = views.MOST) -> views.Jobs:
@@ -318,7 +351,7 @@ def server(app, port: int, host: str = HOST) -> uvicorn.Server:
 def _address(text: str) -> str:
     """``captions.example`` from ``https://captions.example``."""
     found = re.fullmatch(r"https://([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?)/?", text.lower())
-    if not found:
+    if not found or not 0 < int(text.rstrip("/").rpartition(":")[2] if found[1].count(":") else 443) < 65536:
         raise argparse.ArgumentTypeError("has to look like https://captions.example, without a path")
     return found[1].removesuffix(":443")
 

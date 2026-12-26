@@ -23,11 +23,11 @@ import time
 import unittest
 from unittest import mock
 
-from captionarr import access, demo, jobs, themes, views, web
+from captionarr import access, demo, jobs, record, sharing, themes, views, web
 from captionarr.store import Store
 
 GOOD = "a made-up password"
-PAGES = ("/api/v1/jobs", "/api/v1/library", "/api/v1/review", "/api/v1/openapi.json")
+PAGES = ("/api/v1/jobs", "/api/v1/library", "/api/v1/review", "/api/v1/record", "/api/v1/openapi.json")
 
 
 class Served(unittest.TestCase):
@@ -242,6 +242,43 @@ class Closed(Served):
 
 
 class SignedIn(Served):
+    def test_sharing_is_off_until_the_password_was_typed(self):
+        path, first = "/api/v1/sharing", self.json("/api/v1/sharing")["shares"]
+        self.assertEqual([s["allowed"] for s in first], [False, False])
+        wish = {"id": first[0]["id"], "allow": True}
+        now = time.time()
+        self.access.clock = lambda: now + access.PROVED + 1
+        for call, reason in (
+            (lambda: self.change(path, given=wish), "proof"),
+            (lambda: self.change(web.PROOF, given={"password": "wrong"}), "password"),
+            (lambda: self.change(path, given=wish), "proof"),
+            (lambda: self.change(path, given=wish, X_Captionarr_Key="wrong"), "key"),
+            (lambda: self.change(path, given={"id": "x", "allow": True}), "share"),
+        ):
+            with call() as answer:
+                self.assertEqual(json.load(answer)["reason"], reason)
+        self.assertEqual(self.json(path)["shares"], first)
+        self.assertEqual(self.change(web.PROOF, given={"password": GOOD}).status, 200)
+        with self.change(path, given=wish) as answer:
+            self.assertEqual([s["allowed"] for s in json.load(answer)["shares"]], [True, False])
+        self.access.clock = lambda: now + 2 * access.PROVED + 2
+        with self.change(path, given={**wish, "allow": False}) as answer:  # taking it back needs no password
+            self.assertEqual(json.load(answer)["shares"], first)
+
+    def test_the_record_can_be_read_and_not_changed(self):
+        self.change(web.PROOF, given={"password": "wrong"}).read()
+        self.change(web.PROOF, given={"password": GOOD}).read()
+        found = self.json("/api/v1/record")
+        who = access.label(self.token)
+        self.assertEqual([(x["what"], x["who"], x["result"]) for x in found["lines"]],
+                         [("prove", who, "done"), ("prove", who, "refused"), ("set_up", None, "done")])  # fmt: skip
+        self.assertEqual(self.json("/api/v1/record?limit=1")["more"], True)
+        self.assertEqual(len(self.json(f"/api/v1/record?before={found['lines'][0]['id']}")["lines"]), 2)
+        self.assertEqual([x["what"] for x in self.json("/api/v1/record?what=set_up")["lines"]], ["set_up"])
+        self.assertEqual(self.get("/api/v1/record?what=else").status, 422)
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            self.assertEqual(self.change("/api/v1/record", method).status, 405)
+
     def test_a_change_needs_the_page_and_the_key(self):
         other = access.change_key(self.access.sign_in(GOOD))
         for wrong in ({"Origin": None}, {"Origin": "http://captions.example"}, {"X_Captionarr_Key": None},
@@ -312,7 +349,8 @@ class Safety(Served):
         self.assertEqual(re.findall(r'add_argument\("([^"]+)"', inspect.getsource(web.main)),
                          ["--port", "--state", "--address", "--in-container"])  # fmt: skip
         for given in ("http://captions.example", "captions.example", "https://captions.example/x", "https://",
-                      "https://me:secret@captions.example", "https://captions.example?x", "https://a b"):  # fmt: skip
+                      "https://me:secret@captions.example", "https://captions.example?x", "https://a b", "https://a:0",
+                      "https://a:65536"):  # fmt: skip
             with self.assertRaises(argparse.ArgumentTypeError, msg=given):
                 web._address(given)
         for given, found in (("https://Captions.Example/", "captions.example"), ("https://c.example:443", "c.example"),
@@ -402,7 +440,7 @@ class Pages(Served):
             for name, body in re.findall(r"export interface (\w+) \{\n(.*?)\n\}", source, re.S)
         }
         kinds = (views.Job, views.Jobs, views.Item, views.Library, views.Place, views.Review, views.Change,
-                 web.Look, web.Door)  # fmt: skip
+                 web.Look, web.Door, sharing.Choice, web.Shares, record.Line, record.Lines)  # fmt: skip
         self.assertEqual(written, {k.__name__: [f.name for f in dataclasses.fields(k)] for k in kinds})
 
 
@@ -586,7 +624,8 @@ class Real(unittest.TestCase):
         self.assertNotIn("Setup code", self.start()[0])
         self.assertEqual(self.start("--in-container")[1][2], "0.0.0.0")
         self.assertEqual(self.start("--address", "https://captions.example")[1][2], "127.0.0.1")
-        self.assertEqual(files() - before, {access.NAME})
+        self.assertEqual(files() - before, {access.NAME, record.NAME})
+        self.assertEqual(app.state.sharing.known, ())  # nothing made up here
         self.assertEqual(views.ask(self.folder, lambda db: list(db.iterdump())), rows)
 
 
