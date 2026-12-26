@@ -279,6 +279,22 @@ class Speech(unittest.TestCase):
         self.assertEqual(speech.known(self.store, source, 0, seen, Tones(), treatment=speech.Treatment(channel="all")), down)
         self.assertEqual(speech.known(self.store, source, 0, seen, Tones()), today)
 
+    def test_loudness_treatment_gets_a_key_and_applies_one_gain(self):
+        plain = recognition.request_of(self.store, self.hear(Tones()))
+        self.assertNotIn("loudness", plain.preprocessing)
+        heard = self.hear(Tones(), treatment=speech.Treatment(loudness=-23.0))
+        req = recognition.request_of(self.store, heard)
+        self.assertEqual(req.preprocessing["loudness"], {"target": -23.0, "peak": -1.0})
+        with tempfile.TemporaryDirectory() as folder:
+            before = speech._decode(self.video, self.seen, 0, folder, "all")
+        with tempfile.TemporaryDirectory() as folder:
+            after = speech._decode(self.video, self.seen, 0, folder, "all", -23.0)
+        self.assertEqual(len(before), len(after))
+        self.assertNotEqual(before, after)
+        self.assertLessEqual(max(abs(x) for x in array.array("h", after)), 32767)
+        with self.assertRaisesRegex(StoreError, "loudness target"):
+            self.hear(Tones(), treatment=speech.Treatment(loudness=math.nan))
+
     def test_an_unknown_or_impossible_treatment_is_refused(self):
         before = self.count("run")
         for treatment in (speech.Treatment(channel="mono"), speech.Treatment(channel="centre")):
