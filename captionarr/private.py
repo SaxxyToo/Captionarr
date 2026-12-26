@@ -26,9 +26,19 @@ class Refused(Exception):
 
 
 def own(path) -> None:
-    """Makes sure of a plain file that only its owner can read."""
+    """Makes sure of a plain file that only its owner can read.
+
+    A container runs as root on the folder of somebody else. Then a new file goes to the owner of the folder, or that
+    person could neither back it up nor reset the login."""
     with contextlib.suppress(FileExistsError):
-        os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
+        new = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            if os.geteuid() == 0:
+                folder = os.stat(path.parent)
+                with contextlib.suppress(OSError):  # some disks have no owners
+                    os.fchown(new, folder.st_uid, folder.st_gid)
+        finally:
+            os.close(new)
     found = os.lstat(path)
     if not stat.S_ISREG(found.st_mode):
         raise AccessError(f"{path.name} is not a plain file")

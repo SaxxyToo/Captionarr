@@ -46,7 +46,8 @@ The core is [`captionarr/access.py`](../../captionarr/access.py), with nothing b
 - **A session** is 32 random bytes. Each has a key of its own that has to come along with a change. Sensitive changes
   ask for the password again after 10 minutes. A page that only listens does not keep its session open.
 - **`access.db`** stands beside `state.db` and holds hashes only. Its owner alone can read it. If a disk does not allow
-  that, or if the file belongs to another user, Captionarr refuses to use it. A backup leaves it out, so a restored
+  that, or if the file belongs to another user, Captionarr refuses to use it. If root makes it, as in the container, it
+  goes to the owner of the folder, who can then back it up and reset the login. A backup leaves it out, so a restored
   library needs a new setup, and the restore says so.
 - **Behind a proxy** its `https://` address is named at the start. Only this name and `127.0.0.1` are answered. The
   cookie there can only be sent with HTTPS, and has a name that no other computer name can set.
