@@ -1,6 +1,7 @@
 """The program for the test of signs in #195, on made-up lines and shares counted by hand."""
 
 import contextlib
+import hashlib
 import io
 import json
 import pathlib
@@ -139,6 +140,8 @@ class Scoring(unittest.TestCase):
             {**eyes, "pictures": [{"n": 0, "answer": ""}, *eyes["pictures"][1:]]},
             {**eyes, "lyrics": eyes["lyrics"][1:]},
             {**eyes, "pictures": [{"n": n, "answer": "held"} for n in range(3)]}, {**eyes, "more": []}, [],
+            {**eyes, "lyrics": ["held"] * 20}, {**eyes, "pictures": None},
+            {**eyes, "lyrics": [{**eyes["lyrics"][0], "answer": ["held"]}, *eyes["lyrics"][1:]]},
         )):  # fmt: skip
             path.write_text(json.dumps(change))
             with self.subTest(case=case), self.assertRaises(Refused):
@@ -150,6 +153,16 @@ class Scoring(unittest.TestCase):
             (self.folder / f"A1.{part}.json").unlink()
             with self.subTest(part), self.assertRaises(Refused):
                 score(self.folder)
+
+    def test_a_folder_of_an_older_version_is_refused(self):
+        self.episode("A1", {"sign": 5})
+        path = self.folder / "A1.key.json"
+        key = json.loads(path.read_text())
+        for name in ("second", "eyes", "lyrics", "pictures", "dialogue_same"):
+            path.write_text(json.dumps({k: v for k, v in key.items() if k != name}))
+            for command in (study_signs.count, score):
+                with self.subTest(name, command=command.__name__), self.assertRaisesRegex(Refused, "older version"):
+                    command(self.folder)
 
     def test_one_bad_show_fails_although_the_whole_is_fine(self):
         for n in range(20):
@@ -357,12 +370,21 @@ class WholeWay(unittest.TestCase):
                 self.assertEqual(command(*draws[:-1], "2"), 1)
             self.assertIn("kept an earlier subtitle", out.getvalue())
             silent = [s for s in steps[0] if s["step"] != "dialogue"]
-            for rows, said in ((silent, "does not say"), (steps[0], "not the one of this trace")):
+            wrong, word = root / "wrong.ass", demo.lines(demo.DUB)[0][3].split()[0].encode()
+            changed = made.read_bytes().replace(b"river", b"rover")
+            other_words = made.read_bytes().replace(word, b"Quite")  # the signs are where they were
+            self.assertNotIn(made.read_bytes(), (changed, other_words))
+            told = [{**s, "file": hashlib.sha256(changed).hexdigest()} if s["step"] == "dialogue" else s
+                    for s in steps[0]]  # fmt: skip
+            for rows, data, said in (
+                (silent, changed, "does not say"), (steps[0], changed, "not the one of this trace"),
+                (steps[0], other_words, "not the one of this trace"), (told, changed, "in another way"),
+            ):  # fmt: skip
                 trace(rows)
-                wrong = root / "wrong.ass"
-                wrong.write_bytes(made.read_bytes().replace(b"river", b"rover"))
+                wrong.write_bytes(data)
+                before = len(out.getvalue())
                 self.assertEqual(command("draw", root / "a.mkv", wrong, *draws[3:-1], "2"), 1)
-                self.assertIn(said, out.getvalue())
+                self.assertIn(said, out.getvalue()[before:])
             changed = [{**s, "same": False} if s["step"] == "dialogue" else s for s in steps[0]]
             trace(changed)
             self.assertEqual(command(*draws[:4], root / "changed", *draws[5:]), 0)

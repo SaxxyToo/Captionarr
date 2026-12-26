@@ -248,9 +248,9 @@ class Episode:
             publish.publish(self.store, job=job.id, destination=destination, data=data, **job.claim)
             if self.top is not None:  # signs may never change the dialogue, so the file is compared with one without
                 usual = [x for x in render.ass(cues).splitlines() if x.startswith(b"Dialogue:")]
-                there = pathlib.Path(destination).read_bytes().splitlines()
-                same = usual == [x for x in there if x.startswith(b"Dialogue: 0,")]
-                self.trace("dialogue", lines=len(usual), same=same)
+                there = pathlib.Path(destination).read_bytes()
+                same = usual == [x for x in there.splitlines() if x.startswith(b"Dialogue: 0,")]
+                self.trace("dialogue", lines=len(usual), same=same, file=hashlib.sha256(there).hexdigest())
         else:
             embed.embed(self.store, job=job.id, source=self.video, track=track, destination=destination,
                         ass_data=data, workspace=os.path.dirname(destination), **job.claim)  # fmt: skip

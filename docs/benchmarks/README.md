@@ -57,7 +57,8 @@ python3 tools/score_captions.py pool-names --cohort COHORT.json --max-show-loss 
 
 [`tools/study_signs.py`](../../tools/study_signs.py) belongs to part 3 of [#195](https://github.com/saxlabdev/Captionarr/issues/195) and holds its limits. Everything it writes holds subtitle text and is private. What `score` prints does not.
 
-- `draw` takes a video, and the subtitle and the trace of its run with `--signs`. It chooses the lines to judge, mixes them, and writes a sheet without the program's answer and a separate key. A trace of other lines or of another version of the reader is refused, and so is a subtitle that the trace does not fit.
+- `draw` takes a video, and the subtitle and the trace of its run with `--signs`. It chooses the lines to judge, mixes them, and writes a sheet without the program's answer and a separate key. A trace of other lines or of another version of the reader is refused, and so is any other subtitle than the one that this run published: the trace holds the digest of that file.
+- **An older folder cannot be scored.** `count` and `score` refuse one from before the second sheet and the comparison by eye.
 - **The judges are named before any sheet is answered.** Nobody who judges opens a key. The second judge gets only `*.second.json`, and never the first answers.
 - **Every episode counts once.** The key holds the fingerprint of the picture, which is not printed and not in the sheet. The same picture under a second name is refused by all three commands, and so is a key without one. The same episode encoded again has another fingerprint, so the list of episodes still has to be checked by hand.
 - `count` tells how many shows, episodes and lines of each kind there are, and what was left out for which reason. It needs no answers, so it can be posted before judging.

@@ -152,6 +152,8 @@ def _keys(folder) -> dict[str, dict]:
         raise Refused("a key does not say which picture it is for. Draw that episode again")
     if len(set(pictures)) < len(pictures):
         raise Refused("one episode is in this folder twice")
+    if not all({"second", "eyes", "lyrics", "pictures", "dialogue_same"} <= set(key) for key in keys.values()):
+        raise Refused("this folder was drawn by an older version. Draw its episodes again in a new one")
     return keys
 
 
@@ -182,10 +184,12 @@ def make(video, subtitle, trace, folder, show: str, episode: int) -> None:
         if ran["dialogue"] is None:
             raise Refused("the trace does not say whether the dialogue is as it was. Run this episode again")
         data = pathlib.Path(subtitle).read_bytes()
+        if ran["dialogue"].get("file") != hashlib.sha256(data).hexdigest():
+            raise Refused("the subtitle is not the one of this trace")
         cues = _cues(data)
         shown, why = signs.place(found.lines, cues, picture.end - picture.start)
         if signs.ass(cues, shown) != data or Counter(f"{c.what}_{c.reason}" for c in why) != changes:
-            raise Refused("the subtitle is not the one of this trace")
+            raise Refused("this version places the signs in another way than the trace tells")
         eyes = by_eye(found.lines, cues, shown, why, name)
     same = not ran["dialogue"] or ran["dialogue"]["same"] is True
     key |= {
@@ -251,10 +255,12 @@ def _judged(key, sheet) -> dict:
 
 def _seen(key, eyes) -> Counter:
     """The answers of whoever compared by eye. Every one of them is needed."""
-    if not isinstance(eyes, dict) or set(eyes) != {"lyrics", "pictures"} or _asked(eyes) != key["eyes"]:
+    whole = isinstance(eyes, dict) and set(eyes) == {"lyrics", "pictures"}
+    whole = whole and all(isinstance(rows, list) and all(isinstance(x, dict) for x in rows) for rows in eyes.values())
+    if not whole or _asked(eyes) != key["eyes"]:
         raise Refused("what was compared by eye does not belong to its key")
     answers = {part: [row.get("answer") for row in eyes[part]] for part in eyes}
-    if not set(answers["lyrics"]) <= set(HELD) or not set(answers["pictures"]) <= set(FINE):
+    if any(x not in HELD for x in answers["lyrics"]) or any(x not in FINE for x in answers["pictures"]):
         raise Refused("a lyric or a picture has no answer, or one that is not known")
     return Counter(
         lyrics=len(eyes["lyrics"]), not_held=answers["lyrics"].count(HELD[1]),
@@ -316,7 +322,8 @@ def score(folder) -> dict:
         spread[measure] = [values[int(len(values) * q)] for q in (0.025, 0.975)] if values else None
     by_show = {n: _shares(shows[n]) for n in names}
     worst = max((s["spoken_at_the_top"] or 0 for s in by_show.values()), default=0)
-    spoken, found, no_place, not_held = shares.values()
+    spoken, found = shares["spoken_at_the_top"], shares["found"]
+    no_place, not_held = shares["without_a_place"], shares["not_in_the_dialogue"]
     limits = {
         "spoken_at_the_top": spoken is not None and spoken <= SPOKEN and worst <= SPOKEN_SHOW,
         "found": found is not None and found >= FOUND,
