@@ -25,6 +25,7 @@ READ = {  # path below the library folder: year, season, episode
     f"{SHOW}/Season 00/{SHOW} - S00E03.mkv": (None, 0, "3"),
     f"{SHOW}/Specials/{SHOW} - OVA 1.mkv": (None, 0, "OVA 1"),
     f"{SHOW}/[Group] {SHOW} - OVA - 02 [BD].mkv": (None, 0, "OVA 2"),
+    f"{SHOW}/Season 2/OVA 2.mkv": (None, 2, "OVA 2"),
     f"{SHOW}/{SHOW} ONA 3.mkv": (None, 0, "ONA 3"),
     f"{SHOW}/{SHOW} SP1.mkv": (None, 0, "SP 1"),
     f"{SHOW}/[Group] {SHOW} - 05v2 [1080p][ABCD1234].mkv": (None, None, "5"),
@@ -90,6 +91,10 @@ class Names(unittest.TestCase):
             f"{SHOW}/Season 1/{SHOW} - S01E01 - The Interview.mkv": False,
             f"{SHOW}/Season 1/x.S01E01.The.Interview.mkv": False,
             f"{SHOW}/Season 1/x.s01e01.sample.mkv": True,
+            f"{SHOW}/Season 1/x - S01E02 - sample.mkv": True,
+            f"{SHOW}/Season 1/x - S01E02 - Trailer.mkv": True,
+            f"{SHOW}/Season 1/sample-x.s01e02.mkv": True,
+            f"{SHOW}/Season 1/x - S01E02 - A Free Sample.mkv": False,
             "Other/Season 1/Other - S01E01.mkv": False,  # a show may be called like this
         }.items():
             self.assertEqual(naming.is_extra(pathlib.PurePath(path).parts), extra, path)

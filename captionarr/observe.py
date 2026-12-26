@@ -8,10 +8,12 @@ words. When the packets play is kept beside the fingerprint, because the same so
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -19,6 +21,9 @@ from .languages import language
 
 # The picture may end a little before the end the file claims, which is that of its longest picture or sound.
 SHORT_SECONDS, SHORT_SHARE = 5.0, 0.02
+# A damaged file can hold FFmpeg up for ever. Reading one gets this long, and a second for every MiB, which is far more
+# than a slow network drive takes.
+PATIENCE, SLOWEST = 120.0, 1 << 20
 MARK_EVERY = 100  # packets, a few seconds of sound or picture
 NO_TIME = -(2**62)  # FFmpeg writes a number far below this for "no time"
 
@@ -68,14 +73,49 @@ def _picture_rate(stream: dict) -> float | None:
     return rate if rate > 0 else None
 
 
+def patience(video) -> float:
+    try:
+        return PATIENCE + os.stat(video).st_size / SLOWEST
+    except OSError:  # FFmpeg says that itself
+        return PATIENCE
+
+
+def run(args: list[str], video) -> subprocess.CompletedProcess:
+    """Runs FFmpeg or FFprobe on this file, and stops it if it takes too long."""
+    limit = patience(video)
+    try:
+        return subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False, timeout=limit)
+    except subprocess.TimeoutExpired:
+        pass  # not kept as the cause, because it holds the path
+    raise Unusable("too_slow", "reading this file took too long")
+
+
 def _probe(video) -> dict:
     show = "format=format_name,duration,start_time:stream=codec_type,channels,avg_frame_rate,start_time,duration:stream_tags"
     show += ":stream_disposition=attached_pic,default,comment,visual_impaired,descriptions"
     args = ["ffprobe", "-v", "error", "-show_entries", show, "-of", "json", video]
-    done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    done = run(args, video)
     if done.returncode:
         raise Unusable("unreadable", "FFprobe cannot read this file")
     return json.loads(done.stdout)
+
+
+@contextlib.contextmanager
+def _stopped_after(seconds: float, running: subprocess.Popen):
+    """Stops a program whose output is read as it comes. The event tells whether that happened."""
+    late = threading.Event()
+
+    def stop():
+        late.set()
+        running.kill()
+
+    timer = threading.Timer(seconds, stop)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield late
+    finally:
+        timer.cancel()
 
 
 def _packets(video, count: int) -> list[Stream]:
@@ -89,10 +129,14 @@ def _packets(video, count: int) -> list[Stream]:
     end: list = [None] * len(base)
     marks: list = [[] for _ in base]
     count_of = [0] * len(base)
-    with subprocess.Popen(
-        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
-    ) as run:
-        for line in run.stdout:
+    limit = patience(video)
+    with (
+        subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+        ) as reading,
+        _stopped_after(limit, reading) as late,
+    ):
+        for line in reading.stdout:
             if line.startswith("#tb "):
                 n, _, value = line[4:].partition(":")
                 base[int(n)] = Fraction(value.strip())
@@ -109,7 +153,9 @@ def _packets(video, count: int) -> list[Stream]:
                     marks[n].append(pts)
                 start[n] = pts if start[n] is None else min(start[n], pts)
                 end[n] = pts + length if end[n] is None else max(end[n], pts + length)
-    if run.returncode:
+    if late.is_set() and reading.returncode:
+        raise Unusable("too_slow", "reading this file took too long")
+    if reading.returncode:
         raise Unusable("unreadable", "FFmpeg cannot read this file to its end")
     if None in start:
         raise Unusable("incomplete_video", "a stream of this file is still empty")

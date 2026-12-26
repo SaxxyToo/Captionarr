@@ -61,7 +61,8 @@ Later records refer to a **recording**, never to a performance number, and ask f
 - **Two steps:** `sweep` lists the folders, and `arrived` does the same for one file that somebody told about. `look` then reads one video to its end, with the steps below, and is repeated only if the file, its name or a subtitle beside it changed. `files` works out the state from what is noted, so an answer counts at once.
 - **Mixed folders:** only the genre or tag in a `.nfo` file says that a show is anime. Another genre leaves it out. Animation, or no information, is one question for the show, and none of its videos is opened before the answer.
 - **Waiting:** a file has to look the same for 60 seconds by our own clock. A copy that stopped halfway is then refused by `observe` and waits for the next change.
-- **Gone:** a library folder that is missing, empty or unreadable changes nothing. The same goes for a folder within it that cannot be read.
+- **Time:** reading a video is stopped after two minutes and a second for every MiB, and it is then held as `too_slow`. That covers the look, not yet the decoding of the sound for the recogniser. A network drive that stops answering altogether can still hold up the program, because the system does not let it go.
+- **Gone:** a library folder that is missing, empty or unreadable changes nothing. The same goes for a folder within it that cannot be read. A drive that comes back with only a part of its files cannot be told from one where the others were deleted. Their items stay, and are found again by the picture.
 - **Renamed:** if a known picture has a new name and its old file is gone, the item takes the new name. If the old file is still there, its drive is away, or the new name already belongs to another item, it is a question.
 
 | State | Reasons |
@@ -70,7 +71,7 @@ Later records refer to a **recording**, never to a performance number, and ask f
 | `waiting` | `still_copying`, `not_read`, `incomplete_video` |
 | `skipped` | `extra`, `not_anime`, `chosen`, `official_captions`, `no_audio`, `no_english_audio` |
 | `asks` | `which_episode`, `which_show`, `is_it_anime`, `other_episode`, and the questions about the sound and the captions |
-| `held` | `unreadable`, `no_picture` |
+| `held` | `unreadable`, `no_picture`, `too_slow` |
 
 An answer is `belongs`, `on` (also with official captions), `off` or `open`, which takes it back. The newest one counts. One for an episode wins over that of its show.
 

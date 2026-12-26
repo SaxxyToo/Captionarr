@@ -37,7 +37,8 @@ EXTRA_FOLDERS = {
 }  # fmt: skip
 EXTRA_NAME = re.compile(
     r"[-_](?:trailer|sample|featurette|behindthescenes|deleted|deletedscene|interview|scene|short|clip|extra)\d*$"
-    r"|\.sample$|^(?:sample|trailer)$|(?<![a-z0-9])(?:nc(?:op|ed)|creditless)[ ._-]?\d*(?![a-z])",
+    r"|[-. _]{2,}(?:sample|trailer)$|\.sample$|^(?:sample|trailer)$|^sample-"
+    r"|(?<![a-z0-9])(?:nc(?:op|ed)|creditless)[ ._-]?\d*(?![a-z])",
     re.IGNORECASE,
 )
 
@@ -122,6 +123,8 @@ def read(parts) -> Name | None:
     found = _episode(stem)
     if found:
         named, episode = found
+        if named == 0 and not episode[0].isdigit():  # "OVA 1" of the second season is not that of the first
+            named = season or 0
         if named is not None and season is not None and named != season:
             return None
         return Name(title, year, season if named is None else named, episode, ids)

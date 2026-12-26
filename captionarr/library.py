@@ -179,6 +179,10 @@ def sweep(store: Store, now: float | None = None) -> Swept:
                 store.db.execute("DELETE FROM file WHERE path = ?", (path,))
         for path in lost:
             store.gone(os.fsdecode(path))
+        if lost:  # a file that disagreed with one of them is read once more
+            with _writing(store.db):
+                sql = "UPDATE file SET item = NULL, state = NULL, reason = NULL WHERE reason = 'other_episode'"
+                store.db.execute(sql)
         total += len(found)
     return Swept(total, tuple(away))
 
@@ -241,14 +245,14 @@ def _show(store: Store, found: _Found, now: float) -> int | None:
         return None
     if known:
         show = known.pop()
+        theirs = dict(db.execute("SELECT provider, value FROM show_id WHERE show = ?", (show,)).fetchall())
+        if any(theirs.get(p, v) != v for p, v in ids.items()):  # it has another number of this service
+            return None
     else:
         sql = "INSERT INTO show (title, year, created) VALUES (?, ?, ?)"
         show = db.execute(sql, (name.show, name.year, now)).lastrowid
     for pair in ids.items():
         db.execute("INSERT OR IGNORE INTO show_id (provider, value, show) VALUES (?, ?, ?)", (*pair, show))
-        sql = "SELECT 1 FROM show_id WHERE provider = ? AND value = ? AND show = ?"
-        if not db.execute(sql, (*pair, show)).fetchone():
-            return None  # it has another number of this service
     return show
 
 
@@ -364,6 +368,8 @@ def look(store: Store, path, hear: Hear | None = None, now: float | None = None,
             source = store.record(path, seen, item).source
             state, reason = _judge(store, path, source, seen, hear)
     except Unusable as no:
+        if not os.path.lexists(path):  # it says nothing about the video if the drive goes away
+            return before
         state, reason = ("waiting" if no.reason in WAITS_FOR else "held"), no.reason
     with _writing(store.db):  # if the file was noted anew in the meantime, this answer is about an old one
         store.db.execute(

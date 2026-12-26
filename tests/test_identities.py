@@ -12,10 +12,11 @@ import tempfile
 import unittest
 from unittest import mock
 
+from captionarr import captions
 from captionarr import store as st
 from captionarr.languages import language
 from captionarr.migrations import MIGRATIONS
-from captionarr.observe import Unusable, _picture_rate, _probe, observe
+from captionarr.observe import Unusable, _packets, _picture_rate, _probe, observe, patience
 from captionarr.store import Conflict, Store, StoreError
 from tests.fixtures.episodes import generate
 
@@ -41,6 +42,28 @@ def setUpModule():
 
 def tearDownModule():
     FOLDER.cleanup()
+
+
+class Slow(unittest.TestCase):
+    """A pipe that nobody writes to holds FFmpeg up for ever, as a damaged file can."""
+
+    def test_each_step_stops(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("captionarr.observe.PATIENCE", 0.3):
+            pipe = os.path.join(folder, "private name.mkv")
+            os.mkfifo(pipe)
+            steps = (lambda: observe(pipe), lambda: _packets(pipe, 0), lambda: captions.inside(pipe),
+                     lambda: captions._texts(pipe, [0]))  # fmt: skip
+            for step in steps:
+                with self.assertRaises(Unusable) as caught:
+                    step()
+                self.assertEqual(caught.exception.reason, "too_slow")
+                self.assertNotIn("private", repr((caught.exception, caught.exception.__context__)))
+
+    def test_a_large_file_gets_more_time(self):
+        with tempfile.NamedTemporaryFile() as file:
+            file.truncate(3600 << 20)
+            self.assertEqual(patience(file.name), 3720)
+        self.assertEqual((patience(file.name), captions._texts(file.name, [0])), (120, {}))  # it is gone now
 
 
 def dump(db) -> list[str]:

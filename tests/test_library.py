@@ -326,6 +326,14 @@ class Arrivals(Case):
         one.write_bytes(video())
         self.assertEqual(list(self.run_all().values()), [("ready", "no_captions")])
 
+    def test_a_file_that_never_ends_is_held(self):
+        one = self.episode(1)
+        self.sweep()
+        with mock.patch("captionarr.observe.PATIENCE", 0), mock.patch("captionarr.observe.SLOWEST", 1 << 60):
+            found = library.look(self.store, one, self.hear, self.now)
+        self.assertEqual((found.state, found.reason), ("held", "too_slow"))
+        self.assertEqual(library.look(self.store, one, self.hear, self.now, again=True).state, "ready")
+
     def test_what_was_read_is_not_read_again(self):
         self.episode(1)
         self.run_all()
@@ -357,6 +365,14 @@ class Gone(Case):
         shutil.rmtree(self.media)
         away.rename(self.media)
         self.assertEqual((self.sweep().away, self.why()), ((), before))
+
+    def test_a_drive_that_goes_away_while_a_video_is_read(self):
+        one = self.episode(1)
+        self.sweep()
+        self.media.rename(self.top / "away")
+        self.assertEqual(library.look(self.store, one, self.hear, self.now).reason, "not_read")
+        (self.top / "away").rename(self.media)
+        self.assertEqual(library.look(self.store, one, self.hear, self.now).state, "ready")
 
     def test_a_folder_that_cannot_be_read(self):
         one, two = self.episode(1), self.episode(1, 1, show="Paper Boats")
@@ -415,6 +431,15 @@ class Renamed(Case):
         self.run_all()
         self.assertEqual((self.one(one).state, self.one(two).reason), ("ready", "other_episode"))
         self.assertEqual(self.count("item"), 1)
+
+    def test_a_question_that_is_no_longer_one(self):
+        one = self.episode(1)
+        self.run_all()
+        two = self.episode(2)
+        self.run_all()
+        self.assertEqual(self.one(two).reason, "other_episode")
+        one.unlink()
+        self.assertEqual(list(self.run_all().values()), [("ready", "no_captions")])
 
     def test_names_that_were_swapped(self):
         one, two = self.episode(1), self.episode(2, 1)
@@ -480,6 +505,13 @@ class Shows(Case):
         found = self.run_all()
         self.assertEqual(found["Sable {tvdb-1} {tmdb-2}/a - S01E02.mkv"], ("asks", "which_show"))
         self.assertEqual(found["Lost {tvdb-5}/a - S01E01.mkv"], ("asks", "which_show"))
+
+    def test_a_contradiction_gives_a_show_no_new_number(self):
+        self.put("Sable {imdb-tt1} {tvdb-1}/a - S01E01.mkv", video(0))
+        self.sweep()
+        self.put("Sable {imdb-tt1} {tmdb-7} {tvdb-2}/a - S01E02.mkv", video(1))
+        self.assertIn(("asks", "which_show"), self.run_all().values())
+        self.assertEqual(self.count("show_id"), 2)
 
     def test_a_name_that_two_shows_have(self):
         self.put("Lost {tvdb-1}/a - S01E01.mkv", video(0))

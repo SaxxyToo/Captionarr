@@ -15,13 +15,12 @@ import json
 import os
 import pathlib
 import re
-import subprocess
 import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .languages import language
-from .observe import Unusable
+from .observe import Unusable, run
 from .recognition import Word
 from .store import Store
 
@@ -104,7 +103,7 @@ def _texts(video: str, streams: list[int]) -> dict[int, str]:
         args = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-copyts", "-i", f"file:{video}"]
         for n, path in paths.items():
             args += ["-map", f"0:s:{n}", "-f", "ass", path]
-        done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+        done = run(args, video)
         if done.returncode:
             return {}
         try:
@@ -116,7 +115,7 @@ def _texts(video: str, streams: list[int]) -> dict[int, str]:
 def _streams(path: str) -> list[dict] | None:
     show = "stream=codec_name:stream_tags=language,title"
     args = ["ffprobe", "-v", "error", "-select_streams", "s", "-show_entries", show, "-of", "json", f"file:{path}"]
-    done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    done = run(args, path)
     return None if done.returncode else json.loads(done.stdout).get("streams", [])
 
 
